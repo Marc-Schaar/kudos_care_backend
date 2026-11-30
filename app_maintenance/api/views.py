@@ -31,6 +31,7 @@ from app_maintenance.models import (
 from . import lifecycle
 from .ai_providers import generate_reviewed_text
 from .bike_assistant import suggest_models, suggest_setup
+from .history import bike_history
 from .serializers import (
     AssemblyActionSerializer,
     AssemblyAddItemRequestSerializer,
@@ -638,6 +639,19 @@ class BikeNextRideView(AthleteMixin, APIView):
     def get(self, request, pk: int) -> Response:
         bike = get_object_or_404(Bike, pk=pk, athlete=self.get_athlete())
         return Response(next_ride_forecast(bike))
+
+
+class BikeHistoryView(AthleteMixin, APIView):
+    """
+    GET /api/maintenance/bikes/{pk}/history/
+
+    Der Verlauf eines Rads, neueste zuerst: Teile eingebaut/ausgemustert, Prüfungen,
+    erledigte Pflege, Laufradsätze auf-/abgezogen (siehe `api/history.py`).
+    """
+
+    def get(self, request, pk: int) -> Response:
+        bike = get_object_or_404(Bike, pk=pk, athlete=self.get_athlete())
+        return Response({"events": bike_history(bike)})
 
 
 class BikeConditionReportView(AthleteMixin, APIView):

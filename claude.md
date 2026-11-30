@@ -506,9 +506,20 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   also jetzt bei `assemblies/<id>/activate|swap/` auf "Laufrad hinten" mit auf. `0020` hängt
   dafür auch bestehende Kassette-Slots in den aktiven "Laufrad hinten"-Satz desselben Bikes
   um; ohne aktiven Satz bleibt der Slot ungruppiert statt eine Baugruppe zu erzwingen.
+  **`api/history.py` ist die einzige Quelle für den Verlauf eines Rads**
+  (`GET bikes/<id>/history/` → `{"events": [...]}`, neueste zuerst, vier Queries
+  unabhängig von der Menge). Gebaut aus dem, was ohnehin gespeichert ist — ein eigenes
+  Ereignis-Log gibt es nicht: Einbau/Ausmustern aus `Component.installed_at`/`retired_at`,
+  jede `ComponentCheck`, jedes `MaintenanceLog`, Auf-/Abziehen aus den
+  `AssemblyUsagePeriod`s **nur bei `kind=assembly`** (Laufradsätze), Ausmustern einer
+  Baugruppe. **Bewusst nicht** aus den `ComponentUsagePeriod`s: die enden und beginnen bei
+  jedem Laufradwechsel neu, als „ein-/ausgebaut" stünden dann Ereignisse da, die nie
+  passiert sind. Das Ende einer Periode am Ausmusterungstag steht nur als „ausgemustert".
+  Die Einträge sind Daten (`kind`, `title`, `where`, `condition_pct`, `note`), keine Sätze;
+  formuliert wird im Client (`shared/utils/history.ts`).
   Endpoints unter `/api/maintenance/`: `assistant/models/`,
   `bikes/<id>/assistant/setup/`, `bikes/`, `bikes/<id>/condition-report/`,
-  `bikes/<id>/next-ride/`,
+  `bikes/<id>/next-ride/`, `bikes/<id>/history/`,
   `groups/`, `bikes/<id>/assemblies/` (GET/POST), `assemblies/<id>/` (PATCH/DELETE),
   `assemblies/<id>/activate/`, `assemblies/<id>/retire/`,
   `assemblies/<id>/swap/`, `bikes/<id>/intervals/`, `intervals/<id>/` (PATCH/DELETE),
@@ -837,6 +848,13 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   `as_of`-Projektion der Tage-Achse, `unknown` ohne Grenzen), `MaintenanceIntervalLogViewTests`
   (`/log/` setzt Baseline zurück + hängt `MaintenanceLog` an, explizite Werte,
   Athleten-Scoping, Ad-hoc-Intervall anlegen/löschen).
+- `app_maintenance/test_history.py`: `BikeHistoryTests` — Einbau/Prüfung/Pflege neueste
+  zuerst; **Kernfall** Laufradwechsel: der Reifen auf dem Laufrad bekommt neue Zeiträume,
+  im Verlauf steht trotzdem nur ein „eingebaut" und das Auf-/Abziehen des Satzes; am
+  selben Tag der Satz vor seinen Teilen; Ausmustern ist nicht zusätzlich „abgezogen";
+  Bereiche erzeugen kein Aufziehen; Query-Zahl wächst nicht mit den Einträgen; fremdes
+  Rad 404, Auth. Achtung beim Aufbau: eine **aktive** Baugruppe legt sich beim Speichern
+  selbst einen offenen Zeitraum an — wer Zeiträume vorgeben will, legt sie geparkt an.
 - `app_maintenance/test_next_ride.py`: `NextRideForecastTests` (ohne genug Fahrten keine
   Prognose, aber `ride_count`/`min_rides`; Datum/Strecke/`days_until`; ein Teil, das die
   nächste Fahrt über die Grenze schiebt, erscheint, ein weit entferntes nicht; Intervalle
