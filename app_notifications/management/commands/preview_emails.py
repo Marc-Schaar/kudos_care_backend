@@ -121,6 +121,10 @@ def _sample_context() -> dict:
             "Konto bei Kudos Care anlegen",
             {"new_account": True, "link_url": "https://example.com/login/link?token=x"},
         ),
+        "strava_disconnected.html": (
+            "Strava ist von Kudos Care getrennt",
+            {"deleted_rides": 214, "kept_rides": 3},
+        ),
         "login_link.html": (
             "Dein Anmeldelink für Kudos Care",
             {"reset": False, "link_url": "https://example.com/login/link?token=x"},

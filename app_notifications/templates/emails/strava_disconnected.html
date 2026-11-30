@@ -1,0 +1,49 @@
+{% extends "emails/base_email.html" %}
+
+{% block title %}Strava getrennt{% endblock %}
+
+{% block content %}
+<h1>Strava ist getrennt</h1>
+<p class="lede">
+  Kudos Care hat keinen Zugriff mehr auf dein Strava-Konto. Wie von Strava verlangt,
+  haben wir alle Daten gelöscht, die wir von dort bekommen haben.
+</p>
+
+<table role="presentation" class="bike" width="100%" cellpadding="0" cellspacing="0">
+  <tr class="line">
+    <td class="line-cell" width="40" valign="top"><span class="remaining status-ok">&#10003;</span></td>
+    <td class="line-cell">
+      <span class="line-name">{{ deleted_rides }} Fahrt{{ deleted_rides|pluralize:"en" }} von Strava gelöscht</span><br>
+      <span class="hint">Mit Karte, Wetter und Verlauf. Auf Strava selbst ist nichts gelöscht.</span>
+    </td>
+  </tr>
+  <tr class="line">
+    <td class="line-cell" width="40" valign="top"><span class="remaining status-ok">&#10003;</span></td>
+    <td class="line-cell">
+      <span class="line-name">Verschleiß bleibt erhalten</span><br>
+      <span class="hint">
+        Die Kilometer, die deine Teile auf diesen Fahrten gesammelt haben, zählen weiter
+        mit. Kette, Reifen und Intervalle stehen genau da, wo sie vorher standen.
+      </span>
+    </td>
+  </tr>
+  {% if kept_rides %}
+  <tr class="line">
+    <td class="line-cell" width="40" valign="top"><span class="remaining status-ok">&#10003;</span></td>
+    <td class="line-cell">
+      <span class="line-name">{{ kept_rides }} eigene Fahrt{{ kept_rides|pluralize:"en" }} behalten</span><br>
+      <span class="hint">Die hast du in Kudos Care aufgezeichnet oder importiert; sie sind nur nicht mehr mit Strava verknüpft.</span>
+    </td>
+  </tr>
+  {% endif %}
+</table>
+
+<table role="presentation" class="actions" cellpadding="0" cellspacing="0">
+  <tr><td class="cta-cell" bgcolor="#c8f060"><a class="cta" href="{{ frontend_url }}/app/dashboard">Kudos Care öffnen</a></td></tr>
+</table>
+{% endblock %}
+
+{% block footer %}
+Diese Bestätigung bekommst du, weil Strava von deinem Kudos-Care-Konto getrennt wurde.
+Du kannst Strava jederzeit wieder verbinden.
+{% endblock %}

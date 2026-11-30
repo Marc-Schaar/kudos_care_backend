@@ -202,6 +202,7 @@ class CurrentUserView(APIView):
             and normalize_email(email) == profile.verified_email,
             "has_password": profile.user.has_usable_password(),
             "email_notifications_enabled": profile.email_notifications_enabled,
+            "auto_upload_to_strava": profile.auto_upload_to_strava,
             "needs_email": not email,
             "weather_consent": has_weather_consent(profile),
             "route_weather_consent": has_route_weather_consent(profile),
@@ -252,6 +253,10 @@ class CurrentUserView(APIView):
         if "email" in data:
             user.email = data["email"]
             user.save(update_fields=["email"])
+
+        if "auto_upload_to_strava" in data:
+            profile.auto_upload_to_strava = data["auto_upload_to_strava"]
+            profile.save(update_fields=["auto_upload_to_strava"])
 
         if "email_notifications_enabled" in data:
             profile.email_notifications_enabled = data["email_notifications_enabled"]

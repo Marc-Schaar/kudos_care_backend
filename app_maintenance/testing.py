@@ -17,7 +17,7 @@ from rest_framework.test import APITestCase
 
 from app_auth.models import Profile
 from app_auth.testing import make_profile
-from app_dashboard.models import Ride
+from app_dashboard.models import Ride, RideSource
 
 from .api.serializers import compute_wear
 from .api.usage import ride_clock_now
@@ -73,7 +73,14 @@ class MaintenanceTestCase(APITestCase):
     def days_ago(self, days: int) -> date:
         return self.today() - timedelta(days=days)
 
-    def ride(self, km: float, days_ago: int | None = None, weather=None, bike=None):
+    def ride(
+        self,
+        km: float,
+        days_ago: int | None = None,
+        weather=None,
+        bike=None,
+        source: str = RideSource.STRAVA,
+    ):
         """
         Eine Fahrt. Ohne `days_ago` jetzt, und die Uhr läuft danach weiter — ein
         nachfolgender Wechsel liegt also hinter der Fahrt. Mit `days_ago` eine Fahrt in
@@ -86,7 +93,8 @@ class MaintenanceTestCase(APITestCase):
         else:
             start = ride_clock_now() - timedelta(days=days_ago)
         return Ride.objects.create(
-            strava_id=next(_ride_ids),
+            strava_id=next(_ride_ids) if source == RideSource.STRAVA else None,
+            source=source,
             name="Fahrt",
             distance=km * 1000,
             start_date=start,

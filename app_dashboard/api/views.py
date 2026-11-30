@@ -3,6 +3,7 @@ import logging
 
 from celery.result import AsyncResult
 from django.core.serializers import serialize
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -14,7 +15,12 @@ from rest_framework.views import APIView
 from app_auth.consent import ai_consent_required_response, has_ai_consent
 from app_auth.mixins import CsrfExemptSessionAuthentication
 from app_auth.models import StravaConnection
-from app_auth.profiles import profile_for, strava_connection_for
+from app_auth.profiles import (
+    STRAVA_NOT_CONNECTED_CODE,
+    StravaNotConnectedError,
+    profile_for,
+    strava_connection_for,
+)
 from app_maintenance.api.ai_providers import generate_reviewed_text, get_ai_provider
 from app_maintenance.api.services import (
     attach_segment_wear,
@@ -23,8 +29,9 @@ from app_maintenance.api.services import (
     ride_wear_impact_is_stale,
 )
 from app_maintenance.api.tasks import recompute_weather_wear_for_bike
+from app_notifications.services import send_disconnect_confirmation
 
-from ..models import Ride, RideSource
+from ..models import Ride, RideSource, StravaUpload, StravaUploadStatus
 from .ingest import DuplicateRide, IngestResult, ingest_file, ingest_manual
 from .ride_files import RideFileError, parse_ride_file
 from .ride_rain import ride_precipitation
@@ -32,11 +39,17 @@ from .serializers import (
     ManualRideSerializer,
     RideImportSerializer,
     RideSerializer,
+    RideStravaUploadSerializer,
     RideUpdateSerializer,
     StravaSyncStatusSerializer,
 )
 from .services import build_ride_summary_prompt
-from .tasks import run_strava_sync
+from .strava_disconnect import disconnect_strava
+from .strava_upload import can_upload, queue_upload
+from .tasks import (  # noqa: F401 (Celery-Registrierung)
+    run_strava_sync,
+    upload_ride_to_strava,
+)
 from .wind import (
     compute_ride_wind,
     hourly_from_weather_data,
@@ -113,15 +126,51 @@ class ActivityListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        rides = Ride.objects.filter(athlete__user=request.user).defer(
-            "source_file", "ai_summary", "wear_impact_summary"
+        rides = (
+            Ride.objects.filter(athlete__user=request.user)
+            .select_related("strava_upload")
+            .defer("source_file", "ai_summary", "wear_impact_summary")
         )
         serializer = RideSerializer(rides, many=True)
         return Response(serializer.data)
 
 
-def _ride_created_response(result: IngestResult) -> Response:
+def _upload_state(ride: Ride) -> dict:
+    upload = StravaUpload.objects.filter(ride=ride).first()
+    if ride.strava_id is not None:
+        return {"status": "done", "strava_id": ride.strava_id}
+    if upload is None:
+        return {"status": "off"}
+    return {"status": upload.status, "error": upload.error or None}
+
+
+def _start_upload_if_wanted(profile, ride: Ride, data: dict) -> dict:
+    """
+    Lädt eine neu erfasste Fahrt zu Strava hoch, wenn gewünscht. Antwortet mit dem
+    Stand: `pending`, `off` (nicht gewünscht), `strava_not_connected` oder
+    `scope_missing` (der Client holt die Erlaubnis nach und stößt
+    `activities/<id>/strava-upload/` an).
+    """
+    wants = data.get("upload_to_strava")
+    if wants is None:
+        wants = profile.auto_upload_to_strava and profile.has_strava
+    if not wants:
+        return {"status": "off"}
+    reason = can_upload(profile)
+    if reason:
+        return {"status": reason}
+    queue_upload(ride, data)
+    return {"status": StravaUploadStatus.PENDING}
+
+
+def _ride_created_response(
+    result: IngestResult, profile=None, data: dict | None = None
+) -> Response:
     ride = result.ride
+    if result.created and profile is not None:
+        upload = _start_upload_if_wanted(profile, ride, data or {})
+    else:
+        upload = _upload_state(ride)
     return Response(
         {
             "id": ride.pk,
@@ -129,9 +178,99 @@ def _ride_created_response(result: IngestResult) -> Response:
             "name": ride.name,
             "source": ride.source,
             "strava_id": ride.strava_id,
+            "strava_upload": upload,
         },
         status=status.HTTP_201_CREATED if result.created else status.HTTP_200_OK,
     )
+
+
+class ActivityStravaUploadView(APIView):
+    """
+    POST /api/activities/<id>/strava-upload/ {description?, commute?, trainer?,
+                                              sport_type?, hide_from_home?}
+
+    Lädt eine selbst erfasste Fahrt (erneut) zu Strava hoch — nach einem Fehler, nach
+    dem Nachholen der Upload-Erlaubnis oder für eine Fahrt von vor der Verbindung.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, id):
+        profile = profile_for(request)
+        ride = get_object_or_404(Ride, id=id, athlete=profile)
+        if ride.strava_id is not None:
+            return Response({"status": "done", "strava_id": ride.strava_id})
+        if ride.source == RideSource.STRAVA:
+            return Response(
+                {"error": "Diese Fahrt kommt von Strava.", "code": "strava_ride"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        serializer = RideStravaUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        reason = can_upload(profile)
+        if reason == STRAVA_NOT_CONNECTED_CODE:
+            raise StravaNotConnectedError()
+        if reason:
+            return Response(
+                {
+                    "error": "Für den Upload fehlt die Strava-Erlaubnis „Aktivitäten "
+                    "hochladen“.",
+                    "code": reason,
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        upload = StravaUpload.objects.filter(ride=ride).first()
+        if (
+            upload is not None
+            and upload.status
+            in (
+                StravaUploadStatus.PENDING,
+                StravaUploadStatus.PROCESSING,
+            )
+            and upload.upload_id is not None
+        ):
+            # Läuft schon: nur weiter nachfragen, nicht ein zweites Mal hochladen.
+            transaction.on_commit(lambda: upload_ride_to_strava.delay(ride.pk))
+            return Response({"status": upload.status}, status=status.HTTP_202_ACCEPTED)
+        queue_upload(ride, serializer.validated_data)
+        return Response(
+            {"status": StravaUploadStatus.PENDING}, status=status.HTTP_202_ACCEPTED
+        )
+
+
+class StravaConnectionView(APIView):
+    """
+    DELETE /api/strava/connection/?confirm=true — Strava trennen.
+
+    Löscht alle von Strava bezogenen Fahrten (Stravas API Policy), behält den
+    Verschleiß-Stand (`strava_disconnect.py`) und die selbst erfassten Fahrten, widerruft
+    den Zugriff bei Strava und bestätigt die Löschung per Mail.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request):
+        profile = profile_for(request)
+        if not profile.has_strava:
+            raise StravaNotConnectedError()
+        if request.query_params.get("confirm") != "true":
+            count = Ride.objects.filter(
+                athlete=profile, source=RideSource.STRAVA
+            ).count()
+            return Response(
+                {
+                    "error": "Trennen muss bestätigt werden (?confirm=true). Dabei "
+                    "werden alle Fahrten gelöscht, die von Strava kommen.",
+                    "code": "confirmation_required",
+                    "strava_rides": count,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        result = disconnect_strava(profile)
+        send_disconnect_confirmation(profile, result)
+        return Response(
+            {"deleted_rides": result.deleted_rides, "kept_rides": result.kept_rides}
+        )
 
 
 class ActivityImportView(APIView):
@@ -185,7 +324,7 @@ class ActivityImportView(APIView):
                 },
                 status=status.HTTP_409_CONFLICT,
             )
-        return _ride_created_response(result)
+        return _ride_created_response(result, profile, data)
 
 
 class ActivityManualView(APIView):
@@ -210,7 +349,7 @@ class ActivityManualView(APIView):
             external_id=data.get("external_id"),
             client_zone=data.get("timezone") or None,
         )
-        return _ride_created_response(result)
+        return _ride_created_response(result, profile, data)
 
 
 class ActivityDetailView(APIView):
@@ -289,6 +428,7 @@ class ActivityDetailView(APIView):
                 "bike": ride.bike_id,
                 "source": ride.source,
                 "strava_id": ride.strava_id,
+                "strava_upload": _upload_state(ride),
                 "geo_json_full": geo_json,
                 "weather_timeline": ride.weather_data or {},
                 "ride_precipitation": ride_precipitation(

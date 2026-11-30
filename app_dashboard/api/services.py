@@ -1,5 +1,6 @@
 import logging
 import statistics
+import uuid
 from dataclasses import dataclass
 from datetime import date
 from datetime import date as dt_date
@@ -10,16 +11,19 @@ import requests
 from django.conf import settings
 from django.contrib.gis.geos import LineString as DjangoLineString
 from django.contrib.gis.geos import Point
+from django.db import transaction
 from django.db.models import F
+from django.utils.dateparse import parse_datetime
 from shapely.geometry import LineString as ShapelyLineString
 
 from app_auth.api.utils import strava_get, sync_bikes_from_strava
 from app_auth.consent import has_route_weather_consent, has_weather_consent
-from app_auth.models import StravaConnection
+from app_auth.models import Profile, StravaConnection
 from app_maintenance.api.tasks import recompute_weather_wear_for_bike
 from app_maintenance.models import Bike
 
-from ..models import Ride, RideSource, RideStream
+from ..models import Ride, RideSource, RideStream, StravaUpload, StravaUploadStatus
+from .ride_matching import find_matching_ride
 from .ride_rain import (
     SOURCE_ROUTE,
     build_ride_rain,
@@ -179,6 +183,8 @@ class StravaImportService:
         strava_id = activity_data["id"]
         if Ride.objects.filter(strava_id=strava_id).exists():
             return None
+        if link_to_local_ride(activity_data, profile) is not None:
+            return None
 
         polyline_str = activity_data.get("map", {}).get("summary_polyline")
         start_latlng = activity_data.get("start_latlng")
@@ -289,6 +295,49 @@ def _local_date_string(value) -> str | None:
     if isinstance(value, str):
         return value.split("T")[0]
     return value.date().isoformat()
+
+
+def _strava_external_uuid(value) -> str | None:
+    """
+    Unsere `external_id` steckt am Anfang von Stravas Feld — Strava hängt je nach
+    Upload-Weg die Dateiendung an. Fremde Werte (`garmin_push_…`) ergeben `None`.
+    """
+    if not value:
+        return None
+    candidate = str(value)[:36]
+    try:
+        return str(uuid.UUID(candidate))
+    except ValueError:
+        return None
+
+
+def link_to_local_ride(activity_data: dict, profile) -> Ride | None:
+    """
+    Gehört diese Strava-Aktivität zu einer Fahrt, die schon in Kudos Care steht (im
+    Radcomputer aufgezeichnet, als Datei importiert, von Hand eingetragen)? Dann wird
+    nur die Strava-Id angehängt — die Fahrt bleibt, wie sie ist, samt Herkunft. Unter
+    der Profilsperre, damit Webhook, Sync und Upload-Task nicht gleichzeitig entscheiden.
+    """
+    with transaction.atomic():
+        Profile.objects.select_for_update().filter(pk=profile.pk).first()
+        if Ride.objects.filter(strava_id=activity_data["id"]).exists():
+            return None
+        local = find_matching_ride(
+            profile,
+            external_id=_strava_external_uuid(activity_data.get("external_id")),
+            start_utc=parse_datetime(activity_data.get("start_date") or ""),
+            start_local=parse_datetime(activity_data.get("start_date_local") or ""),
+            distance_m=activity_data.get("distance"),
+            queryset=Ride.objects.filter(strava_id__isnull=True),
+        )
+        if local is None:
+            return None
+        Ride.objects.filter(pk=local.pk).update(strava_id=activity_data["id"])
+        StravaUpload.objects.filter(ride=local).exclude(
+            status=StravaUploadStatus.DONE
+        ).update(status=StravaUploadStatus.DONE, error="")
+        local.strava_id = activity_data["id"]
+        return local
 
 
 class StravaStreamService:

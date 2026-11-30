@@ -159,3 +159,43 @@ class RideStream(models.Model):
 
     if TYPE_CHECKING:
         id: int
+
+
+class StravaUploadStatus(models.TextChoices):
+    PENDING = "pending", "Wartet"
+    PROCESSING = "processing", "Strava verarbeitet"
+    DONE = "done", "Auf Strava"
+    FAILED = "failed", "Fehlgeschlagen"
+
+
+class StravaUpload(models.Model):
+    """
+    Der Weg einer selbst erfassten Fahrt zu Strava (`api/strava_upload.py`).
+
+    Die Fahrt steht schon in Kudos Care, bevor der Upload beginnt; scheitert er, bleibt
+    sie trotzdem. `upload_id` ist Stravas Upload-Vorgang, die Aktivitäts-Id landet am
+    Ende in `Ride.strava_id`. Strava-Felder, die es beim Upload nicht gibt (Radtyp,
+    Feed), stehen in `options` und gehen danach per `PUT /activities/{id}` raus.
+    """
+
+    ride = models.OneToOneField(
+        Ride, on_delete=models.CASCADE, related_name="strava_upload"
+    )
+    status = models.CharField(
+        max_length=10,
+        choices=StravaUploadStatus.choices,
+        default=StravaUploadStatus.PENDING,
+    )
+    upload_id = models.BigIntegerField(null=True, blank=True)
+    error = models.CharField(max_length=255, blank=True, default="")
+    options = models.JSONField(default=dict, blank=True)
+    attempts = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    if TYPE_CHECKING:
+        id: int
+        ride_id: int
+
+    def __str__(self):
+        return f"Upload {self.ride_id}: {self.status}"

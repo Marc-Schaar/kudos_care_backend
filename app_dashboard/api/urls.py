@@ -5,8 +5,10 @@ from .views import (
     ActivityImportView,
     ActivityListView,
     ActivityManualView,
+    ActivityStravaUploadView,
     ActivitySummaryView,
     ActivityWearImpactView,
+    StravaConnectionView,
     StravaSyncCancelView,
     StravaSyncStatusView,
     StravaSyncView,
@@ -14,12 +16,22 @@ from .views import (
 
 urlpatterns = [
     path("strava/sync/", StravaSyncView.as_view()),
+    path(
+        "strava/connection/",
+        StravaConnectionView.as_view(),
+        name="strava-connection",
+    ),
     path("strava/sync/cancel/", StravaSyncCancelView.as_view()),
     path("strava/sync-status/", StravaSyncStatusView.as_view()),
     path("activities/", ActivityListView.as_view(), name="activity-list"),
     path("activities/import/", ActivityImportView.as_view(), name="activity-import"),
     path("activities/manual/", ActivityManualView.as_view(), name="activity-manual"),
     path("activities/<int:id>/", ActivityDetailView.as_view(), name="activity-detail"),
+    path(
+        "activities/<int:id>/strava-upload/",
+        ActivityStravaUploadView.as_view(),
+        name="activity-strava-upload",
+    ),
     path(
         "activities/<int:id>/summary/",
         ActivitySummaryView.as_view(),

@@ -21,6 +21,7 @@ class UserSettingsSerializer(serializers.Serializer):
     weather_consent = serializers.BooleanField(required=False)
     route_weather_consent = serializers.BooleanField(required=False)
     ai_consent = serializers.BooleanField(required=False)
+    auto_upload_to_strava = serializers.BooleanField(required=False)
 
     def validate(self, attrs):
         if not attrs:

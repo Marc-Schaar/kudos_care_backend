@@ -134,6 +134,7 @@ def compute_wear(
     if latest_check is not None:
         km_for_status = (
             component_km(component, ledger, since=latest_check.baseline_moment())
+            + (latest_check.carried_km or 0.0)
             + extra_km
         )
         days_for_status = max((as_of - latest_check.checked_at).days, 0)

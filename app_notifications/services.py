@@ -105,3 +105,21 @@ def send_account_email(
             template_name,
         )
         return False
+
+
+def send_disconnect_confirmation(profile: Profile, result) -> bool:
+    """
+    Schriftliche Bestätigung, dass die Strava-Daten gelöscht sind — Stravas API Policy
+    verlangt sie. Unabhängig vom Opt-out, wie die Konto-Mails; ohne Adresse bleibt die
+    Antwort der App die Bestätigung.
+    """
+    address = getattr(profile.user, "email", "") or ""
+    if not address:
+        return False
+    return send_account_email(
+        profile,
+        address,
+        "Strava ist von Kudos Care getrennt",
+        "emails/strava_disconnected.html",
+        {"deleted_rides": result.deleted_rides, "kept_rides": result.kept_rides},
+    )

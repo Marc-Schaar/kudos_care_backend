@@ -58,6 +58,10 @@ class Profile(models.Model):
         help_text="Einwilligung: Fahrt-, Rad- und Teileangaben an Gemini oder Groq.",
     )
 
+    # In der App erfasste Fahrten automatisch zu Strava hochladen, sobald Strava
+    # verbunden ist. Je Fahrt abwählbar (`upload_to_strava` beim Import).
+    auto_upload_to_strava = models.BooleanField(default=True)
+
     if TYPE_CHECKING:
         id: int
         strava: "StravaConnection"

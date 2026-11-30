@@ -5,8 +5,9 @@ from rest_framework import serializers
 
 from app_auth.models import StravaConnection
 from app_maintenance.models import Bike
+from app_radcomputer.serializers import RIDE_SPORT_TYPES
 
-from ..models import Ride, RideSource
+from ..models import Ride, RideSource, StravaUpload
 
 
 class StravaAuthSerializer(serializers.Serializer):
@@ -48,7 +49,17 @@ class RideSerializer(serializers.ModelSerializer[Ride]):
             "start_latlng",
             "weather_data",
             "created_at",
+            "strava_upload_status",
         ]
+
+    strava_upload_status = serializers.SerializerMethodField()
+
+    def get_strava_upload_status(self, ride: Ride) -> str | None:
+        """`pending`/`processing`/`done`/`failed`, `None` ohne Upload."""
+        try:
+            return ride.strava_upload.status
+        except StravaUpload.DoesNotExist:
+            return None
 
 
 class _BikeField(serializers.PrimaryKeyRelatedField):
@@ -68,7 +79,29 @@ def _validate_zone(value: str) -> str:
     return value
 
 
-class RideImportSerializer(serializers.Serializer):
+class StravaOptionsMixin(serializers.Serializer):
+    """
+    Was beim Upload zu Strava mitgeht. `upload_to_strava` leer = Einstellung des
+    Profils (`Profile.auto_upload_to_strava`).
+    """
+
+    upload_to_strava = serializers.BooleanField(
+        required=False, allow_null=True, default=None
+    )
+    description = serializers.CharField(
+        required=False, allow_blank=True, max_length=2000
+    )
+    commute = serializers.BooleanField(required=False)
+    trainer = serializers.BooleanField(required=False)
+    sport_type = serializers.ChoiceField(choices=RIDE_SPORT_TYPES, required=False)
+    hide_from_home = serializers.BooleanField(required=False)
+
+
+class RideStravaUploadSerializer(StravaOptionsMixin):
+    """`POST activities/<id>/strava-upload/` — Optionen für einen (erneuten) Upload."""
+
+
+class RideImportSerializer(StravaOptionsMixin):
     """`POST activities/import/` — eine Datei aus dem Radcomputer oder vom Gerät."""
 
     file = serializers.FileField()
@@ -84,7 +117,7 @@ class RideImportSerializer(serializers.Serializer):
         return _validate_zone(value)
 
 
-class ManualRideSerializer(serializers.Serializer):
+class ManualRideSerializer(StravaOptionsMixin):
     """`POST activities/manual/` — eine Fahrt ohne Datei."""
 
     name = serializers.CharField(required=False, allow_blank=True, max_length=255)

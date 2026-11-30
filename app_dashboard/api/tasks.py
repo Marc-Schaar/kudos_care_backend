@@ -58,3 +58,27 @@ def run_strava_sync(connection_id):
             sync_error=connection.sync_error,
             last_sync_count=connection.last_sync_count,
         )
+
+
+#: Strava verarbeitet meist in Sekunden, selten in Minuten. Erst dicht, dann seltener
+#: nachfragen — und nach rund einer Stunde aufgeben (Status bleibt `processing`, ein
+#: erneuter Anstoß über `activities/<id>/strava-upload/` macht dort weiter).
+UPLOAD_POLL_COUNTDOWNS = [3, 5, 5, 10, 10, 15, 20, 30, 30, 60, 60, 120, 120, 300]
+UPLOAD_MAX_RETRIES = 30
+
+
+@shared_task(bind=True, max_retries=UPLOAD_MAX_RETRIES)
+def upload_ride_to_strava(self, ride_id: int):
+    from .strava_upload import UploadOutcome, upload_step
+
+    outcome = upload_step(ride_id)
+    if outcome in (UploadOutcome.PROCESSING, UploadOutcome.RETRY):
+        step = min(self.request.retries, len(UPLOAD_POLL_COUNTDOWNS) - 1)
+        try:
+            raise self.retry(countdown=UPLOAD_POLL_COUNTDOWNS[step])
+        except self.MaxRetriesExceededError:
+            logger.warning(
+                "Upload von Fahrt %s: Strava hat nicht geantwortet.", ride_id
+            )
+            return "timeout"
+    return outcome
