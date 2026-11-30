@@ -2,8 +2,11 @@
 
 ## Was ist Kudos Care?
 
-Eine Wartungs-Tracking-App für Fahrräder/Motorräder mit Strava-Integration. Nutzer loggen
-sich via Strava-OAuth ein, ihre Aktivitäten ("Rides") und Bikes werden synchronisiert,
+Eine Wartungs-Tracking-App für Fahrräder/Motorräder, **mit oder ohne Strava**. Nutzer melden
+sich per E-Mail-Link, Passwort oder Strava-OAuth an. Fahrten kommen aus dem Radcomputer der
+App, als GPX/FIT/TCX-Datei, von Hand oder — bei verbundenem Strava — von dort; selbst
+erfasste Fahrten lädt die App auf Wunsch zu Strava hoch, ohne dass sie beim Zurückmelden
+doppelt entstehen. Fahrten ("Rides") und Bikes werden gespeichert,
 historische Wetter-/Winddaten werden pro Ride ergänzt (Open-Meteo), und der Verschleiß von
 Bike-Komponenten (Kette, Reifen, Bremsbeläge, ...) wird anhand von km/Stunden/Tagen seit
 Montage getrackt, zusätzlich wetter-gewichtet (Regen/Hitze/Kälte/Wind pro Ride, siehe
@@ -21,6 +24,9 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Annahme, Ride-Tracks sind `LineStringField`/`PointField`
 - Celery 5.6 + Redis (Broker & Result-Backend) für asynchrone Jobs (Strava-Sync, Webhook-Import)
 - Session-Cookie-Auth (kein JWT, kein `djangorestframework-simplejwt`)
+- Datei-Import: `fitdecode` (FIT), `defusedxml` (GPX/TCX — Nutzerdateien nie mit dem
+  normalen XML-Parser lesen), `timezonefinder` (Zeitzone am Startpunkt, ~33 MB Daten,
+  wird erst beim ersten Import geladen)
 - Windows-Dev: `core/settings.py` hardcodet einen QGIS-Pfad für GDAL/GEOS — nur lokal relevant
 
 ## Commands
@@ -44,27 +50,61 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
 
 ## Architektur — Apps
 
-- **`app_auth`** — Strava-OAuth-Login. Model `StravaProfile` (1:1 zu Django `User`,
-  speichert Access/Refresh-Token + Sync-Status). Endpoints: `POST /api/strava/auth/`,
-  `GET|PATCH|DELETE /api/strava/me/`, `POST /api/strava/logout/`. `GET me/` liefert neben der
-  `athlete_id` auch `email`, `email_notifications_enabled` und `needs_email`; `PATCH me/`
-  (`UserSettingsSerializer`) schreibt beides — `email` an den Django-`User`, das Flag ans
-  `StravaProfile`. Wird zum ersten Mal eine Adresse gesetzt und `welcome_email_sent_at`
+- **`app_auth`** — Konten und Anmeldung. **`Profile`** (1:1 am Django-`User`, bis Migration
+  `0011` hieß es `StravaProfile`): Einwilligungen, Mail-Flags, `verified_email`,
+  `auto_upload_to_strava`; Bikes und Fahrten hängen daran (FK-Name `athlete`, historisch).
+  **`StravaConnection`** (optional, 1:1 am Profil, `related_name="strava"`): `athlete_id`
+  (eindeutig), Tokens, `scope`, Sync-Status. `profile.strava_connection` liefert sie oder
+  `None`. **Views finden das Profil über `request.user`** (`app_auth/profiles.py::
+  profile_for()`), nicht mehr über `session["strava_athlete_id"]` — den Session-Key gibt es
+  nicht mehr. Strava-pflichtige Endpoints antworten ohne Verbindung mit 403
+  `strava_not_connected` (`strava_connection_for()`).
+  **Anmelden ohne Strava** (`app_auth/account.py`, Endpoints unter `/api/auth/`):
+  `email-link/` ist Registrierung und Magic Link zugleich — bestätigtes Konto → Login-Link,
+  sonst ein Link, der das Konto anlegt; die Antwort ist in beiden Fällen gleich (keine
+  Adress-Enumeration). `email-link/confirm/` löst ein, `login/` meldet per Passwort an,
+  `password/` setzt/ändert es, `verify-email/` schickt den Bestätigungslink erneut.
+  **Die Registrierung nimmt bewusst kein Passwort** (Pre-Account-Hijacking: sonst belegt
+  jemand eine fremde Adresse mit seinem Passwort); in den 15 Minuten nach einer Anmeldung
+  per Link darf ein Passwort ohne das alte gesetzt werden — das ist zugleich „Passwort
+  vergessen". Tokens sind signiert (`django.core.signing`), nicht gespeichert, aber
+  einmalig: sie tragen `last_login` und `verified_email`, die die erste Anmeldung ändert.
+  Login-Links gelten 15 min, Konto-Links 3 Tage. **`Profile.verified_email`** ist die
+  eindeutige, kleingeschriebene Login-Adresse, getrennt von `User.email` (Benachrichtigungen):
+  eine unbestätigte Adresse öffnet nie ein Konto; `PATCH me/` mit neuer Adresse schickt den
+  Bestätigungslink. Konto-Mails gehen synchron raus (`EMAIL_TIMEOUT`), unabhängig vom
+  Opt-out; die Links zeigen auf `FRONTEND_URL/app/login/link`. Drosselung: DRF
+  `ScopedRateThrottle` (`auth_login`, `auth_email`) plus höchstens 3 Links je Adresse in
+  15 min (`PER_ADDRESS_LIMIT`, still verworfen).
+  **Strava** (`app_auth/strava_oauth.py`): `POST /api/strava/auth/` meldet mit Strava an
+  (legt bei Bedarf Konto + Verbindung an), `POST /api/strava/connect/` hängt Strava an das
+  eingeloggte Konto. Ein Strava-Konto, das schon einem anderen Kudos-Konto gehört → 409
+  `strava_account_in_use`, ein zweites für dasselbe Konto → 409
+  `strava_already_connected`; zusammengeführt wird nie. Beim Verbinden wird ein von Hand
+  angelegtes Rad gleichen Namens mit dem Strava-Rad verknüpft statt verdoppelt
+  (`api/utils.py::sync_bikes_from_strava`, auch im vollen Sync).
+  `GET|PATCH|DELETE /api/strava/me/`, `POST /api/strava/logout/` bleiben. `GET me/` liefert
+  `athlete_id` (`null` ohne Strava), `strava_connected`, `email`, `login_email`,
+  `email_verified`, `has_password`, `auto_upload_to_strava`, `email_notifications_enabled`,
+  `needs_email`, die Einwilligungen und `can_upload`/`private_routes`; `PATCH me/`
+  (`UserSettingsSerializer`) schreibt `email` an den Django-`User`, alles andere ans
+  `Profile`. Wird zum ersten Mal eine Adresse gesetzt und `welcome_email_sent_at`
   ist noch leer, wird die bei der Erstanmeldung ins Leere gelaufene Willkommens-Mail
   nachgeholt.
   `DELETE me/?confirm=true` löscht das Konto samt aller Daten (Art. 17 DSGVO): es reicht,
-  den `User` zu löschen — `StravaProfile` hängt per OneToOne-CASCADE daran, `Bike`/`Ride`
-  per FK-CASCADE am Profil, alles Weitere daran. Die Bestätigung im Query-String ist
+  den `User` zu löschen — `Profile` hängt per OneToOne-CASCADE daran, `StravaConnection`,
+  `Bike`/`Ride` per CASCADE am Profil, alles Weitere daran (die Originaldateien der Fahrten
+  per `post_delete`-Signal). Die Bestätigung im Query-String ist
   Pflicht, weil ein versehentliches DELETE jahrelange Fahrthistorie entfernt.
   **Die E-Mail-Adresse wird bewusst nicht gehasht** — sie existiert ausschließlich zum
   Versenden (`app_notifications/services.py::send_templated_email`), an einen Hash lässt
   sich nichts schicken, und für Adressen wäre er ohnehin in Minuten rückrechenbar.
   Stattdessen ist sie dort entfernt, wo sie ohne Zweck sichtbar wäre: **nicht im Admin**
-  (`UserWithoutEmailAdmin` ersetzt Djangos `UserAdmin`; `StravaProfileAdmin` sucht nicht
+  (`UserWithoutEmailAdmin` ersetzt Djangos `UserAdmin`; `ProfileAdmin` sucht nicht
   über `user__email` — eine Suche verriete die Adresse auch ohne Anzeige, weil ein
   Treffer sie bestätigt) und **nicht in Logs** (bei Versandfehlern steht die
-  Athleten-Id; Logdateien leben länger und werden breiter gelesen als die Datenbank).
-  **Einwilligungen** (`app_auth/consent.py`): `StravaProfile.weather_consent_at`,
+  Profil-Id; Logdateien leben länger und werden breiter gelesen als die Datenbank).
+  **Einwilligungen** (`app_auth/consent.py`): `Profile.weather_consent_at`,
   `route_weather_consent_at` und `ai_consent_at` sind Zeitpunkte statt Flags, weil sie der Nachweis sind; `GET|PATCH me/`
   bilden sie als Bools ab. Stravas API Agreement verbietet die Weitergabe von Nutzerdaten an
   Dritte ohne ausdrückliche Einwilligung. Ohne Wetter-Einwilligung gehen beim Import keine
@@ -77,10 +117,14 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `Ride.track`/`RideStream.latlngs` sind ein deutlich sensiblerer Datensatz als jede
   Adresse.
   `api/utils.py` hat
-  `get_valid_access_token()`/`strava_get()` als geteilten Strava-HTTP-Helper mit
-  Token-Refresh + 401-Retry — von anderen Apps wiederverwendet.
+  `get_valid_access_token()`/`strava_get()`/`strava_request()` als geteilten
+  Strava-HTTP-Helper mit Token-Refresh + 401-Retry — von anderen Apps wiederverwendet. Sie
+  nehmen eine `StravaConnection` oder ein Profil mit Verbindung (sonst
+  `StravaNotConnected`).
+  Tests legen Konten mit `app_auth/testing.py::make_profile()` an: Profil- und Strava-Felder
+  gemischt, ohne `strava_athlete_id` entsteht ein Konto ohne Strava.
 - **`app_dashboard`** — Ride-Ingestion, Geodaten, Wetter/Wind. Models `Ride` (PostGIS-Track,
-  `weather_data` JSONField, FK zu `StravaProfile`+`Bike`), `RideStream` (Rohdaten-Zeitreihe).
+  `weather_data` JSONField, FK zu `Profile`+`Bike`), `RideStream` (Rohdaten-Zeitreihe).
   **`api/wind.py` ist die einzige Quelle für alles Windbezogene** (ersetzt das frühere
   `api/utils.py`, das dabei entfallen ist). `build_wind_segments()` teilt den vollen
   GPS-Stream in Abschnitte *gleicher Distanz* und rechnet je Abschnitt den dortigen Kurs
@@ -100,13 +144,63 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Refactoring `wind_direction_10m` mit in `weather_data`. **Altfahrten ohne dieses Feld
   bleiben auf `wind_source="none"` (Strecke sichtbar, keine Einfärbung), bis
   `recompute_wind` gelaufen ist — der Backfill gehört zu jedem Deploy dieser Änderung.**
+  **Fahrten ohne Strava.** `Ride.source` (`RideSource`: `strava` | `recorder` | `file` |
+  `manual`, Model-Default bewusst `manual` — eine fälschlich als `strava` markierte Fahrt
+  würde beim Trennen gelöscht), `Ride.strava_id` nullable (NULL = nicht auf Strava),
+  `Ride.external_id` (UUID vom Client, eindeutig je Athlet — Idempotenzschlüssel und
+  `external_id` beim Strava-Upload), `Ride.start_date_utc` (echte UTC für den Abgleich;
+  NULL bei Altfahrten), `Ride.source_file` (die hochgeladene Datei, unverändert).
+  `POST /api/activities/import/` (multipart: GPX/TCX/FIT aus dem Radcomputer oder vom
+  Gerät), `POST /api/activities/manual/`, `PATCH /api/activities/<id>/` (Name, Rad — ein
+  Radwechsel rechnet beide Räder neu), `DELETE /api/activities/<id>/` (nur nicht von Strava
+  stammende Fahrten; 400 `strava_ride` sonst, weil der nächste Sync sie zurückbrächte).
+  `api/ride_files.py` liest die Dateien in eine Form (`ParsedRide`), deren Punkte
+  `stream_data()` in die Form von Stravas Streams bringt — Wind, Regen und Verschleiß
+  rechnen damit unverändert. Geplante Routen ohne Zeitstempel werden abgelehnt
+  (`no_timestamps`), Größe und Punktzahl sind begrenzt. `api/ingest.py` legt die Fahrt an:
+  `start_date` als **Ortszeit, als UTC beschriftet** (wie Stravas `start_date_local`), die
+  Zone aus dem Startpunkt (`timezonefinder`), sonst die des Clients, sonst Europe/Berlin.
+  Danach `services.enrich_ride()` — **dieselbe Funktion wie beim Strava-Import** für
+  Wetter, Wind, Regen, Stream und Verschleiß. Die Originaldatei liegt in
+  `RideFileStorage` unter `RIDE_FILES_ROOT`: ohne URL, nie ausgeliefert, mit der Fahrt
+  gelöscht (`signals.py`). Darum führt `RideSerializer` seine Felder ausdrücklich und
+  `RideAdmin` blendet die Datei aus.
+  **`api/ride_matching.py::find_matching_ride()` ist die einzige Stelle, die entscheidet,
+  ob eine Fahrt schon da ist**: `external_id`, sonst Startzeit ± 2 min (UTC; Altfahrten
+  über Ortszeit) und Strecke ± 5 %. Beim Datei-Import → 409 `duplicate_ride`, beim
+  Strava-Import → nur verknüpfen (siehe unten).
+  **Upload zu Strava** (`api/strava_upload.py`, Model `StravaUpload` je Fahrt, Task
+  `upload_ride_to_strava`): erst speichern, dann im Hintergrund hochladen (Datei →
+  `POST /uploads` mit der `external_id`, Fahrt ohne Datei → `POST /activities`), mit
+  Backoff nachfragen, am Ende `strava_id` setzen und Rad/Radtyp/Feed per
+  `PUT /activities` nachtragen. Automatisch nach `Profile.auto_upload_to_strava`, je Fahrt
+  abwählbar (`upload_to_strava`), erneut über `POST activities/<id>/strava-upload/`.
+  „duplicate of activity N" von Strava (das Gerät hat sie selbst hochgeladen) → verknüpfen
+  statt Fehler. **Kein Duplikat beim Zurückmelden:** Webhook, voller Sync und Radcomputer
+  laufen alle durch `sync_activity_to_db`, das zuerst `link_to_local_ride()` versucht (unter
+  einer Zeilensperre auf das Profil) und eine passende lokale Fahrt nur verknüpft.
+  Importiert ein schnellerer Webhook doch eine Kopie, entfernt `link_ride_to_strava()` sie.
+  Ob Strava die `external_id` bei `GET /activities` unverändert zurückgibt, ist nicht
+  dokumentiert und nicht gegen das echte Strava geprüft — deshalb trägt der Zeitabgleich.
+  **Trennen** (`DELETE /api/strava/connection/?confirm=true`, ohne `confirm` 400 mit
+  `strava_rides`; dazu der Webhook bei Widerruf, `object_type=athlete`,
+  `updates.authorized=false`): Stravas API Policy verlangt, über die API bezogene Daten zu
+  löschen → Fahrten mit `source=strava` weg, eigene bleiben (nur entknüpft), Zugriff bei
+  Strava widerrufen, Bestätigung per Mail (`strava_disconnected.html`, Pflicht laut Policy).
+  **Der Verschleiß bleibt exakt stehen** (`api/strava_disconnect.py`): vorher je Teil
+  `prior_km`/`prior_weather_km` um den Strava-Anteil erhöht, und — sonst würde eine fällige
+  Kette wieder grün — `ComponentCheck.carried_km` (km nach der letzten Prüfung) und
+  `MaintenanceInterval.carried_km` (km seit der letzten Erledigung, gebunden an
+  `carried_km_baseline`; eine neue Erledigung zählt ohne Übertrag). Ein Webhook-`delete` auf
+  eine eigene Fahrt entknüpft sie nur.
   `api/services.py`: `StravaSyncService` (Bikes + paginierte Activities),
-  `StravaImportService.sync_activity_to_db` (Polyline-Decode → Shapely-RDP-Simplify →
-  Gear-Matching → Streams → Open-Meteo-Wetter → Windabschnitte), `WeatherService`,
+  `StravaImportService.sync_activity_to_db` (Abgleich mit lokalen Fahrten → Polyline-Decode
+  → Shapely-RDP-Simplify → Gear-Matching → Streams → `enrich_ride()`), `WeatherService`,
   `build_ride_summary_prompt` (baut den Prompt für die optionale KI-Fahrt-Zusammenfassung,
   nutzt denselben `app_maintenance.api.ai_providers.get_ai_provider()` wie die
   Wetter-Verschleiß-Erklärung — App-Grenze bewusst überschritten statt dupliziert).
-  Celery-Task `run_strava_sync` in `api/tasks.py`. Management-Command `recompute_wind.py`
+  Celery-Tasks `run_strava_sync` (nimmt die Id der `StravaConnection`) und
+  `upload_ride_to_strava` in `api/tasks.py`. Management-Command `recompute_wind.py`
   (Backfill, `--dry-run`) — rechnet `weather_data` inkl. Windrichtung und
   `RideStream.avg_headwind` neu, auch für Fahrten ohne GPS-Stream (Wind dann grob).
   **`WeatherService.get_historical_weather` fragt mit `timezone=auto`**: `Ride.start_date`
@@ -119,7 +213,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   jeder Stunde. Liste, Detail, Karte (`apply_ride_rain()`), Verschleiß und KI-Texte lesen
   daraus. Abgefragt wird **der Startpunkt**, das deckt `weather_consent_at` ab. Punkte entlang
   der Strecke (je Viertelstunde einer, auf ~1 km gerundet, max. 12 je Fahrt) gehen nur mit der
-  eigenen Einwilligung `StravaProfile.route_weather_consent_at` raus, die auf der
+  eigenen Einwilligung `Profile.route_weather_consent_at` raus, die auf der
   Wetter-Einwilligung aufbaut und mit ihr endet; geprüft wird in
   `WeatherService.get_ride_rain()` direkt vor dem Aufruf. Gespeichert werden nur Regenwerte.
   Altfahrten bekommen `ride_rain` durch `recompute_wind` (für den Backfill mit `--pause`, wegen
@@ -256,10 +350,11 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Landing-Page rechnet ohne Anmeldung und hält eine Kopie von Formel und Startwerten in
   `kudos_care_frontend/.../app-landing/models/wear-formula.ts`, Änderungen dort nachziehen),
   `ComponentCheck` (Log eines Checks/Release, optional `condition_pct` + Snooze;
-  `baseline_moment()` = ab hier zählen die km für den Warn-Status neu;
+  `baseline_moment()` = ab hier zählen die km für den Warn-Status neu, plus `carried_km`
+  für km, deren Fahrten beim Trennen von Strava gelöscht wurden;
   `DELETE components/<id>/check/` nimmt die letzte Prüfung zurück).
-  `AthleteMixin` (`api/views.py`) scoped alle Querysets auf
-  `request.session["strava_athlete_id"]`.
+  `AthleteMixin` (`api/views.py`) scoped alle Querysets auf das Profil des eingeloggten
+  Users (`app_auth/profiles.py::profile_for()`).
   **Query-Konventionen** (abgesichert durch `test_query_counts.py`, siehe Testing): die
   Bike-Endpoints dürfen nicht mit der Slot-Anzahl skalieren. Drei Regeln dahinter:
   (1) `Bike.total_distance_km` ist ein Property mit eigener `aggregate(Sum)`-Query —
@@ -582,7 +677,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
 - **`app_notifications`** — E-Mail-Versand, kein eigenes Domain-Model (keine Endpoints, kein
   `urls.py`). Dedupe-/Status-Felder für Benachrichtigungen liegen stattdessen direkt an den
   betroffenen Domain-Models (analog zu den KI-Cache-Feldern in `app_maintenance`):
-  `StravaProfile.email_notifications_enabled`/`welcome_email_sent_at`,
+  `Profile.email_notifications_enabled`/`welcome_email_sent_at`,
   `Component.last_warn_notified_status`, `Bike.predicted_unsafe_notified_for_date`.
   `services.py::send_templated_email()` rendert ein gemeinsames HTML-Template
   (`templates/emails/base_email.html`, alle E-Mails erben per `{% extends %}` davon) mit
@@ -608,7 +703,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Opt-out/fehlender E-Mail/Versandfehler `False` zurück statt zu werfen. Drei E-Mail-Typen, alle über `tasks.py`: (1) Willkommens-Mail
   (`send_welcome_email_task`) — automatisch bei Erstanmeldung (Hook in
   `app_auth/api/views.py::StravaAuthCallbackView`), rückwirkend für Bestandsnutzer per
-  Admin-Action "Willkommens-E-Mail senden" auf `StravaProfileAdmin`; (2) Komponenten-Warnung
+  Admin-Action "Willkommens-E-Mail senden" auf `ProfileAdmin`; (2) Komponenten-Warnung
   (warn/critical, gebündelt als eine Sammel-Mail statt einer Mail pro Komponente) — zwei
   Auslöser teilen sich denselben Dedupe (`Component.last_warn_notified_status`): sofort nach
   einer Fahrt (`check_component_warnings_for_bike`, siehe Hook in `app_maintenance`) und
@@ -628,22 +723,15 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `StravaImportService`. Management-Command `resync_strava_activities.py` für manuelles
   Re-Enqueue fehlgeschlagener Imports.
 - **`app_radcomputer`** — Backend für den Radcomputer im Frontend (Fahrt aufzeichnen am
-  Lenker). Keine Models, nur Durchreichen an Strava über `app_auth.api.utils.strava_request`
-  (Token-Refresh + einmaliger Retry bei 401): `POST /api/radcomputer/upload/` (TCX/GPX/FIT,
-  multipart) → Strava `/uploads`, `GET upload/<id>/` → Verarbeitungsstand,
+  Lenker). **Aufgezeichnete Fahrten gehen nicht hier durch**, sondern an
+  `POST /api/activities/import/` (`source=recorder`, siehe `app_dashboard`); die früheren
+  `upload/`, `upload/<id>/` und `activities/<id>/complete/` sind entfallen. Hier bleiben:
   `GET routes/` → gespeicherte Routen des Athleten (Radrouten zuerst, IDs als String, weil
   länger als JS-Zahlen, `polyline` = Stravas `summary_polyline` für den Umriss in der Liste,
-  leer ohne Kartendaten), `GET routes/<id>/gpx/` → GPX. Der Upload reicht `commute`,
-  `trainer` und `description` an Strava durch; was `/uploads` nicht annimmt (`sport_type`,
-  `gear_id`, `hide_from_home`), setzt danach `POST activities/<id>/complete/` per
-  `PUT /activities/{id}`. Das Rad muss ein eigenes `Bike` mit dieser `strava_bike_id` sein
-  (400 sonst), `sport_type` nur Rad-Arten. Derselbe Aufruf **importiert die Fahrt sofort**
-  (`process_strava_webhook.delay`), statt auf den Webhook zu warten; ist sie schon da, zieht
-  er nur das Rad nach und rechnet den Wetter-Verschleiß beider Räder neu. Upload braucht `activity:write`;
-  der Login fragt es mit an, Strava lässt es aber abwählen — fehlt es in
-  `StravaProfile.scope`, antworten Upload-Endpunkte mit 403 `code=scope_missing` und das
-  Frontend holt die Erlaubnis nach. Hochgeladene Fahrten importiert
-  `activities/<id>/complete/` direkt als `Ride` (siehe oben), der Webhook wäre der zweite Weg.
+  leer ohne Kartendaten), `GET routes/<id>/gpx/` → GPX (ohne Strava 403
+  `strava_not_connected`). Der Upload zu Strava braucht `activity:write`; der Login fragt es
+  mit an, Strava lässt es aber abwählen — fehlt es in `StravaConnection.scope`, meldet der
+  Import `strava_upload.status = scope_missing` und das Frontend holt die Erlaubnis nach.
   `GET wind/?lat=&lon=` liefert den **aktuellen** Wind am Standort (Open-Meteo-Forecast,
   `speed_kmh`/`gusts_kmh`/`direction_deg` meteorologisch = woher, wie `api/wind.py`), aus
   demselben Abruf außerdem `temperature_c` und `precipitation_mm` (Summe der letzten
@@ -653,7 +741,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Nachkommastellen (~1 km) gerundet, bevor sie rausgehen; das ist zugleich der
   Cache-Schlüssel (10 min, Djangos Default-Cache). Open-Meteo-Ausfall → 502, wird nicht
   gecacht. Koordinaten nie loggen. Der Radcomputer fragt alle 10 min bzw. 5 km neu.
-  Dazu zwei Models, beide per CASCADE am `StravaProfile` (Kontolöschung räumt sie mit
+  Dazu zwei Models, beide per CASCADE am `Profile` (Kontolöschung räumt sie mit
   ab): `RadcomputerSettings` (1:1, explizite Felder mit Choices/Bereichen statt JSON —
   einzige Ausnahme `data_pages`, die frei belegten Datenseiten als
   `[{name, fields: [...]}]`: Seitenzahl und Felder sind frei, der Serializer prüft nur
@@ -683,35 +771,39 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
 
 ## Auth-Flow
 
-Django Built-in `User` (kein `AUTH_USER_MODEL`-Override), 1:1 verknüpft mit `StravaProfile`.
-Frontend holt Strava-OAuth-`code` → `POST /api/strava/auth/` → Backend tauscht Token,
-erstellt/aktualisiert `User`+`StravaProfile`, ruft `login()`, speichert zusätzlich
-`strava_athlete_id` in der Session (wird downstream statt `request.user` genutzt).
+Django Built-in `User` (kein `AUTH_USER_MODEL`-Override), 1:1 verknüpft mit `Profile`,
+optional daran eine `StravaConnection`. Drei Wege hinein, alle enden in `login()`; danach
+findet jede View das Profil über `request.user`:
+- **E-Mail-Link** (`/api/auth/email-link/` → Mail → `/app/login/link?token=…` im Frontend →
+  `/api/auth/email-link/confirm/`), legt bei Bedarf das Konto an.
+- **Passwort** (`/api/auth/login/`), nur mit bestätigter Adresse.
+- **Strava-OAuth** (`code` → `POST /api/strava/auth/`): tauscht Token, findet das Konto über
+  die `StravaConnection` oder legt `User`+`Profile`+Verbindung an. Ist schon jemand
+  angemeldet, ruft das Frontend stattdessen `POST /api/strava/connect/` auf.
 Der echte Name (`firstname`/`lastname` aus der Strava-Antwort) wird bewusst **nicht**
 persistiert (kein DB-Feld, daher auch nicht im Admin sichtbar) — `StravaAuthCallbackView`
 gibt ihn nur einmalig im Login-Response direkt aus `athlete_data` zurück, `GET /api/strava/me/`
 liefert nur die `athlete_id`. Das Frontend cached den Namen für die Begrüßung clientseitig
 in `localStorage` (`StravaService.setLoggedInUser`/`displayNameStorageKey`), nicht im Backend.
-`StravaProfile.scope` hält die bei der **letzten** Anmeldung erteilten Strava-Rechte
+`StravaConnection.scope` hält die bei der **letzten** Anmeldung erteilten Strava-Rechte
 (kommagetrennt). Strava ersetzt sie bei jeder Anmeldung: Ein normaler Kudos-Login nach dem
 Freischalten im Radcomputer nimmt `activity:write` also wieder weg. Profile von vor dem
 Feld haben `""`. `GET /api/strava/me/` liefert daraus `can_upload`/`private_routes`.
 **Nur Session-Cookie-Auth**, kein JWT. `CsrfExemptSessionAuthentication`
-(`app_auth/mixins.py`) nur auf Login/Logout. Jede View setzt `permission_classes` explizit.
+(`app_auth/mixins.py`) nur auf den Anmelde-Endpoints und Logout. Jede View setzt `permission_classes` explizit.
 
 ### Dev-Mock ohne echten Strava-Login
 
 Für lokale Entwicklung ohne Strava-OAuth-Roundtrip: `POST /api/dev/login/`
-(`app_auth/api/dev_views.py::DevLoginView`) loggt einen festen Fake-Athleten
-(`app_auth/dev_auth.py::DEV_ATHLETE_ID`) ein — legt `User`+`StravaProfile` on-demand an,
-ruft `login()` und setzt `strava_athlete_id` in der Session, genau wie
-`StravaAuthCallbackView`. Die Route wird nur bei `settings.DEBUG=True` in
+(`app_auth/api/dev_views.py::DevLoginView`) loggt einen festen Fake-Nutzer
+(`app_auth/dev_auth.py::DEV_USERNAME`) **ohne Strava** ein — legt `User`+`Profile`
+on-demand an und ruft `login()`, so sieht man lokal den Weg jedes Kontos ohne Strava. Die Route wird nur bei `settings.DEBUG=True` in
 `app_auth/api/urls.py` registriert (existiert in Produktion also gar nicht), die View
 prüft `DEBUG` zusätzlich selbst als zweite Absicherung. Passende Testdaten dazu liefert
 das Management-Command `python manage.py seed_dev_data` (`app_maintenance/management/
 commands/seed_dev_data.py`, ebenfalls nur mit `DEBUG=True` lauffähig): legt ein Bike,
 montierte Komponenten (aus der bestehenden `component_templates`-Fixture) und eine
-Ride-Historie mit synthetischen Wetterdaten an und berechnet `weather_wear_km` synchron
+Ride-Historie (`source=recorder`, feste `external_id`s) mit synthetischen Wetterdaten an und berechnet `weather_wear_km` synchron
 (kein Celery-Worker nötig). Die Fake-Routen sind **geschlossene Schleifen** mit passendem
 `RideStream` (`_loop_route()`), nicht die frühere Zwei-Punkt-Gerade — nur so drehen sich
 die Kurse über die Fahrt und die Windabschnitte auf der Karte unterscheiden sich
@@ -730,6 +822,14 @@ die DB-Engine.
   `GET /api/v3/push_subscriptions` aktuell `403 Application Status: Inactive` — die
   Strava-App selbst ist auf strava.com/settings/api als inaktiv markiert, unabhängig vom
   Server. Muss dort reaktiviert werden, bevor die Subscription per API angelegt werden kann.
+  Vermutlich scheitern bis dahin auch die Uploads selbst erfasster Fahrten (`StravaUpload`
+  bleibt dann `failed`); der Abgleich hängt nicht am Webhook (Sync und Upload-Task
+  verknüpfen selbst).
+- Migrationen, die von `app_dashboard` abhängen, nie mit `("app_dashboard", "__latest__")`:
+  `app_maintenance/0025` tat das und bildete mit der ersten neuen Dashboard-Migration einen
+  Zyklus (inzwischen auf `0009` gepinnt). `app_auth/0011` (Umbenennung) hängt bewusst vom
+  letzten Bestandsstand jeder App ab, die noch `app_auth.stravaprofile` referenziert — auf
+  einer frischen DB ordnet Django sonst ein CreateModel hinter die Umbenennung.
 - `debug.log` ist aktuell in Git getrackt (siehe `git status`) — sollte vermutlich in
   `.gitignore`, prüfen bevor weitere Commits den Log-Diff aufblähen.
 - `core/celery.py` ruft `app.autodiscover_tasks()` ohne Argumente auf — das sucht bei
@@ -770,7 +870,11 @@ für `app_radcomputer/crypto.py`, der erste verschlüsselt, alle entschlüsseln 
 gespeicherten Orte unlesbar — gehört ins Backup der `.env`), `EMAIL_BACKEND` (Default Djangos SMTP-Backend),
 `EMAIL_HOST` (Default `smtp-relay.brevo.com`), `EMAIL_PORT` (Default `587`),
 `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` (Default `True`),
-`DEFAULT_FROM_EMAIL` (Default = `EMAIL_HOST_USER`), `FRONTEND_URL` (Basis für die Links in E-Mails; **ohne `DEBUG` Pflicht** — fehlt der Wert, bricht der Start mit `ImproperlyConfigured` ab. Vorher griff still `http://localhost:3000`, wodurch **jede Produktions-Mail auf den Rechner des Empfängers verlinkte**; aufgefallen ist das erst an echten Mails. Dev-Default ist jetzt `http://localhost:4200`, wo `ng serve` läuft), `MAINTENANCE_EMAIL_CHECK_HOUR` (Default `7`, Stunde der
+`DEFAULT_FROM_EMAIL` (Default = `EMAIL_HOST_USER`), `EMAIL_TIMEOUT` (Default `10` s; Konto-Mails
+gehen synchron im Request raus), `THROTTLE_AUTH_LOGIN`/`THROTTLE_AUTH_EMAIL` (Default
+`10/min`/`5/min`), `RIDE_FILES_ROOT` (Default `<BASE_DIR>/ride_files`; die Originaldateien
+selbst erfasster Fahrten — **nie in ein ausgeliefertes Verzeichnis legen**, gehört ins
+Backup), `FRONTEND_URL` (Basis für die Links in E-Mails; **ohne `DEBUG` Pflicht** — fehlt der Wert, bricht der Start mit `ImproperlyConfigured` ab. Vorher griff still `http://localhost:3000`, wodurch **jede Produktions-Mail auf den Rechner des Empfängers verlinkte**; aufgefallen ist das erst an echten Mails. Dev-Default ist jetzt `http://localhost:4200`, wo `ng serve` läuft), `MAINTENANCE_EMAIL_CHECK_HOUR` (Default `7`, Stunde der
 täglichen `app_notifications`-Checks). Die AI-Keys werden nur für die optionale
 KI-Erklärung gebraucht — ohne sie liefert der Endpoint kontrolliert 503, der Rest der App
 funktioniert unabhängig davon; E-Mail-Versand ist analog fehlertolerant
@@ -967,6 +1071,23 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   `GroupingAndSubjectTests` (je Rad, Dringendstes zuerst, Betreff nennt das Teil,
   deutsches Datum) und `RenderedWarningMailTests` (Link aufs Rad, kein roher Slug und
   kein „? km" im sichtbaren Text).
+- `app_auth/test_email_login.py`: Registrierung per Link (kein Passwort bei der
+  Registrierung, gleiche Antwort für bekannte/unbekannte Adresse), Login-Link einmalig und
+  15 min gültig, Konto-Link 3 Tage, manipulierte Tokens, Adress-Drossel, Passwort setzen /
+  ändern / vergessen, Bestätigung einer neuen Adresse, `email_in_use`,
+  `strava/connect/` (Rad-Abgleich per Name, 409 bei fremdem bzw. zweitem Strava-Konto).
+  `app_auth/test_without_strava.py`: ein Konto ohne Strava nutzt Räder und Fahrten,
+  Strava-Endpoints sagen `strava_not_connected`. `app_auth/test_profile_migration.py`:
+  `0011`/`0012` gegen das echte Schema (Tokens wandern mit, FKs bleiben, Altprofil ohne User
+  bekommt einen, Rückweg).
+- `app_dashboard/test_ride_import.py`: Parser (GPX, TCX, FIT über den echten Decoder mit
+  selbst geschriebenen Dateien aus `ride_file_samples.py`, Entity-Bombe, Route ohne Zeit),
+  Import (Ortszeit-Konvention, Zone aus dem Startpunkt, Idempotenz, `duplicate_ride`,
+  private Datei, Wetter nur mit Einwilligung), manuelle Fahrt, Bearbeiten und Löschen.
+  `app_dashboard/test_strava_roundtrip.py`: Upload-Schritte, „duplicate of" verknüpft,
+  Webhook vor Upload-Ende verknüpft statt zu importieren, Kopie wird entfernt,
+  Webhook-`delete`/-Widerruf, und **der Kernfall Trennen: Ampel, km, Wetter-km und
+  Intervall-km sind vorher und nachher identisch**.
 - `app_auth/tests.py`: `CurrentUserSettingsTests` (GET/PATCH `me/`, `needs_email`,
   Nachholen der Willkommens-Mail beim ersten Setzen einer Adresse — und nur dann),
   `StravaAuthCallbackWelcomeEmailTests` (Willkommens-Mail-Trigger nur bei
