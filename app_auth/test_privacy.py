@@ -15,7 +15,8 @@ from django.test import TestCase
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.models import Profile
+from app_auth.testing import make_profile
 from app_dashboard.models import Ride
 from app_maintenance.models import (
     Bike,
@@ -45,22 +46,21 @@ class AdminHidesEmailTests(TestCase):
         self.assertNotIn("email", user_admin.search_fields)
 
     def test_profile_admin_is_not_searchable_by_email(self):
-        profile_admin = admin.site._registry[StravaProfile]
+        profile_admin = admin.site._registry[Profile]
         self.assertNotIn("user__email", profile_admin.search_fields)
 
 
 class EmailStaysOutOfLogsTests(TestCase):
     """Logdateien leben länger und werden breiter gelesen als die Datenbank."""
 
-    def test_failed_send_logs_the_athlete_id_not_the_address(self):
+    def test_failed_send_logs_the_profile_id_not_the_address(self):
+        """Die Profil-Id, nicht die Athleten-Id: ein Konto ohne Strava hat keine."""
         from app_notifications.services import send_templated_email
 
         user = get_user_model().objects.create_user(
             username="logtest", email="geheim@example.com"
         )
-        profile = StravaProfile.objects.create(
-            user=user, strava_athlete_id=515151, expires_at=0
-        )
+        profile = make_profile(user=user)
 
         with self.assertLogs("my_app_debug", level="ERROR") as captured:
             # Ein nicht existierendes Template laesst den Versand scheitern und
@@ -72,7 +72,7 @@ class EmailStaysOutOfLogsTests(TestCase):
         self.assertFalse(ok)
         joined = "\n".join(captured.output)
         self.assertNotIn("geheim@example.com", joined)
-        self.assertIn("515151", joined)
+        self.assertIn(f"Profil {profile.pk} ", joined)
 
 
 class AccountDeletionTests(APITestCase):
@@ -82,12 +82,11 @@ class AccountDeletionTests(APITestCase):
         self.user = get_user_model().objects.create_user(
             username="del", email="weg@example.com"
         )
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=self.user, strava_athlete_id=606060, expires_at=0
         )
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = 606060
         session.save()
 
         self.bike = Bike.objects.create(
@@ -120,7 +119,7 @@ class AccountDeletionTests(APITestCase):
         self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
 
         self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
-        self.assertFalse(StravaProfile.objects.filter(pk=self.profile.pk).exists())
+        self.assertFalse(Profile.objects.filter(pk=self.profile.pk).exists())
         self.assertFalse(Bike.objects.filter(pk=self.bike.pk).exists())
         self.assertEqual(Ride.objects.count(), 0)
         self.assertEqual(ComponentSlot.objects.count(), 0)
@@ -133,7 +132,7 @@ class AccountDeletionTests(APITestCase):
 
     def test_other_athletes_are_untouched(self):
         other_user = get_user_model().objects.create_user(username="bleibt")
-        other_profile = StravaProfile.objects.create(
+        other_profile = make_profile(
             user=other_user, strava_athlete_id=707070, expires_at=0
         )
         other_bike = Bike.objects.create(

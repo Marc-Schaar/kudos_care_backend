@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
-from app_auth.models import StravaProfile
+from app_auth.models import Profile
 
 from .api.usage import (
     RideLedger,
@@ -122,7 +122,7 @@ class BikeQuerySet(models.QuerySet):
 
 class Bike(models.Model):
     athlete = models.ForeignKey(
-        StravaProfile,
+        Profile,
         on_delete=models.CASCADE,
         related_name="bikes",
     )
@@ -315,7 +315,7 @@ class ComponentGroup(models.Model):
 
 
 class ComponentTemplateQuerySet(models.QuerySet):
-    def visible_to(self, athlete: StravaProfile) -> "ComponentTemplateQuerySet":
+    def visible_to(self, athlete: Profile) -> "ComponentTemplateQuerySet":
         """Der gemeinsame Katalog plus die eigenen Vorlagen dieses Nutzers."""
         return self.filter(
             models.Q(owner__isnull=True, is_system=True) | models.Q(owner=athlete)
@@ -335,7 +335,7 @@ class ComponentTemplate(models.Model):
 
     name = models.CharField(max_length=100)
     owner = models.ForeignKey(
-        StravaProfile,
+        Profile,
         on_delete=models.CASCADE,
         null=True,
         blank=True,

@@ -16,7 +16,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_dashboard.models import Ride, RideStream
 from app_maintenance.api.services import attach_segment_wear
 from app_maintenance.models import (
@@ -101,7 +101,7 @@ class WearImpactSegmentProfileViewTests(APITestCase):
 
     def setUp(self):
         user = get_user_model().objects.create_user(username="segment-wear")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=user,
             strava_athlete_id=445566,
             access_token="t",
@@ -163,7 +163,6 @@ class WearImpactSegmentProfileViewTests(APITestCase):
 
         self.client.force_login(user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
     def test_profile_matches_wind_segments_and_sums_to_the_surcharge(self):

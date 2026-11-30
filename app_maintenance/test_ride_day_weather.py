@@ -14,7 +14,7 @@ from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_dashboard.api import forecast_weather
 from app_dashboard.api.forecast_weather import (
     compass_label,
@@ -80,7 +80,7 @@ class RideDayWeatherTests(TestCase):
     def setUp(self) -> None:
         cache.clear()
         user = get_user_model().objects.create_user(username="w", password="pw")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=user,
             strava_athlete_id=82001,
             access_token="t",

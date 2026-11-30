@@ -14,8 +14,8 @@ class DevLoginView(APIView):
     """
     Nur in DEBUG erreichbar (siehe urls.py — die Route wird nur bei settings.DEBUG
     registriert; die Prüfung hier ist eine zweite Absicherung falls die View trotzdem
-    direkt importiert würde). Loggt einen festen Fake-Athleten ein, ohne echten
-    Strava-OAuth-Roundtrip — siehe app_auth/dev_auth.py und das Management-Command
+    direkt importiert würde). Loggt einen festen Fake-Nutzer (ohne Strava) ein, ohne echten
+    Login-Roundtrip — siehe app_auth/dev_auth.py und das Management-Command
     seed_dev_data (app_maintenance) für passende Testdaten dazu.
     """
 
@@ -28,14 +28,13 @@ class DevLoginView(APIView):
 
         profile = get_or_create_dev_profile()
         login(request, profile.user)
-        request.session["strava_athlete_id"] = profile.strava_athlete_id
 
         return Response(
             {
                 "status": "success",
-                "message": "Dev-Login erfolgreich (Mock, kein echter Strava-Login).",
+                "message": "Dev-Login erfolgreich (Mock, kein echter Login).",
                 "athlete": {
-                    "id": profile.strava_athlete_id,
+                    "id": None,
                     "firstname": "Dev",
                     "lastname": "User",
                 },

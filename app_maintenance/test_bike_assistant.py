@@ -17,7 +17,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_maintenance.api.bike_assistant import suggest_models, suggest_setup
 from app_maintenance.models import (
     Bike,
@@ -51,7 +51,7 @@ class KudoCatalogGuardTests(APITestCase):
 
     def setUp(self):
         user = get_user_model().objects.create_user(username="kudo")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=user,
             strava_athlete_id=445566,
             access_token="t",
@@ -336,7 +336,6 @@ class AssistantEndpointTests(KudoCatalogGuardTests):
         self.profile.save(update_fields=["ai_consent_at"])
         self.client.force_login(self.profile.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
     @patch("app_maintenance.api.ai_providers.requests.post")
@@ -391,7 +390,7 @@ class AssistantEndpointTests(KudoCatalogGuardTests):
 
     def test_setup_for_foreign_bike_is_404(self):
         other_user = get_user_model().objects.create_user(username="fremd")
-        other_profile = StravaProfile.objects.create(
+        other_profile = make_profile(
             user=other_user,
             strava_athlete_id=998877,
             access_token="t",
@@ -440,7 +439,7 @@ class KudoPromptTests(APITestCase):
 
     def setUp(self):
         user = get_user_model().objects.create_user(username="kudoprompt")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=user,
             strava_athlete_id=778899,
             access_token="t",
@@ -546,7 +545,7 @@ class KudoSpecConsistencyTests(APITestCase):
 
     def setUp(self):
         user = get_user_model().objects.create_user(username="kudospec")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=user,
             strava_athlete_id=112233,
             access_token="t",

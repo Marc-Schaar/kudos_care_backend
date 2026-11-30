@@ -5,7 +5,8 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.models import Profile
+from app_auth.testing import make_profile
 
 
 def _strava_token_response(athlete_id):
@@ -38,7 +39,7 @@ class StravaAuthCallbackWelcomeEmailTests(APITestCase):
         response = self.client.post("/api/strava/auth/", {"code": "abc123"})
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        profile = StravaProfile.objects.get(strava_athlete_id=athlete_id)
+        profile = Profile.objects.get(strava__athlete_id=athlete_id)
         mock_delay.assert_called_once_with(profile.id)
 
     @patch("app_auth.api.views.send_welcome_email_task.delay")
@@ -47,7 +48,7 @@ class StravaAuthCallbackWelcomeEmailTests(APITestCase):
         user = get_user_model().objects.create_user(
             username="strava_70002", password="pw"
         )
-        StravaProfile.objects.create(
+        make_profile(
             user=user,
             strava_athlete_id=70002,
             access_token="old",
@@ -69,7 +70,7 @@ class CurrentUserSettingsTests(APITestCase):
 
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="settings-user")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=self.user,
             strava_athlete_id=112233,
             access_token="t",
@@ -78,7 +79,6 @@ class CurrentUserSettingsTests(APITestCase):
         )
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
     def test_get_reports_needs_email_when_none_stored(self):

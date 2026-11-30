@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from app_auth.models import StravaProfile
+from app_auth.models import StravaConnection
 
 from ..models import Ride
 
@@ -9,9 +9,9 @@ class StravaAuthSerializer(serializers.Serializer):
     code = serializers.CharField(required=True, write_only=True)
 
 
-class StravaSyncStatusSerializer(serializers.ModelSerializer[StravaProfile]):
+class StravaSyncStatusSerializer(serializers.ModelSerializer[StravaConnection]):
     class Meta:
-        model = StravaProfile
+        model = StravaConnection
         fields = [
             "sync_status",
             "sync_started_at",

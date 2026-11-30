@@ -15,7 +15,8 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.models import Profile
+from app_auth.testing import make_profile
 from app_dashboard.models import Ride
 
 from .api.serializers import compute_wear
@@ -40,10 +41,10 @@ class MaintenanceTestCase(APITestCase):
         self.login(self.profile)
         self.bike = self.make_bike()
 
-    def make_profile(self) -> StravaProfile:
+    def make_profile(self) -> Profile:
         athlete_id = next(_athlete_ids)
         user = get_user_model().objects.create_user(username=f"u{athlete_id}")
-        return StravaProfile.objects.create(
+        return make_profile(
             user=user,
             strava_athlete_id=athlete_id,
             access_token="t",
@@ -51,17 +52,16 @@ class MaintenanceTestCase(APITestCase):
             expires_at=0,
         )
 
-    def make_bike(self, profile: StravaProfile | None = None) -> Bike:
+    def make_bike(self, profile: Profile | None = None) -> Bike:
         return Bike.objects.create(
             athlete=profile or self.profile,
             name="Testrad",
             bike_type=self.bike_type,
         )
 
-    def login(self, profile: StravaProfile) -> None:
+    def login(self, profile: Profile) -> None:
         self.client.force_login(profile.user)
         session = self.client.session
-        session["strava_athlete_id"] = profile.strava_athlete_id
         session.save()
 
     def advance(self, **delta) -> None:

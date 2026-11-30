@@ -97,7 +97,7 @@ def _template(name: str) -> ComponentTemplate:
 
 class Command(BaseCommand):
     help = (
-        "Erzeugt einen kompletten Fake-Datensatz (StravaProfile, Bike, montierte "
+        "Erzeugt einen kompletten Fake-Datensatz (Profil, Bike, montierte "
         "Komponenten, Ride-Historie mit Wetterdaten) fuer die lokale Entwicklung, ohne "
         "echten Strava-OAuth-Login oder echte Strava-API-Calls. Nur mit DEBUG=True lauffaehig. "
         "Login dazu ueber POST /api/dev/login/ (siehe app_auth/api/dev_views.py)."
@@ -130,7 +130,7 @@ class Command(BaseCommand):
 
         profile = get_or_create_dev_profile()
         self.stdout.write(
-            f"StravaProfile (athlete_id={profile.strava_athlete_id}) bereit."
+            f"Profil {profile.pk} (Benutzer {profile.user.username}) bereit."
         )
 
         if ComponentTemplate.objects.count() == 0:
@@ -344,7 +344,7 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Fertig. Login als Dev-Athlet (athlete_id={profile.strava_athlete_id}) via "
+                f"Fertig. Login als Dev-Nutzer ({profile.user.username}) via "
                 "POST /api/dev/login/ (nur mit DEBUG=True verfügbar)."
             )
         )

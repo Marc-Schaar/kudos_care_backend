@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_dashboard.models import Ride
 from app_maintenance.api.serializers import compute_wear
 from app_maintenance.api.services import WeatherWearService
@@ -21,7 +21,7 @@ from app_maintenance.models import (
 
 
 def _make_profile(user, strava_athlete_id=12345):
-    return StravaProfile.objects.create(
+    return make_profile(
         user=user,
         strava_athlete_id=strava_athlete_id,
         access_token="token",
@@ -38,7 +38,6 @@ class ComponentCheckTests(APITestCase):
         self.profile = _make_profile(self.user)
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
         self.bike = Bike.objects.create(

@@ -7,7 +7,7 @@ from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
 from django.utils.html import strip_tags
 
-from app_auth.models import StravaProfile
+from app_auth.models import Profile
 
 logger = logging.getLogger("my_app_debug")
 
@@ -34,7 +34,7 @@ def html_to_plaintext(html: str) -> str:
 
 
 def send_templated_email(
-    profile: StravaProfile, subject: str, template_name: str, context: dict
+    profile: Profile, subject: str, template_name: str, context: dict
 ) -> bool:
     """
     Rendert `template_name` (erwartet ein {% extends "emails/base_email.html" %}-Template)
@@ -67,12 +67,12 @@ def send_templated_email(
         message.send()
         return True
     except Exception:
-        # Bewusst die Athleten-Id statt der Adresse: Logdateien leben länger,
+        # Bewusst die Profil-Id statt der Adresse: Logdateien leben länger,
         # werden breiter gelesen und seltener gelöscht als die Datenbank —
         # personenbezogene Daten gehören dort nicht hinein.
         logger.exception(
-            "E-Mail-Versand an Athlet %s (Template %s) fehlgeschlagen.",
-            profile.strava_athlete_id,
+            "E-Mail-Versand an Profil %s (Template %s) fehlgeschlagen.",
+            profile.pk,
             template_name,
         )
         return False

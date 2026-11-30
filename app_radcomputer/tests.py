@@ -8,14 +8,13 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_radcomputer.models import RadcomputerSettings, SavedPlace
 
 
 def login_as(client, user, athlete_id: int) -> None:
     client.force_login(user)
     session = client.session
-    session["strava_athlete_id"] = athlete_id
     session.save()
 
 
@@ -30,7 +29,7 @@ def fake(status=200, json=None, content=b""):
 class RadcomputerTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create(username="strava_4711")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=self.user,
             strava_athlete_id=4711,
             access_token="acc-1",
@@ -40,7 +39,6 @@ class RadcomputerTests(APITestCase):
         )
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = 4711
         session.save()
 
     def upload(self):
@@ -78,8 +76,8 @@ class RadcomputerTests(APITestCase):
         )
 
     def test_upload_without_write_scope_asks_for_permission(self):
-        self.profile.scope = "activity:read_all,profile:read_all"
-        self.profile.save()
+        self.profile.strava.scope = "activity:read_all,profile:read_all"
+        self.profile.strava.save()
         res = self.upload()
         self.assertEqual(res.status_code, 403)
         self.assertEqual(res.data["code"], "scope_missing")
@@ -115,8 +113,8 @@ class RadcomputerTests(APITestCase):
         post.return_value = Mock(
             raise_for_status=Mock(side_effect=__import__("requests").HTTPError("400"))
         )
-        self.profile.expires_at = 0
-        self.profile.save()
+        self.profile.strava.expires_at = 0
+        self.profile.strava.save()
         self.assertEqual(self.client.get("/api/radcomputer/routes/").status_code, 401)
 
     @patch("app_auth.api.utils.requests.request")
@@ -164,7 +162,7 @@ class RadcomputerTests(APITestCase):
 class RadcomputerSettingsTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create(username="strava_4711")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=self.user,
             strava_athlete_id=4711,
             access_token="a",
@@ -211,7 +209,7 @@ class RadcomputerSettingsTests(APITestCase):
 class SavedPlaceTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create(username="strava_4711")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=self.user,
             strava_athlete_id=4711,
             access_token="a",
@@ -250,7 +248,7 @@ class SavedPlaceTests(APITestCase):
 
     def test_delete_and_athlete_scoping(self):
         other_user = User.objects.create(username="strava_9")
-        other = StravaProfile.objects.create(
+        other = make_profile(
             user=other_user,
             strava_athlete_id=9,
             access_token="a",
@@ -325,7 +323,7 @@ class WindTests(APITestCase):
     def setUp(self):
         cache.clear()
         self.user = User.objects.create(username="strava_4711")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=self.user,
             strava_athlete_id=4711,
             access_token="acc-1",
@@ -418,7 +416,7 @@ class RadcomputerLayoutSettingsTests(APITestCase):
 
     def setUp(self):
         self.user = User.objects.create(username="strava_4712")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=self.user,
             strava_athlete_id=4712,
             access_token="a",
@@ -476,7 +474,7 @@ class ActivityCompleteTests(APITestCase):
         from app_maintenance.models import Bike, BikeType
 
         self.user = User.objects.create(username="strava_4713")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=self.user,
             strava_athlete_id=4713,
             access_token="acc",
@@ -562,8 +560,8 @@ class ActivityCompleteTests(APITestCase):
         recompute.assert_called_once_with(self.bike.pk)
 
     def test_requires_write_scope(self):
-        self.profile.scope = "activity:read_all"
-        self.profile.save()
+        self.profile.strava.scope = "activity:read_all"
+        self.profile.strava.save()
         res = self.complete()
         self.assertEqual(res.status_code, 403)
         self.assertEqual(res.data["code"], "scope_missing")

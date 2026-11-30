@@ -25,9 +25,14 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from app_auth.api.utils import strava_request
+from app_auth.api.utils import StravaNotConnected, strava_request
 from app_auth.consent import has_weather_consent
-from app_auth.models import StravaProfile
+from app_auth.models import Profile, StravaConnection
+from app_auth.profiles import (
+    StravaNotConnectedError,
+    profile_for,
+    strava_connection_for,
+)
 from app_dashboard.models import Ride
 from app_maintenance.api.tasks import recompute_weather_wear_for_bike
 from app_maintenance.models import Bike
@@ -54,16 +59,19 @@ def _error(message: str, http_status: int, **extra) -> Response:
 class RadcomputerView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def get_athlete(self) -> StravaProfile:
-        return get_object_or_404(
-            StravaProfile,
-            strava_athlete_id=self.request.session.get("strava_athlete_id"),
-        )
+    def get_athlete(self) -> Profile:
+        return profile_for(self.request)
+
+    def get_strava(self) -> StravaConnection:
+        """Die Strava-Verbindung, sonst 403 `strava_not_connected`."""
+        return strava_connection_for(self.request)
 
     def strava(self, profile, method: str, path: str, **kwargs):
         """Aufruf mit Klartext-Fehlern statt Exceptions."""
         try:
             res = strava_request(profile, method, f"{STRAVA_API}{path}", **kwargs)
+        except StravaNotConnected:
+            raise StravaNotConnectedError()
         except requests.HTTPError:
             # Refresh abgelehnt: Zugriff in Strava widerrufen.
             return None, _error(
@@ -106,7 +114,7 @@ class UploadView(RadcomputerView):
 
     def post(self, request):
         profile = self.get_athlete()
-        if not profile.has_scope("activity:write"):
+        if not self.get_strava().has_scope("activity:write"):
             return _scope_missing()
         ride_file = request.FILES.get("file")
         if ride_file is None:
@@ -143,7 +151,7 @@ class UploadStatusView(RadcomputerView):
 
     def get(self, request, upload_id: int):
         profile = self.get_athlete()
-        if not profile.has_scope("activity:write"):
+        if not self.get_strava().has_scope("activity:write"):
             return _scope_missing()
         res, err = self.strava(profile, "GET", f"/uploads/{upload_id}")
         return err or _upload_response(res)
@@ -193,7 +201,7 @@ class ActivityCompleteView(RadcomputerView):
 
     def post(self, request, activity_id: int):
         profile = self.get_athlete()
-        if not profile.has_scope("activity:write"):
+        if not self.get_strava().has_scope("activity:write"):
             return _scope_missing()
         serializer = ActivityCompleteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -225,7 +233,7 @@ class ActivityCompleteView(RadcomputerView):
             process_strava_webhook.delay(
                 {
                     "object_id": activity_id,
-                    "owner_id": profile.strava_athlete_id,
+                    "owner_id": self.get_strava().athlete_id,
                     "aspect_type": "create",
                 }
             )
@@ -257,7 +265,7 @@ class RouteListView(RadcomputerView):
         res, err = self.strava(
             profile,
             "GET",
-            f"/athletes/{profile.strava_athlete_id}/routes",
+            f"/athletes/{self.get_strava().athlete_id}/routes",
             params={"page": page, "per_page": 50},
         )
         if err:

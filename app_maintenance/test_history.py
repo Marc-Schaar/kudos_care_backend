@@ -16,7 +16,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 
 from .models import (
     AssemblyStatus,
@@ -44,7 +44,7 @@ def _moment(day: date) -> datetime:
 class BikeHistoryTests(APITestCase):
     def setUp(self) -> None:
         self.user = get_user_model().objects.create_user(username="hist", password="pw")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=self.user,
             strava_athlete_id=82001,
             access_token="t",
@@ -59,7 +59,6 @@ class BikeHistoryTests(APITestCase):
         )
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
         self.drive = ComponentGroup.objects.create(
@@ -264,7 +263,7 @@ class BikeHistoryTests(APITestCase):
         other_user = get_user_model().objects.create_user(
             username="other", password="pw"
         )
-        other = StravaProfile.objects.create(
+        other = make_profile(
             user=other_user,
             strava_athlete_id=82002,
             access_token="t",

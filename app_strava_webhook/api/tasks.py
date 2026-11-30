@@ -1,7 +1,7 @@
 from celery import shared_task
 
 from app_auth.api.utils import strava_get
-from app_auth.models import StravaProfile
+from app_auth.models import StravaConnection
 from app_dashboard.api.services import StravaImportService
 from app_dashboard.models import Ride
 from app_maintenance.api.tasks import recompute_weather_wear_for_bike
@@ -14,7 +14,7 @@ def process_strava_webhook(self, data):
     event_type = data.get("aspect_type")
     if event_type == "delete":
         rides = Ride.objects.filter(
-            strava_id=activity_id, athlete__strava_athlete_id=athlete_id
+            strava_id=activity_id, athlete__strava__athlete_id=athlete_id
         )
         bike_ids = list(
             rides.exclude(bike__isnull=True).values_list("bike_id", flat=True)
@@ -33,14 +33,19 @@ def process_strava_webhook(self, data):
         if not activity_id or event_type != "create":
             return "Kein Import nötig"
 
-        try:
-            profile = StravaProfile.objects.get(strava_athlete_id=athlete_id)
-        except StravaProfile.DoesNotExist:
-            return f"Kein StravaProfile für Athlet {athlete_id} gefunden, kein Import möglich."
+        connection = (
+            StravaConnection.objects.select_related("profile")
+            .filter(athlete_id=athlete_id)
+            .first()
+        )
+        if connection is None:
+            return (
+                f"Keine Strava-Verbindung für Athlet {athlete_id}, kein Import möglich."
+            )
 
         try:
             response = strava_get(
-                profile,
+                connection,
                 f"https://www.strava.com/api/v3/activities/{activity_id}",
                 timeout=10,
             )
@@ -52,7 +57,7 @@ def process_strava_webhook(self, data):
 
             StravaImportService.sync_activity_to_db(
                 response.json(),
-                profile,
+                connection.profile,
             )
             return f"Aktivität {activity_id} importiert"
 

@@ -2,10 +2,8 @@ import logging
 
 import requests
 from django.conf import settings
-from django.contrib.auth import login, logout
-from django.contrib.auth.models import User
+from django.contrib.auth import get_user_model, login, logout
 from django.db import transaction
-from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -20,13 +18,44 @@ from app_auth.consent import (
     has_weather_consent,
 )
 from app_auth.mixins import CsrfExemptSessionAuthentication
-from app_auth.models import StravaProfile
+from app_auth.models import Profile, StravaConnection
+from app_auth.profiles import profile_or_none
 from app_notifications.tasks import send_welcome_email_task
 
 from .serializers import StravaAuthSerializer, UserSettingsSerializer
 from .utils import sync_bikes_from_strava
 
 logger = logging.getLogger("my_app_debug")
+
+
+def connect_strava_login(athlete_id: int, tokens: dict) -> tuple[Profile, bool]:
+    """
+    Strava-Login: das Profil zu diesem Strava-Konto, bei Bedarf neu angelegt.
+
+    Gibt `(profile, created)` zurück. Die Tokens der Verbindung werden bei jedem
+    Login ersetzt.
+    """
+    with transaction.atomic():
+        connection = (
+            StravaConnection.objects.select_for_update()
+            .select_related("profile__user")
+            .filter(athlete_id=athlete_id)
+            .first()
+        )
+        if connection is not None:
+            for field, value in tokens.items():
+                setattr(connection, field, value)
+            connection.save(update_fields=list(tokens))
+            return connection.profile, False
+
+        user, _ = get_user_model().objects.get_or_create(
+            username=f"strava_{athlete_id}"
+        )
+        profile, _ = Profile.objects.get_or_create(user=user)
+        StravaConnection.objects.create(
+            profile=profile, athlete_id=athlete_id, **tokens
+        )
+        return profile, True
 
 
 class StravaAuthCallbackView(APIView):
@@ -73,25 +102,24 @@ class StravaAuthCallbackView(APIView):
                 )
 
             athlete_data = response_data.get("athlete", {})
-
-            profile, created = StravaProfile.objects.update_or_create(
-                strava_athlete_id=athlete_data.get("id"),
-                defaults={
-                    "access_token": response_data.get("access_token"),
-                    "refresh_token": response_data.get("refresh_token"),
-                    "expires_at": response_data.get("expires_at"),
-                    # Ein neuer Token traegt genau die Rechte dieser Anmeldung, auch wenn
-                    # vorher mehr erteilt waren (z.B. activity:write fuer den Radcomputer).
-                    "scope": ",".join(sorted(granted_scopes)),
-                },
-            )
-
-            if not profile.user:
-                user, _ = User.objects.get_or_create(
-                    username=f"strava_{athlete_data.get('id')}"
+            athlete_id = athlete_data.get("id")
+            if not athlete_id:
+                return Response(
+                    {"error": "Strava hat keinen Athleten mitgeliefert."},
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
-                profile.user = user
-                profile.save()
+
+            tokens = {
+                "access_token": response_data.get("access_token"),
+                "refresh_token": response_data.get("refresh_token"),
+                "expires_at": response_data.get("expires_at"),
+                # Ein neuer Token traegt genau die Rechte dieser Anmeldung, auch wenn
+                # vorher mehr erteilt waren (z.B. activity:write fuer den Radcomputer).
+                "scope": ",".join(sorted(granted_scopes)),
+            }
+            profile, created = connect_strava_login(athlete_id, tokens)
+
+            if created:
                 sync_bikes_from_strava(athlete_data, profile)
                 send_welcome_email_task.delay(profile.id)
 
@@ -106,13 +134,12 @@ class StravaAuthCallbackView(APIView):
 
             login(request, profile.user)
 
-            request.session["strava_athlete_id"] = profile.strava_athlete_id
             return Response(
                 {
                     "status": "success",
                     "message": "Erfolgreich mit Strava verbunden!",
                     "athlete": {
-                        "id": profile.strava_athlete_id,
+                        "id": athlete_id,
                         "firstname": athlete_data.get("firstname", ""),
                         "lastname": athlete_data.get("lastname", ""),
                     },
@@ -149,16 +176,15 @@ class CurrentUserView(APIView):
     aber nie von allein.
     """
 
-    def _profile(self, request) -> StravaProfile | None:
-        athlete_id = request.session.get("strava_athlete_id")
-        if not athlete_id:
-            return None
-        return get_object_or_404(StravaProfile, strava_athlete_id=athlete_id)
+    def _profile(self, request) -> Profile | None:
+        return profile_or_none(request)
 
-    def _payload(self, profile: StravaProfile) -> dict:
+    def _payload(self, profile: Profile) -> dict:
         email = getattr(profile.user, "email", "") or ""
+        strava = profile.strava_connection
         return {
-            "athlete_id": profile.strava_athlete_id,
+            "athlete_id": strava.athlete_id if strava else None,
+            "strava_connected": strava is not None,
             "email": email,
             "email_notifications_enabled": profile.email_notifications_enabled,
             "needs_email": not email,
@@ -167,8 +193,8 @@ class CurrentUserView(APIView):
             "ai_consent": has_ai_consent(profile),
             # Radcomputer: Upload zu Strava und private Routen brauchen eigene Rechte,
             # die erst auf Wunsch erteilt werden (siehe app_radcomputer).
-            "can_upload": profile.has_scope("activity:write"),
-            "private_routes": profile.has_scope("read_all"),
+            "can_upload": bool(strava and strava.has_scope("activity:write")),
+            "private_routes": bool(strava and strava.has_scope("read_all")),
         }
 
     @method_decorator(ensure_csrf_cookie)
@@ -247,11 +273,10 @@ class CurrentUserView(APIView):
         """
         Löscht das Konto samt aller Daten — Art. 17 DSGVO.
 
-        Es reicht, den `User` zu löschen: `StravaProfile` hängt per
-        OneToOne-CASCADE daran, `Bike` und `Ride` per FK-CASCADE am Profil, und
+        Es reicht, den `User` zu löschen: `Profile` hängt per OneToOne-CASCADE
+        daran, `StravaConnection`, `Bike` und `Ride` per CASCADE am Profil, und
         alles Weitere (Slots, Components, Nutzungszeiträume, Checks, Streams)
-        wiederum daran. Ein Profil ohne User wäre ein Datenrest ohne Zugang —
-        deshalb der Weg über den User und nicht über das Profil.
+        wiederum daran.
 
         `?confirm=true` ist Pflicht. Ein versehentliches DELETE auf diese Route
         löscht jahrelange Fahrthistorie unwiederbringlich; eine Bestätigung nur
@@ -274,18 +299,14 @@ class CurrentUserView(APIView):
             )
 
         user = profile.user
-        athlete_id = profile.strava_athlete_id
+        profile_id = profile.pk
 
         with transaction.atomic():
-            if user is not None:
-                user.delete()
-            else:
-                # Altbestand ohne verknüpften User: dann das Profil direkt.
-                profile.delete()
+            user.delete()
 
         logout(request)
         request.session.flush()
-        # Bewusst nur die Athleten-Id, keine Adresse — Logs leben länger und
+        # Bewusst nur die Profil-Id, keine Adresse — Logs leben länger und
         # sind breiter zugänglich als die Datenbank.
-        logger.info("Konto des Athleten %s auf Wunsch gelöscht.", athlete_id)
+        logger.info("Konto %s auf Wunsch gelöscht.", profile_id)
         return Response(status=status.HTTP_204_NO_CONTENT)

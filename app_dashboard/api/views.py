@@ -12,7 +12,8 @@ from rest_framework.views import APIView
 
 from app_auth.consent import ai_consent_required_response, has_ai_consent
 from app_auth.mixins import CsrfExemptSessionAuthentication
-from app_auth.models import StravaProfile
+from app_auth.models import StravaConnection
+from app_auth.profiles import strava_connection_for
 from app_maintenance.api.ai_providers import generate_reviewed_text, get_ai_provider
 from app_maintenance.api.services import (
     attach_segment_wear,
@@ -42,13 +43,10 @@ class StravaSyncView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        profile = get_object_or_404(
-            StravaProfile,
-            strava_athlete_id=request.session.get("strava_athlete_id"),
-        )
+        connection = strava_connection_for(request)
 
-        updated = StravaProfile.objects.filter(
-            pk=profile.pk, sync_status__in=["idle", "success", "error", "cancelled"]
+        updated = StravaConnection.objects.filter(
+            pk=connection.pk, sync_status__in=["idle", "success", "error", "cancelled"]
         ).update(
             sync_status="running",
             sync_started_at=timezone.now(),
@@ -58,8 +56,8 @@ class StravaSyncView(APIView):
         )
 
         if updated:
-            async_result = run_strava_sync.delay(profile.pk)
-            StravaProfile.objects.filter(pk=profile.pk).update(
+            async_result = run_strava_sync.delay(connection.pk)
+            StravaConnection.objects.filter(pk=connection.pk).update(
                 sync_task_id=async_result.id
             )
 
@@ -73,18 +71,17 @@ class StravaSyncCancelView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        profile = get_object_or_404(
-            StravaProfile,
-            strava_athlete_id=request.session.get("strava_athlete_id"),
-        )
+        connection = strava_connection_for(request)
 
-        if profile.sync_status != "running":
-            return Response({"status": profile.sync_status}, status=status.HTTP_200_OK)
+        if connection.sync_status != "running":
+            return Response(
+                {"status": connection.sync_status}, status=status.HTTP_200_OK
+            )
 
-        if profile.sync_task_id:
-            AsyncResult(profile.sync_task_id).revoke(terminate=True)
+        if connection.sync_task_id:
+            AsyncResult(connection.sync_task_id).revoke(terminate=True)
 
-        StravaProfile.objects.filter(pk=profile.pk, sync_status="running").update(
+        StravaConnection.objects.filter(pk=connection.pk, sync_status="running").update(
             sync_status="cancelled",
             sync_finished_at=timezone.now(),
             sync_error="Manuell abgebrochen",
@@ -98,19 +95,15 @@ class StravaSyncStatusView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        profile = get_object_or_404(
-            StravaProfile,
-            strava_athlete_id=request.session.get("strava_athlete_id"),
-        )
-        return Response(StravaSyncStatusSerializer(profile).data)
+        connection = strava_connection_for(request)
+        return Response(StravaSyncStatusSerializer(connection).data)
 
 
 class ActivityListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        athlete_id = request.session.get("strava_athlete_id")
-        rides = Ride.objects.filter(athlete__strava_athlete_id=athlete_id)
+        rides = Ride.objects.filter(athlete__user=request.user)
         serializer = RideSerializer(rides, many=True)
         return Response(serializer.data)
 
@@ -119,8 +112,7 @@ class ActivityDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, id):
-        athlete_id = request.session.get("strava_athlete_id")
-        ride = get_object_or_404(Ride, id=id, athlete__strava_athlete_id=athlete_id)
+        ride = get_object_or_404(Ride, id=id, athlete__user=request.user)
         geo_json = json.loads(serialize("geojson", [ride], geometry_field="track"))
 
         # Windabschnitte werden nicht persistiert (200 Abschnitte x Koordinaten wuerden
@@ -165,8 +157,7 @@ class ActivitySummaryView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, id):
-        athlete_id = request.session.get("strava_athlete_id")
-        ride = get_object_or_404(Ride, id=id, athlete__strava_athlete_id=athlete_id)
+        ride = get_object_or_404(Ride, id=id, athlete__user=request.user)
 
         if ride.distance is None and ride.elapsed_time is None:
             return Response(
@@ -232,8 +223,7 @@ class ActivityWearImpactView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, id):
-        athlete_id = request.session.get("strava_athlete_id")
-        ride = get_object_or_404(Ride, id=id, athlete__strava_athlete_id=athlete_id)
+        ride = get_object_or_404(Ride, id=id, athlete__user=request.user)
 
         breakdown = ride_wear_breakdown(ride)
         if not breakdown["component_count"]:

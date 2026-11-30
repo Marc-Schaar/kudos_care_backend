@@ -4,7 +4,8 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.models import Profile
+from app_auth.testing import make_profile
 from app_dashboard.api.services import StravaImportService
 from app_dashboard.models import Ride
 from app_maintenance.models import Bike
@@ -16,7 +17,7 @@ AUTH_URL = "/api/strava/auth/"
 class ConsentTestCase(APITestCase):
     def setUp(self):
         self.user = User.objects.create(username="strava_501")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=self.user,
             strava_athlete_id=501,
             access_token="a",
@@ -25,7 +26,6 @@ class ConsentTestCase(APITestCase):
         )
         self.client.force_authenticate(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = 501
         session.save()
 
 
@@ -44,17 +44,13 @@ class ConsentSettingsTests(ConsentTestCase):
 
     def test_repeating_consent_keeps_the_original_moment(self):
         first = timezone.now() - timezone.timedelta(days=30)
-        StravaProfile.objects.filter(pk=self.profile.pk).update(
-            weather_consent_at=first
-        )
+        Profile.objects.filter(pk=self.profile.pk).update(weather_consent_at=first)
         self.client.patch(ME_URL, {"weather_consent": True}, format="json")
         self.profile.refresh_from_db()
         self.assertEqual(self.profile.weather_consent_at, first)
 
     def test_consent_can_be_revoked(self):
-        StravaProfile.objects.filter(pk=self.profile.pk).update(
-            ai_consent_at=timezone.now()
-        )
+        Profile.objects.filter(pk=self.profile.pk).update(ai_consent_at=timezone.now())
         data = self.client.patch(ME_URL, {"ai_consent": False}, format="json").json()
         self.assertFalse(data["ai_consent"])
         self.profile.refresh_from_db()
@@ -63,7 +59,7 @@ class ConsentSettingsTests(ConsentTestCase):
 
 class RouteWeatherConsentTests(ConsentTestCase):
     def _weather_on(self):
-        StravaProfile.objects.filter(pk=self.profile.pk).update(
+        Profile.objects.filter(pk=self.profile.pk).update(
             weather_consent_at=timezone.now()
         )
 
@@ -92,7 +88,7 @@ class RouteWeatherConsentTests(ConsentTestCase):
         self.assertIsNone(self.profile.route_weather_consent_at)
 
     def test_ends_when_weather_consent_is_revoked(self):
-        StravaProfile.objects.filter(pk=self.profile.pk).update(
+        Profile.objects.filter(pk=self.profile.pk).update(
             weather_consent_at=timezone.now(),
             route_weather_consent_at=timezone.now(),
         )
@@ -104,7 +100,7 @@ class RouteWeatherConsentTests(ConsentTestCase):
         self.assertIsNone(self.profile.route_weather_consent_at)
 
     def test_can_be_revoked_alone(self):
-        StravaProfile.objects.filter(pk=self.profile.pk).update(
+        Profile.objects.filter(pk=self.profile.pk).update(
             weather_consent_at=timezone.now(),
             route_weather_consent_at=timezone.now(),
         )
@@ -132,7 +128,7 @@ class ConsentAtLoginTests(APITestCase):
             post.return_value.json.return_value = response_data
             response = self.client.post(AUTH_URL, {"code": "c", **extra}, format="json")
         self.assertEqual(response.status_code, 200)
-        return StravaProfile.objects.get(strava_athlete_id=777)
+        return Profile.objects.get(strava__athlete_id=777)
 
     def test_checkbox_sets_weather_consent(self):
         self.assertIsNotNone(self._login(weather_consent=True).weather_consent_at)
@@ -205,9 +201,7 @@ class AiConsentGateTests(ConsentTestCase):
         suggest.assert_not_called()
 
     def test_assistant_runs_with_consent(self):
-        StravaProfile.objects.filter(pk=self.profile.pk).update(
-            ai_consent_at=timezone.now()
-        )
+        Profile.objects.filter(pk=self.profile.pk).update(ai_consent_at=timezone.now())
         with patch("app_maintenance.api.views.suggest_models", return_value=[]):
             response = self.client.post(
                 "/api/maintenance/assistant/models/",

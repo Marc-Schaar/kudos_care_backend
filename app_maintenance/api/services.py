@@ -5,7 +5,7 @@ from datetime import date
 from django.db.models import Max, Q
 from django.utils import timezone
 
-from app_auth.models import StravaProfile
+from app_auth.models import Profile
 from app_dashboard.api.ride_rain import ride_precipitation
 from app_dashboard.api.road_wetness import rain_tier, ride_wetness
 from app_maintenance.models import (
@@ -687,7 +687,7 @@ def build_bike_condition_report_prompt(
 
 
 def get_new_component_warnings(
-    profile: StravaProfile, bike: Bike | None = None
+    profile: Profile, bike: Bike | None = None
 ) -> list[dict]:
     """
     Ermittelt montierte Komponenten des Profils (optional auf ein einzelnes Bike
@@ -724,7 +724,7 @@ def get_new_component_warnings(
     return results
 
 
-def get_predicted_unsafe_bikes(profile: StravaProfile) -> list[dict]:
+def get_predicted_unsafe_bikes(profile: Profile) -> list[dict]:
     """
     Ermittelt Bikes des Profils, die HEUTE noch nicht kritisch sind, aber laut Fahrt-Vorhersage
     (predict_next_ride_date/predict_next_ride_km) mit der naechsten voraussichtlichen

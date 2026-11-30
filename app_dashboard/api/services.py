@@ -15,7 +15,7 @@ from shapely.geometry import LineString as ShapelyLineString
 
 from app_auth.api.utils import strava_get
 from app_auth.consent import has_route_weather_consent, has_weather_consent
-from app_auth.models import StravaProfile
+from app_auth.models import StravaConnection
 from app_maintenance.api.tasks import recompute_weather_wear_for_bike
 from app_maintenance.models import Bike
 
@@ -48,11 +48,12 @@ MIN_RIDES_FOR_PREDICTION = 4
 
 class StravaSyncService:
     @staticmethod
-    def sync_bikes(profile: StravaProfile):
+    def sync_bikes(connection: StravaConnection):
         """Holt die Bikes vom /athlete Endpunkt und synchronisiert sie."""
+        profile = connection.profile
         try:
             resp = strava_get(
-                profile,
+                connection,
                 "https://www.strava.com/api/v3/athlete",
                 timeout=REQUEST_TIMEOUT,
             )
@@ -70,17 +71,15 @@ class StravaSyncService:
                         "name": bike_info.get("name") or "Unbenanntes Rad",
                     },
                 )
-            logger.info(
-                f"Bikes für {profile.strava_athlete_id} erfolgreich synchronisiert."
-            )
+            logger.info("Bikes für Athlet %s synchronisiert.", connection.athlete_id)
         except Exception as e:
-            logger.error(f"Fehler beim Bike-Sync für {profile.strava_athlete_id}: {e}")
+            logger.error("Fehler beim Bike-Sync für %s: %s", connection.athlete_id, e)
             raise
 
     MAX_SYNC_PAGES = 50
 
     @staticmethod
-    def estimate_new_activity_count(profile: StravaProfile):
+    def estimate_new_activity_count(connection: StravaConnection):
         """
         Schätzt die Anzahl noch zu importierender Aktivitäten: Strava-Gesamtzahl
         (aus /athletes/{id}/stats, Summe aller Sportarten-Totals) abzüglich der
@@ -90,8 +89,8 @@ class StravaSyncService:
         """
         try:
             resp = strava_get(
-                profile,
-                f"https://www.strava.com/api/v3/athletes/{profile.strava_athlete_id}/stats",
+                connection,
+                f"https://www.strava.com/api/v3/athletes/{connection.athlete_id}/stats",
                 timeout=REQUEST_TIMEOUT,
             )
             resp.raise_for_status()
@@ -99,7 +98,7 @@ class StravaSyncService:
         except requests.exceptions.RequestException as e:
             logger.warning(
                 "Konnte Strava-Gesamtzahl für Athlet %s nicht ermitteln: %s",
-                profile.strava_athlete_id,
+                connection.athlete_id,
                 e,
             )
             return None
@@ -108,11 +107,13 @@ class StravaSyncService:
             (stats.get(key) or {}).get("count", 0)
             for key in ("all_ride_totals", "all_run_totals", "all_swim_totals")
         )
-        already_synced = Ride.objects.filter(athlete=profile).count()
+        already_synced = Ride.objects.filter(
+            athlete_id=connection.profile_id, strava_id__isnull=False
+        ).count()
         return max(total_on_strava - already_synced, 0)
 
     @classmethod
-    def sync_activities(cls, profile: StravaProfile):
+    def sync_activities(cls, connection: StravaConnection):
         """Holt die komplette Aktivitäten-Historie (paginiert) und synchronisiert sie."""
         try:
             total_count = 0
@@ -120,7 +121,7 @@ class StravaSyncService:
 
             while page <= cls.MAX_SYNC_PAGES:
                 resp = strava_get(
-                    profile,
+                    connection,
                     "https://www.strava.com/api/v3/athlete/activities",
                     params={"per_page": settings.STRAVA_SYNC_PAGE_SIZE, "page": page},
                     timeout=REQUEST_TIMEOUT,
@@ -134,13 +135,13 @@ class StravaSyncService:
                 for activity in activities:
                     try:
                         ride = StravaImportService.sync_activity_to_db(
-                            activity, profile
+                            activity, connection.profile
                         )
                         if ride is not None:
                             # Nur tatsächlich neu importierte Aktivitäten zählen für
                             # den Fortschritt – bereits synchronisierte werden von
                             # sync_activity_to_db mit None übersprungen.
-                            StravaProfile.objects.filter(pk=profile.pk).update(
+                            StravaConnection.objects.filter(pk=connection.pk).update(
                                 sync_progress_current=F("sync_progress_current") + 1
                             )
                     except Exception as e:
@@ -163,16 +164,16 @@ class StravaSyncService:
             raise
 
     @classmethod
-    def full_sync(cls, profile: StravaProfile):
+    def full_sync(cls, connection: StravaConnection):
         """Kombinierter Sync-Prozess."""
-        cls.sync_bikes(profile)
+        cls.sync_bikes(connection)
 
-        total_new = cls.estimate_new_activity_count(profile)
-        StravaProfile.objects.filter(pk=profile.pk).update(
+        total_new = cls.estimate_new_activity_count(connection)
+        StravaConnection.objects.filter(pk=connection.pk).update(
             sync_progress_current=0, sync_progress_total=total_new
         )
 
-        count = cls.sync_activities(profile)
+        count = cls.sync_activities(connection)
         return count
 
 

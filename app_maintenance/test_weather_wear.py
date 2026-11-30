@@ -8,7 +8,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_dashboard.models import Ride
 from app_maintenance.api.services import (
     MAX_MULTIPLIER,
@@ -35,7 +35,7 @@ from app_maintenance.testing import MaintenanceTestCase
 
 
 def _make_profile(user, strava_athlete_id=54321):
-    return StravaProfile.objects.create(
+    return make_profile(
         user=user,
         strava_athlete_id=strava_athlete_id,
         access_token="token",
@@ -338,7 +338,6 @@ class ComponentWeatherExplanationViewTests(APITestCase):
         self.profile.save(update_fields=["ai_consent_at"])
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
         self.bike = Bike.objects.create(
@@ -482,7 +481,6 @@ class ComponentCheckInstructionsViewTests(APITestCase):
         self.profile.save(update_fields=["ai_consent_at"])
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
         self.bike = Bike.objects.create(
@@ -580,7 +578,6 @@ class BikeConditionReportViewTests(APITestCase):
         self.profile.save(update_fields=["ai_consent_at"])
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
         self.bike = Bike.objects.create(

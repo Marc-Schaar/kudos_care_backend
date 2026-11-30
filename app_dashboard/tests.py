@@ -7,7 +7,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_dashboard.api.services import StravaImportService
 from app_dashboard.api.tasks import run_strava_sync
 from app_dashboard.models import Ride
@@ -15,7 +15,7 @@ from app_maintenance.models import Bike, BikeType
 
 
 def _make_profile(user):
-    return StravaProfile.objects.create(
+    return make_profile(
         user=user,
         strava_athlete_id=12345,
         access_token="token",
@@ -25,14 +25,15 @@ def _make_profile(user):
 
 
 class StravaSyncViewTests(APITestCase):
+    # `self.profile` ist in den Sync-Tests die Strava-Verbindung: dort liegt der
+    # Sync-Status, seit das Profil ohne Strava auskommt.
     def setUp(self):
         self.user = get_user_model().objects.create_user(
             username="athlete", password="pw"
         )
-        self.profile = _make_profile(self.user)
+        self.profile = _make_profile(self.user).strava
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
     @patch("app_dashboard.api.views.run_strava_sync.delay")
@@ -49,6 +50,17 @@ class StravaSyncViewTests(APITestCase):
         self.assertEqual(self.profile.sync_status, "running")
         self.assertIsNotNone(self.profile.sync_started_at)
         self.assertEqual(self.profile.sync_task_id, "task-abc-123")
+
+    @patch("app_dashboard.api.views.run_strava_sync.delay")
+    def test_sync_without_strava_is_rejected(self, mock_delay):
+        """Ein Konto ohne Strava bekommt 403 `strava_not_connected`, keinen Absturz."""
+        self.profile.delete()
+
+        response = self.client.post("/api/strava/sync/")
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(response.data["code"], "strava_not_connected")
+        mock_delay.assert_not_called()
 
     @patch("app_dashboard.api.views.run_strava_sync.delay")
     def test_sync_does_not_dispatch_twice_while_running(self, mock_delay):
@@ -74,10 +86,9 @@ class StravaSyncStatusViewTests(APITestCase):
         self.user = get_user_model().objects.create_user(
             username="athlete2", password="pw"
         )
-        self.profile = _make_profile(self.user)
+        self.profile = _make_profile(self.user).strava
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
     def test_returns_current_sync_status(self):
@@ -105,7 +116,7 @@ class RunStravaSyncTaskTests(APITestCase):
         self.user = get_user_model().objects.create_user(
             username="athlete3", password="pw"
         )
-        self.profile = _make_profile(self.user)
+        self.profile = _make_profile(self.user).strava
         self.profile.sync_status = "running"
         self.profile.save(update_fields=["sync_status"])
 
@@ -164,10 +175,9 @@ class StravaSyncCancelViewTests(APITestCase):
         self.user = get_user_model().objects.create_user(
             username="athlete4", password="pw"
         )
-        self.profile = _make_profile(self.user)
+        self.profile = _make_profile(self.user).strava
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
     @patch("app_dashboard.api.views.AsyncResult")
@@ -304,7 +314,6 @@ class ActivitySummaryViewTests(APITestCase):
         self.profile.save(update_fields=["ai_consent_at"])
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
         self.ride = Ride.objects.create(
