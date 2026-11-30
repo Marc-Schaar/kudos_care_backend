@@ -4,7 +4,6 @@ from unittest.mock import Mock, patch
 import requests
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
@@ -41,52 +40,11 @@ class RadcomputerTests(APITestCase):
         session = self.client.session
         session.save()
 
-    def upload(self):
-        file = SimpleUploadedFile(
-            "fahrt.tcx", b"<xml/>", content_type="application/xml"
-        )
-        return self.client.post(
-            "/api/radcomputer/upload/",
-            {"file": file, "data_type": "tcx", "name": "Feierabend", "commute": "1"},
-            format="multipart",
-        )
-
     def test_requires_login(self):
         self.client.logout()
         self.assertIn(
             self.client.get("/api/radcomputer/routes/").status_code, (401, 403)
         )
-
-    @patch("app_auth.api.utils.requests.request")
-    def test_upload_forwards_file(self, request):
-        request.return_value = fake(
-            201, {"id": 99, "status": "Your activity is still being processed."}
-        )
-        res = self.upload()
-        self.assertEqual(res.status_code, 201)
-        self.assertEqual(res.data["id"], 99)
-        method, url = request.call_args.args
-        self.assertEqual(
-            (method, url), ("POST", "https://www.strava.com/api/v3/uploads")
-        )
-        self.assertEqual(request.call_args.kwargs["files"]["file"][1], b"<xml/>")
-        self.assertEqual(request.call_args.kwargs["data"]["commute"], "1")
-        self.assertEqual(
-            request.call_args.kwargs["headers"]["Authorization"], "Bearer acc-1"
-        )
-
-    def test_upload_without_write_scope_asks_for_permission(self):
-        self.profile.strava.scope = "activity:read_all,profile:read_all"
-        self.profile.strava.save()
-        res = self.upload()
-        self.assertEqual(res.status_code, 403)
-        self.assertEqual(res.data["code"], "scope_missing")
-
-    def test_upload_requires_file(self):
-        res = self.client.post(
-            "/api/radcomputer/upload/", {"data_type": "tcx"}, format="multipart"
-        )
-        self.assertEqual(res.status_code, 400)
 
     @patch("app_auth.api.utils.requests.post")
     @patch("app_auth.api.utils.requests.request")
@@ -98,12 +56,9 @@ class RadcomputerTests(APITestCase):
                 "expires_at": int(time.time()) + 3600,
             }
         )
-        request.side_effect = [
-            fake(401),
-            fake(json={"id": 1, "status": "ready", "activity_id": 5}),
-        ]
-        res = self.client.get("/api/radcomputer/upload/1/")
-        self.assertEqual(res.data["activity_id"], 5)
+        request.side_effect = [fake(401), fake(json=[])]
+        res = self.client.get("/api/radcomputer/routes/")
+        self.assertEqual(res.status_code, 200)
         self.assertEqual(
             request.call_args.kwargs["headers"]["Authorization"], "Bearer acc-2"
         )
@@ -465,121 +420,3 @@ class RadcomputerLayoutSettingsTests(APITestCase):
         ]
         for body in bad:
             self.assertEqual(self.put(body).status_code, 400, body)
-
-
-class ActivityCompleteTests(APITestCase):
-    """Tags nach dem Upload nachtragen und die Fahrt sofort importieren."""
-
-    def setUp(self):
-        from app_maintenance.models import Bike, BikeType
-
-        self.user = User.objects.create(username="strava_4713")
-        self.profile = make_profile(
-            user=self.user,
-            strava_athlete_id=4713,
-            access_token="acc",
-            refresh_token="ref",
-            expires_at=int(time.time()) + 3600,
-            scope="activity:read_all,activity:write",
-        )
-        self.bike = Bike.objects.create(
-            athlete=self.profile,
-            strava_bike_id="b77",
-            name="Gravel",
-            bike_type=BikeType.ROAD,
-        )
-        login_as(self.client, self.user, 4713)
-
-    def complete(self, body=None):
-        return self.client.post(
-            "/api/radcomputer/activities/555/complete/", body or {}, format="json"
-        )
-
-    @patch("app_radcomputer.views.process_strava_webhook.delay")
-    @patch("app_auth.api.utils.requests.request")
-    def test_puts_tags_to_strava_and_queues_import(self, request, delay):
-        request.return_value = fake(json={"id": 555, "athlete": {"id": 4713}})
-        res = self.complete(
-            {"sport_type": "GravelRide", "gear_id": "b77", "hide_from_home": True}
-        )
-        self.assertEqual(res.status_code, 200)
-        method, url = request.call_args.args
-        self.assertEqual(
-            (method, url), ("PUT", "https://www.strava.com/api/v3/activities/555")
-        )
-        self.assertEqual(
-            request.call_args.kwargs["json"],
-            {"sport_type": "GravelRide", "gear_id": "b77", "hide_from_home": True},
-        )
-        self.assertEqual(
-            res.data["applied"], ["gear_id", "hide_from_home", "sport_type"]
-        )
-        delay.assert_called_once_with(
-            {"object_id": 555, "owner_id": 4713, "aspect_type": "create"}
-        )
-
-    @patch("app_radcomputer.views.process_strava_webhook.delay")
-    @patch("app_auth.api.utils.requests.request")
-    def test_without_tags_only_checks_and_imports(self, request, delay):
-        request.return_value = fake(json={"id": 555})
-        res = self.complete()
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(request.call_args.args[0], "GET")
-        delay.assert_called_once()
-
-    @patch("app_auth.api.utils.requests.request")
-    def test_rejects_bike_that_is_not_the_athletes(self, request):
-        res = self.complete({"gear_id": "someone-elses"})
-        self.assertEqual(res.status_code, 400)
-        request.assert_not_called()
-
-    def test_rejects_non_ride_sport_type(self):
-        self.assertEqual(self.complete({"sport_type": "Run"}).status_code, 400)
-
-    @patch("app_radcomputer.views.process_strava_webhook.delay")
-    @patch("app_auth.api.utils.requests.request", return_value=fake(404))
-    def test_foreign_activity_is_not_imported(self, _request, delay):
-        self.assertEqual(self.complete().status_code, 404)
-        delay.assert_not_called()
-
-    @patch("app_radcomputer.views.recompute_weather_wear_for_bike.delay")
-    @patch("app_radcomputer.views.process_strava_webhook.delay")
-    @patch("app_auth.api.utils.requests.request")
-    def test_already_imported_ride_moves_to_the_chosen_bike(
-        self, request, delay, recompute
-    ):
-        from app_dashboard.models import Ride
-
-        ride = Ride.objects.create(strava_id=555, name="Schon da", athlete=self.profile)
-        request.return_value = fake(json={"id": 555})
-        res = self.complete({"gear_id": "b77"})
-        self.assertTrue(res.data["imported"])
-        ride.refresh_from_db()
-        self.assertEqual(ride.bike, self.bike)
-        delay.assert_not_called()
-        recompute.assert_called_once_with(self.bike.pk)
-
-    def test_requires_write_scope(self):
-        self.profile.strava.scope = "activity:read_all"
-        self.profile.strava.save()
-        res = self.complete()
-        self.assertEqual(res.status_code, 403)
-        self.assertEqual(res.data["code"], "scope_missing")
-
-    @patch("app_auth.api.utils.requests.request")
-    def test_upload_forwards_trainer_and_description(self, request):
-        request.return_value = fake(201, {"id": 1, "status": "processing"})
-        file = SimpleUploadedFile("f.tcx", b"<xml/>", content_type="application/xml")
-        self.client.post(
-            "/api/radcomputer/upload/",
-            {
-                "file": file,
-                "data_type": "tcx",
-                "trainer": "true",
-                "description": " Nass ",
-            },
-            format="multipart",
-        )
-        data = request.call_args.kwargs["data"]
-        self.assertEqual((data["trainer"], data["commute"]), ("1", "0"))
-        self.assertEqual(data["description"], "Nass")

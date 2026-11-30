@@ -1,16 +1,13 @@
 """
-Radcomputer: Fahrten zu Strava hochladen und gespeicherte Strava-Routen holen.
+Radcomputer: gespeicherte Strava-Routen holen, Einstellungen, Orte und Wind.
 
-Nutzt den Strava-Zugang aus app_auth (Session-Login, Token-Refresh). Hochladen braucht
-das Recht activity:write. Der Kudos-Login fragt es mit an; Strava lässt Nutzer einzelne
-Rechte aber abwählen. Fehlt es, antworten die Endpunkte mit 403 und code=scope_missing,
-und das Frontend bietet das Nachholen an.
+Aufgezeichnete Fahrten laufen nicht mehr hier durch: der Radcomputer schickt sie an
+`POST /api/activities/import/` (app_dashboard), das sie in Kudos Care speichert und —
+wenn gewünscht — im Hintergrund zu Strava hochlädt (`api/strava_upload.py`).
 
-Dazu Einstellungen und gespeicherte Orte des Radcomputers (Orte nur verschlüsselt) sowie
-der aktuelle Wind am Standort (Open-Meteo, nur mit Wetter-Einwilligung).
-
-Eine hochgeladene Fahrt importiert `ActivityCompleteView` direkt nach Kudos Care; der
-Strava-Webhook wäre der zweite Weg, läuft aber nicht zuverlässig (siehe CLAUDE.md).
+Routen nutzen den Strava-Zugang aus app_auth (Token-Refresh); ohne Verbindung antworten
+sie mit 403 `strava_not_connected`. Orte stehen nur verschlüsselt in der Datenbank, der
+Wind kommt von Open-Meteo, nur mit Wetter-Einwilligung.
 """
 
 import logging
@@ -20,7 +17,6 @@ from django.core.cache import cache
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
-from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -33,15 +29,10 @@ from app_auth.profiles import (
     profile_for,
     strava_connection_for,
 )
-from app_dashboard.models import Ride
-from app_maintenance.api.tasks import recompute_weather_wear_for_bike
-from app_maintenance.models import Bike
-from app_strava_webhook.api.tasks import process_strava_webhook
 
 from .crypto import InvalidToken
 from .models import RadcomputerSettings, SavedPlace
 from .serializers import (
-    ActivityCompleteSerializer,
     RadcomputerSettingsSerializer,
     SavedPlaceSerializer,
 )
@@ -49,7 +40,6 @@ from .serializers import (
 logger = logging.getLogger("my_app_debug")
 
 STRAVA_API = "https://www.strava.com/api/v3"
-UPLOAD_TYPES = {"tcx", "tcx.gz", "gpx", "gpx.gz", "fit", "fit.gz"}
 
 
 def _error(message: str, http_status: int, **extra) -> Response:
@@ -86,171 +76,6 @@ class RadcomputerView(APIView):
                 429,
             )
         return res, None
-
-
-def _scope_missing() -> Response:
-    return _error(
-        "Für den Upload fehlt die Strava-Erlaubnis „Aktivitäten hochladen“.",
-        status.HTTP_403_FORBIDDEN,
-        code="scope_missing",
-    )
-
-
-def _flag(request, key: str) -> str:
-    return "1" if str(request.data.get(key, "0")).lower() in ("1", "true") else "0"
-
-
-class UploadView(RadcomputerView):
-    """
-    POST /api/radcomputer/upload/   multipart: file, data_type, name, commute, trainer,
-                                    description, external_id
-
-    Strava verarbeitet die Datei danach im Hintergrund; den Ausgang liefert
-    GET /api/radcomputer/upload/<id>/. Was der Upload nicht kennt (Radtyp, Rad, Feed),
-    setzt danach POST /api/radcomputer/activities/<id>/complete/.
-    """
-
-    parser_classes = [MultiPartParser]
-
-    def post(self, request):
-        profile = self.get_athlete()
-        if not self.get_strava().has_scope("activity:write"):
-            return _scope_missing()
-        ride_file = request.FILES.get("file")
-        if ride_file is None:
-            return _error("Datei fehlt.", 400)
-        data_type = str(request.data.get("data_type", "tcx")).lower()
-        if data_type not in UPLOAD_TYPES:
-            return _error(f"Unbekanntes Format: {data_type}", 400)
-
-        res, err = self.strava(
-            profile,
-            "POST",
-            "/uploads",
-            data={
-                "data_type": data_type,
-                "name": str(request.data.get("name", "")).strip()[:255] or "Radfahrt",
-                "description": str(request.data.get("description", "")).strip()[:2000],
-                "commute": _flag(request, "commute"),
-                "trainer": _flag(request, "trainer"),
-                "external_id": str(request.data.get("external_id", ride_file.name))[
-                    :255
-                ],
-            },
-            # Als Bytes, damit der zweite Versuch nach einem Token-Refresh dieselben Daten schickt.
-            files={
-                "file": (ride_file.name, ride_file.read(), "application/octet-stream")
-            },
-            timeout=60,
-        )
-        return err or _upload_response(res)
-
-
-class UploadStatusView(RadcomputerView):
-    """GET /api/radcomputer/upload/<id>/ — Stand der Verarbeitung bei Strava."""
-
-    def get(self, request, upload_id: int):
-        profile = self.get_athlete()
-        if not self.get_strava().has_scope("activity:write"):
-            return _scope_missing()
-        res, err = self.strava(profile, "GET", f"/uploads/{upload_id}")
-        return err or _upload_response(res)
-
-
-def _upload_response(res) -> Response:
-    try:
-        body = res.json()
-    except ValueError:
-        body = {}
-    if res.status_code >= 400:
-        message = (
-            body.get("error")
-            or body.get("message")
-            or f"Strava antwortet mit HTTP {res.status_code}."
-        )
-        return _error(str(message), res.status_code if res.status_code < 500 else 502)
-    return Response(
-        {
-            "id": body.get("id"),
-            "status": body.get("status", ""),
-            "error": body.get("error"),
-            "activity_id": body.get("activity_id"),
-        },
-        status=(
-            status.HTTP_201_CREATED if res.status_code == 201 else status.HTTP_200_OK
-        ),
-    )
-
-
-class ActivityCompleteView(RadcomputerView):
-    """
-    POST /api/radcomputer/activities/<id>/complete/   {sport_type?, gear_id?, hide_from_home?}
-
-    Schließt einen Upload ab, sobald Strava die Aktivitäts-Id kennt:
-
-    1. Trägt nach, was Stravas Upload-Endpunkt nicht annimmt (Radtyp, Rad, „im Feed
-       ausblenden"), per `PUT /activities/{id}`. Das Rad muss eines der eigenen Räder in
-       Kudos Care sein — es entscheidet, welche Teile die Fahrt verschleißt.
-    2. Importiert die Fahrt sofort nach Kudos Care, statt auf den Webhook zu warten.
-       Ist sie schon da (Webhook war schneller), wird nur das Rad nachgezogen und der
-       Wetter-Verschleiß beider Räder neu gerechnet.
-
-    Ohne Felder bleibt es beim Import. Ob die Aktivität dem Athleten gehört, prüft die
-    Strava-Antwort selbst (fremde Aktivitäten liefern 403/404).
-    """
-
-    def post(self, request, activity_id: int):
-        profile = self.get_athlete()
-        if not self.get_strava().has_scope("activity:write"):
-            return _scope_missing()
-        serializer = ActivityCompleteSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        changes = dict(serializer.validated_data)
-
-        bike = None
-        if "gear_id" in changes:
-            bike = Bike.objects.filter(
-                athlete=profile, strava_bike_id=changes["gear_id"]
-            ).first()
-            if bike is None:
-                return _error("Dieses Rad ist in Kudos Care nicht bekannt.", 400)
-
-        if changes:
-            res, err = self.strava(
-                profile, "PUT", f"/activities/{activity_id}", json=changes
-            )
-        else:
-            res, err = self.strava(profile, "GET", f"/activities/{activity_id}")
-        if err:
-            return err
-        if res.status_code in (403, 404):
-            return _error("Aktivität nicht gefunden.", 404)
-        if res.status_code >= 400:
-            return _error(f"Strava antwortet mit HTTP {res.status_code}.", 502)
-
-        ride = Ride.objects.filter(strava_id=activity_id, athlete=profile).first()
-        if ride is None:
-            process_strava_webhook.delay(
-                {
-                    "object_id": activity_id,
-                    "owner_id": self.get_strava().athlete_id,
-                    "aspect_type": "create",
-                }
-            )
-        elif bike is not None and ride.bike_id != bike.pk:
-            previous = ride.bike_id
-            ride.bike = bike
-            ride.save(update_fields=["bike"])
-            for bike_id in {previous, bike.pk} - {None}:
-                recompute_weather_wear_for_bike.delay(bike_id)
-
-        return Response(
-            {
-                "activity_id": activity_id,
-                "applied": sorted(changes),
-                "imported": ride is not None,
-            }
-        )
 
 
 class RouteListView(RadcomputerView):

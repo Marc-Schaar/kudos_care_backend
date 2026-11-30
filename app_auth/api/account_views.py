@@ -59,7 +59,7 @@ def _address_budget_left(email: str) -> bool:
 
 
 def deliver_link(req: LinkRequest) -> bool:
-    link_url = f"{settings.FRONTEND_URL}/login/link?token={quote(req.token)}"
+    link_url = f"{settings.FRONTEND_URL}/app/login/link?token={quote(req.token)}"
     if req.purpose == LinkPurpose.VERIFY:
         subject = (
             "Konto bei Kudos Care anlegen" if req.new_account else "Adresse bestätigen"
