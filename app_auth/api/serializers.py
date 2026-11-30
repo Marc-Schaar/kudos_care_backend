@@ -11,7 +11,7 @@ class UserSettingsSerializer(serializers.Serializer):
     """
     Body fuer PATCH /api/strava/me/ — die im Frontend aenderbaren Nutzer-Einstellungen.
 
-    `email` liegt am Django-`User`, `email_notifications_enabled` am `StravaProfile`;
+    `email` liegt am Django-`User`, `email_notifications_enabled` am `Profile`;
     die View schreibt beides. Leerer String ist erlaubt und bedeutet "E-Mail entfernen"
     — dann verschickt `app_notifications.services.send_templated_email()` nichts mehr.
     """
@@ -19,7 +19,9 @@ class UserSettingsSerializer(serializers.Serializer):
     email = serializers.EmailField(required=False, allow_blank=True)
     email_notifications_enabled = serializers.BooleanField(required=False)
     weather_consent = serializers.BooleanField(required=False)
+    route_weather_consent = serializers.BooleanField(required=False)
     ai_consent = serializers.BooleanField(required=False)
+    auto_upload_to_strava = serializers.BooleanField(required=False)
 
     def validate(self, attrs):
         if not attrs:

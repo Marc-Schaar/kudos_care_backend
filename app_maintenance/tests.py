@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_dashboard.models import Ride
 from app_maintenance.api.serializers import compute_wear
 from app_maintenance.api.services import WeatherWearService
@@ -21,7 +21,7 @@ from app_maintenance.models import (
 
 
 def _make_profile(user, strava_athlete_id=12345):
-    return StravaProfile.objects.create(
+    return make_profile(
         user=user,
         strava_athlete_id=strava_athlete_id,
         access_token="token",
@@ -38,7 +38,6 @@ class ComponentCheckTests(APITestCase):
         self.profile = _make_profile(self.user)
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
         self.bike = Bike.objects.create(
@@ -225,3 +224,20 @@ class ComputeWearAsOfProjectionTests(APITestCase):
             compute_wear(self.component),
             compute_wear(self.component, as_of=date.today()),
         )
+
+    def test_extra_km_projects_km_and_weather_axes(self):
+        self.template.warn_km = 100
+        self.template.save()
+        self.component.weather_wear_km = 60.0
+        self.component.save()
+        self.component.refresh_from_db()
+
+        today_wear = compute_wear(self.component)
+        self.assertEqual(today_wear["warn_status_weather_km"], "ok")
+
+        # Die nächste Fahrt (50 km) schiebt die Wetter-Achse über die Grenze.
+        projected = compute_wear(self.component, extra_km=50)
+        self.assertEqual(projected["wear_km"], today_wear["wear_km"] + 50)
+        self.assertEqual(projected["weather_wear_km"], 110.0)
+        self.assertEqual(projected["warn_status_weather_km"], "critical")
+        self.assertEqual(projected["warn_status_overall"], "critical")

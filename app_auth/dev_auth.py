@@ -1,26 +1,16 @@
-from django.contrib.auth.models import User
+from django.contrib.auth import get_user_model
 
-from app_auth.models import StravaProfile
+from app_auth.models import Profile
 
-# Fake Strava-Athlete-ID fuer den Dev-Mock-Login, weit ausserhalb des Bereichs echter
-# Strava-IDs. Geteilt zwischen DevLoginView (app_auth/api/dev_views.py) und dem
-# seed_dev_data-Command (app_maintenance), damit beide denselben Fake-Nutzer treffen.
-DEV_ATHLETE_ID = 999_999_001
+# Fester Benutzername des Dev-Mock-Logins. Geteilt zwischen DevLoginView
+# (app_auth/api/dev_views.py) und dem seed_dev_data-Command (app_maintenance), damit
+# beide denselben Fake-Nutzer treffen. Der Dev-Nutzer hat bewusst kein Strava: so
+# zeigt die lokale App den Weg, den jedes neue Konto ohne Strava nimmt.
+DEV_USERNAME = "dev_user"
 
 
-def get_or_create_dev_profile() -> StravaProfile:
-    """Legt den festen Dev-Fake-Athleten an/holt ihn, ohne echten Strava-OAuth-Call."""
-    user, _ = User.objects.get_or_create(username=f"strava_{DEV_ATHLETE_ID}")
-    profile, created = StravaProfile.objects.get_or_create(
-        strava_athlete_id=DEV_ATHLETE_ID,
-        defaults={
-            "user": user,
-            "access_token": "dev-fake-access-token",
-            "refresh_token": "dev-fake-refresh-token",
-            "expires_at": 0,
-        },
-    )
-    if not created and profile.user_id is None:
-        profile.user = user
-        profile.save(update_fields=["user"])
+def get_or_create_dev_profile() -> Profile:
+    """Legt den festen Dev-Nutzer samt Profil an bzw. holt ihn."""
+    user, _ = get_user_model().objects.get_or_create(username=DEV_USERNAME)
+    profile, _ = Profile.objects.get_or_create(user=user)
     return profile

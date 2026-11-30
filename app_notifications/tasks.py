@@ -2,6 +2,13 @@ import logging
 
 from celery import shared_task
 
+from .presentation import (
+    group_predictions,
+    group_warnings,
+    prediction_subject,
+    warning_headline,
+    warning_subject,
+)
 from .services import send_templated_email
 
 logger = logging.getLogger("my_app_debug")
@@ -12,15 +19,15 @@ def send_welcome_email_task(profile_id: int):
     """
     Verschickt die Willkommens-E-Mail. Wird sowohl automatisch bei Erstanmeldung
     ausgeloest (siehe app_auth/api/views.py::StravaAuthCallbackView) als auch manuell
-    ueber die Admin-Action "Willkommens-E-Mail senden" auf StravaProfile.
+    ueber die Admin-Action "Willkommens-E-Mail senden" auf Profile.
     """
     from django.utils import timezone
 
-    from app_auth.models import StravaProfile
+    from app_auth.models import Profile
 
     try:
-        profile = StravaProfile.objects.select_related("user").get(pk=profile_id)
-    except StravaProfile.DoesNotExist:
+        profile = Profile.objects.select_related("user", "strava").get(pk=profile_id)
+    except Profile.DoesNotExist:
         logger.warning(
             "send_welcome_email_task: Profil %s existiert nicht mehr.", profile_id
         )
@@ -30,7 +37,7 @@ def send_welcome_email_task(profile_id: int):
         profile,
         subject="Willkommen bei Kudos Care",
         template_name="emails/welcome.html",
-        context={},
+        context={"strava_connected": profile.has_strava},
     )
     if sent:
         profile.welcome_email_sent_at = timezone.now()
@@ -52,17 +59,16 @@ def _send_component_warning_digest(profile, bike=None) -> bool:
     if not warnings:
         return False
 
-    count = len(warnings)
-    if count == 1:
-        subject = "Kudos Care: 1 Komponente benötigt Aufmerksamkeit"
-    else:
-        subject = f"Kudos Care: {count} Komponenten benötigen Aufmerksamkeit"
-
+    groups = group_warnings(warnings)
     sent = send_templated_email(
         profile,
-        subject=subject,
+        subject=warning_subject(groups),
         template_name="emails/component_warnings.html",
-        context={"warnings": warnings, "immediate": bike is not None},
+        context={
+            "groups": groups,
+            "headline": warning_headline(groups),
+            "immediate": bike is not None,
+        },
     )
     if sent:
         for warning in warnings:
@@ -102,12 +108,10 @@ def check_component_warnings():
     event-getriggerte Check nicht abdecken). Iteriert alle Profile mit aktivierten
     Benachrichtigungen und hinterlegter E-Mail-Adresse.
     """
-    from app_auth.models import StravaProfile
+    from app_auth.models import Profile
 
     profiles = (
-        StravaProfile.objects.filter(
-            email_notifications_enabled=True, user__isnull=False
-        )
+        Profile.objects.filter(email_notifications_enabled=True, user__isnull=False)
         .exclude(user__email="")
         .select_related("user")
     )
@@ -126,13 +130,11 @@ def check_bike_unsafe_predictions():
     Fahrt-Vorhersage bis zur naechsten voraussichtlichen Fahrt kritisch werden, obwohl sie
     heute noch nicht kritisch sind (siehe app_maintenance.api.services.get_predicted_unsafe_bikes).
     """
-    from app_auth.models import StravaProfile
+    from app_auth.models import Profile
     from app_maintenance.api.services import get_predicted_unsafe_bikes
 
     profiles = (
-        StravaProfile.objects.filter(
-            email_notifications_enabled=True, user__isnull=False
-        )
+        Profile.objects.filter(email_notifications_enabled=True, user__isnull=False)
         .exclude(user__email="")
         .select_related("user")
     )
@@ -143,11 +145,12 @@ def check_bike_unsafe_predictions():
         if not predictions:
             continue
 
+        groups = group_predictions(predictions)
         sent = send_templated_email(
             profile,
-            subject="Kudos Care: Vor der nächsten Fahrt prüfen",
+            subject=prediction_subject(groups),
             template_name="emails/bike_unsafe_predictions.html",
-            context={"predictions": predictions},
+            context={"groups": groups},
         )
         if sent:
             sent_count += 1

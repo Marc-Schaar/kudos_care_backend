@@ -22,7 +22,9 @@ Funktionen bestanden haette.
 import math
 from datetime import datetime, timedelta, timezone
 
-import dateutil.parser
+from .ride_rain import apply_ride_rain
+from .ride_rain import to_aware as _to_aware
+from .road_wetness import BEFORE_FIELDS, DRYING_FIELDS, LOOKBACK_HOURS
 
 EARTH_RADIUS_KM = 6371.0
 
@@ -66,16 +68,6 @@ def calculate_heading(lat1, lon1, lat2, lon2):
     )
 
     return (math.degrees(math.atan2(y, x)) + 360) % 360
-
-
-def _to_aware(value):
-    """ISO-String oder datetime -> timezone-aware datetime (UTC als Default)."""
-    if value is None:
-        return None
-    dt = dateutil.parser.isoparse(value) if isinstance(value, str) else value
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
 
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -432,6 +424,10 @@ def compute_ride_wind(
     Einfaerbung ist ein Overlay, kein Existenzgrund fuer die Route.
     """
     has_weather = bool(hourly and hourly.get("time"))
+    weather_data = getattr(ride, "weather_data", None)
+    ride_rain = (
+        weather_data.get("ride_rain") if isinstance(weather_data, dict) else None
+    )
 
     if stream_data is not None:
         latlngs = (stream_data.get("latlng") or {}).get("data") or []
@@ -443,6 +439,7 @@ def compute_ride_wind(
 
     segments = build_wind_segments(latlngs, times, ride.start_date, hourly or {})
     if segments:
+        apply_ride_rain(segments, ride.start_date, ride_rain)
         return segments, (WIND_SOURCE_STREAM if has_weather else WIND_SOURCE_NONE)
 
     track_coords = list(ride.track.coords) if ride.track else []
@@ -451,6 +448,7 @@ def compute_ride_wind(
     )
     if not coarse:
         return [], WIND_SOURCE_NONE
+    apply_ride_rain(coarse, ride.start_date, ride_rain)
     # Ohne Wetterdaten traegt auch der Grob-Abschnitt keinen Gegenwind — dann ist
     # "none" die ehrlichere Auskunft als "coarse".
     usable = coarse[0].get("headwind") is not None
@@ -518,7 +516,26 @@ def get_filtered_weather(ride, weather_data=None, segments=None) -> dict:
         "wind_speed_10m": _column("wind_speed_10m"),
         "wind_direction_10m": _column("wind_direction_10m"),
         "precipitation": _column("precipitation"),
+        **{field: _column(field) for field in DRYING_FIELDS},
     }
+
+    # Die Stunden davor: ob die Straße beim Losfahren noch nass war
+    # (app_dashboard/api/road_wetness.py). Nur Wetterwerte, keine Koordinaten.
+    lookback_from = start_hour - timedelta(hours=LOOKBACK_HOURS)
+    before_indices = []
+    for i, time_str in enumerate(hourly.get("time") or []):
+        weather_time = _to_aware(time_str)
+        if weather_time is not None and lookback_from < weather_time < start_hour:
+            before_indices.append(i)
+    if before_indices:
+        filtered["before"] = {
+            field: [
+                (hourly.get(field) or [])[i]
+                for i in before_indices
+                if i < len(hourly.get(field) or [])
+            ]
+            for field in BEFORE_FIELDS
+        }
     filtered["headwind"] = hourly_headwind(segments or [], filtered, start_time)
     return filtered
 

@@ -14,7 +14,7 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.test import TestCase, override_settings
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_notifications.services import send_templated_email
 
 
@@ -23,9 +23,7 @@ class FrontendUrlInEmailsTests(TestCase):
         user = get_user_model().objects.create_user(
             username="linktest", email="empfaenger@example.com"
         )
-        self.profile = StravaProfile.objects.create(
-            user=user, strava_athlete_id=828282, expires_at=0
-        )
+        self.profile = make_profile(user=user, strava_athlete_id=828282, expires_at=0)
 
     @override_settings(FRONTEND_URL="https://kudoscare.example.com")
     def test_links_use_the_configured_frontend_url(self):

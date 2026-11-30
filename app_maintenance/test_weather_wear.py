@@ -8,7 +8,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_dashboard.models import Ride
 from app_maintenance.api.services import (
     MAX_MULTIPLIER,
@@ -35,7 +35,7 @@ from app_maintenance.testing import MaintenanceTestCase
 
 
 def _make_profile(user, strava_athlete_id=54321):
-    return StravaProfile.objects.create(
+    return make_profile(
         user=user,
         strava_athlete_id=strava_athlete_id,
         access_token="token",
@@ -74,19 +74,31 @@ class WeatherWearCalculatorTests(SimpleTestCase):
             "temperature_2m": [15.0],
             "wind_speed_10m": [10.0],
         }
-        # rain_factor = clamp(2.0/2.5, 0, 3.0) = 0.8 -> multiplier = 1 + 0.9*0.8 = 1.72
+        # 2 mm/h ist mäßiger Regen -> Stufe 1.5 -> multiplier = 1 + 0.9*1.5 = 2.35
         self.assertAlmostEqual(
-            WeatherWearCalculator.ride_multiplier(weather_data, coeff), 1.72, places=6
+            WeatherWearCalculator.ride_multiplier(weather_data, coeff), 2.35, places=6
+        )
+
+    def test_drizzle_counts_like_rain_not_like_its_volume(self):
+        coeff = self._coeff(rain=0.90)
+        weather_data = {
+            "precipitation": [0.2, 0.2],
+            "temperature_2m": [10.0],
+            "wind_speed_10m": [10.0],
+        }
+        # Früher 0.2/2.5*0.9 = +7 %, obwohl die Straße genauso nass ist wie bei Regen.
+        self.assertAlmostEqual(
+            WeatherWearCalculator.ride_multiplier(weather_data, coeff), 1.9, places=6
         )
 
     def test_extreme_rain_hits_multiplier_cap(self):
-        coeff = self._coeff(rain=0.90)
+        coeff = self._coeff(rain=1.5)
         weather_data = {
             "precipitation": [10.0],
             "temperature_2m": [12.0],
             "wind_speed_10m": [5.0],
         }
-        # rain_factor capped at 3.0 -> raw = 1 + 0.9*3.0 = 3.7 -> clamped to MAX_MULTIPLIER
+        # starker Regen -> Stufe 2.0 -> raw = 1 + 1.5*2.0 = 4.0 -> clamped to MAX_MULTIPLIER
         self.assertEqual(
             WeatherWearCalculator.ride_multiplier(weather_data, coeff), MAX_MULTIPLIER
         )
@@ -326,7 +338,6 @@ class ComponentWeatherExplanationViewTests(APITestCase):
         self.profile.save(update_fields=["ai_consent_at"])
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
         self.bike = Bike.objects.create(
@@ -470,7 +481,6 @@ class ComponentCheckInstructionsViewTests(APITestCase):
         self.profile.save(update_fields=["ai_consent_at"])
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
         self.bike = Bike.objects.create(
@@ -568,7 +578,6 @@ class BikeConditionReportViewTests(APITestCase):
         self.profile.save(update_fields=["ai_consent_at"])
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
         self.bike = Bike.objects.create(

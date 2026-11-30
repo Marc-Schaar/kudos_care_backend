@@ -169,7 +169,8 @@ def interval_km_since_done(
         if interval.assembly_id is not None
         else [(None, None)]
     )
-    return round(ledger.km_in(clip_windows(windows, interval.km_baseline())), 1)
+    ridden = ledger.km_in(clip_windows(windows, interval.km_baseline()))
+    return round(ridden + interval.carried_km_now(), 1)
 
 
 def date_in_windows(windows: Iterable[Window], moment: datetime) -> bool:

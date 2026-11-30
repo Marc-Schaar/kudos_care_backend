@@ -7,7 +7,7 @@ from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
 from django.utils.html import strip_tags
 
-from app_auth.models import StravaProfile
+from app_auth.models import Profile
 
 logger = logging.getLogger("my_app_debug")
 
@@ -34,7 +34,7 @@ def html_to_plaintext(html: str) -> str:
 
 
 def send_templated_email(
-    profile: StravaProfile, subject: str, template_name: str, context: dict
+    profile: Profile, subject: str, template_name: str, context: dict
 ) -> bool:
     """
     Rendert `template_name` (erwartet ein {% extends "emails/base_email.html" %}-Template)
@@ -67,12 +67,59 @@ def send_templated_email(
         message.send()
         return True
     except Exception:
-        # Bewusst die Athleten-Id statt der Adresse: Logdateien leben länger,
+        # Bewusst die Profil-Id statt der Adresse: Logdateien leben länger,
         # werden breiter gelesen und seltener gelöscht als die Datenbank —
         # personenbezogene Daten gehören dort nicht hinein.
         logger.exception(
-            "E-Mail-Versand an Athlet %s (Template %s) fehlgeschlagen.",
-            profile.strava_athlete_id,
+            "E-Mail-Versand an Profil %s (Template %s) fehlgeschlagen.",
+            profile.pk,
             template_name,
         )
         return False
+
+
+def send_account_email(
+    profile: Profile, to: str, subject: str, template_name: str, context: dict
+) -> bool:
+    """
+    Konto-Mail (Anmelde- oder Bestätigungslink) an `to`.
+
+    Anders als `send_templated_email` ohne Opt-out: wer Benachrichtigungen abschaltet,
+    will sich trotzdem anmelden können. Die Adresse kommt explizit, weil ein
+    Bestätigungslink an die neue Adresse geht, nicht an die bisherige. Geloggt wird
+    wie dort nur die Profil-Id.
+    """
+    full_context = {**context, "frontend_url": settings.FRONTEND_URL}
+    try:
+        html_body = render_to_string(template_name, full_context)
+        message = EmailMultiAlternatives(
+            subject=subject, body=html_to_plaintext(html_body), to=[to]
+        )
+        message.attach_alternative(html_body, "text/html")
+        message.send()
+        return True
+    except Exception:
+        logger.exception(
+            "Konto-Mail an Profil %s (Template %s) fehlgeschlagen.",
+            profile.pk,
+            template_name,
+        )
+        return False
+
+
+def send_disconnect_confirmation(profile: Profile, result) -> bool:
+    """
+    Schriftliche Bestätigung, dass die Strava-Daten gelöscht sind — Stravas API Policy
+    verlangt sie. Unabhängig vom Opt-out, wie die Konto-Mails; ohne Adresse bleibt die
+    Antwort der App die Bestätigung.
+    """
+    address = getattr(profile.user, "email", "") or ""
+    if not address:
+        return False
+    return send_account_email(
+        profile,
+        address,
+        "Strava ist von Kudos Care getrennt",
+        "emails/strava_disconnected.html",
+        {"deleted_rides": result.deleted_rides, "kept_rides": result.kept_rides},
+    )

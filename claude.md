@@ -2,8 +2,11 @@
 
 ## Was ist Kudos Care?
 
-Eine Wartungs-Tracking-App für Fahrräder/Motorräder mit Strava-Integration. Nutzer loggen
-sich via Strava-OAuth ein, ihre Aktivitäten ("Rides") und Bikes werden synchronisiert,
+Eine Wartungs-Tracking-App für Fahrräder/Motorräder, **mit oder ohne Strava**. Nutzer melden
+sich per E-Mail-Link, Passwort oder Strava-OAuth an. Fahrten kommen aus dem Radcomputer der
+App, als GPX/FIT/TCX-Datei, von Hand oder — bei verbundenem Strava — von dort; selbst
+erfasste Fahrten lädt die App auf Wunsch zu Strava hoch, ohne dass sie beim Zurückmelden
+doppelt entstehen. Fahrten ("Rides") und Bikes werden gespeichert,
 historische Wetter-/Winddaten werden pro Ride ergänzt (Open-Meteo), und der Verschleiß von
 Bike-Komponenten (Kette, Reifen, Bremsbeläge, ...) wird anhand von km/Stunden/Tagen seit
 Montage getrackt, zusätzlich wetter-gewichtet (Regen/Hitze/Kälte/Wind pro Ride, siehe
@@ -21,6 +24,9 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Annahme, Ride-Tracks sind `LineStringField`/`PointField`
 - Celery 5.6 + Redis (Broker & Result-Backend) für asynchrone Jobs (Strava-Sync, Webhook-Import)
 - Session-Cookie-Auth (kein JWT, kein `djangorestframework-simplejwt`)
+- Datei-Import: `fitdecode` (FIT), `defusedxml` (GPX/TCX — Nutzerdateien nie mit dem
+  normalen XML-Parser lesen), `timezonefinder` (Zeitzone am Startpunkt, ~33 MB Daten,
+  wird erst beim ersten Import geladen)
 - Windows-Dev: `core/settings.py` hardcodet einen QGIS-Pfad für GDAL/GEOS — nur lokal relevant
 
 ## Commands
@@ -44,28 +50,62 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
 
 ## Architektur — Apps
 
-- **`app_auth`** — Strava-OAuth-Login. Model `StravaProfile` (1:1 zu Django `User`,
-  speichert Access/Refresh-Token + Sync-Status). Endpoints: `POST /api/strava/auth/`,
-  `GET|PATCH|DELETE /api/strava/me/`, `POST /api/strava/logout/`. `GET me/` liefert neben der
-  `athlete_id` auch `email`, `email_notifications_enabled` und `needs_email`; `PATCH me/`
-  (`UserSettingsSerializer`) schreibt beides — `email` an den Django-`User`, das Flag ans
-  `StravaProfile`. Wird zum ersten Mal eine Adresse gesetzt und `welcome_email_sent_at`
+- **`app_auth`** — Konten und Anmeldung. **`Profile`** (1:1 am Django-`User`, bis Migration
+  `0011` hieß es `StravaProfile`): Einwilligungen, Mail-Flags, `verified_email`,
+  `auto_upload_to_strava`; Bikes und Fahrten hängen daran (FK-Name `athlete`, historisch).
+  **`StravaConnection`** (optional, 1:1 am Profil, `related_name="strava"`): `athlete_id`
+  (eindeutig), Tokens, `scope`, Sync-Status. `profile.strava_connection` liefert sie oder
+  `None`. **Views finden das Profil über `request.user`** (`app_auth/profiles.py::
+  profile_for()`), nicht mehr über `session["strava_athlete_id"]` — den Session-Key gibt es
+  nicht mehr. Strava-pflichtige Endpoints antworten ohne Verbindung mit 403
+  `strava_not_connected` (`strava_connection_for()`).
+  **Anmelden ohne Strava** (`app_auth/account.py`, Endpoints unter `/api/auth/`):
+  `email-link/` ist Registrierung und Magic Link zugleich — bestätigtes Konto → Login-Link,
+  sonst ein Link, der das Konto anlegt; die Antwort ist in beiden Fällen gleich (keine
+  Adress-Enumeration). `email-link/confirm/` löst ein, `login/` meldet per Passwort an,
+  `password/` setzt/ändert es, `verify-email/` schickt den Bestätigungslink erneut.
+  **Die Registrierung nimmt bewusst kein Passwort** (Pre-Account-Hijacking: sonst belegt
+  jemand eine fremde Adresse mit seinem Passwort); in den 15 Minuten nach einer Anmeldung
+  per Link darf ein Passwort ohne das alte gesetzt werden — das ist zugleich „Passwort
+  vergessen". Tokens sind signiert (`django.core.signing`), nicht gespeichert, aber
+  einmalig: sie tragen `last_login` und `verified_email`, die die erste Anmeldung ändert.
+  Login-Links gelten 15 min, Konto-Links 3 Tage. **`Profile.verified_email`** ist die
+  eindeutige, kleingeschriebene Login-Adresse, getrennt von `User.email` (Benachrichtigungen):
+  eine unbestätigte Adresse öffnet nie ein Konto; `PATCH me/` mit neuer Adresse schickt den
+  Bestätigungslink. Konto-Mails gehen synchron raus (`EMAIL_TIMEOUT`), unabhängig vom
+  Opt-out; die Links zeigen auf `FRONTEND_URL/app/login/link`. Drosselung: DRF
+  `ScopedRateThrottle` (`auth_login`, `auth_email`) plus höchstens 3 Links je Adresse in
+  15 min (`PER_ADDRESS_LIMIT`, still verworfen).
+  **Strava** (`app_auth/strava_oauth.py`): `POST /api/strava/auth/` meldet mit Strava an
+  (legt bei Bedarf Konto + Verbindung an), `POST /api/strava/connect/` hängt Strava an das
+  eingeloggte Konto. Ein Strava-Konto, das schon einem anderen Kudos-Konto gehört → 409
+  `strava_account_in_use`, ein zweites für dasselbe Konto → 409
+  `strava_already_connected`; zusammengeführt wird nie. Beim Verbinden wird ein von Hand
+  angelegtes Rad gleichen Namens mit dem Strava-Rad verknüpft statt verdoppelt
+  (`api/utils.py::sync_bikes_from_strava`, auch im vollen Sync).
+  `GET|PATCH|DELETE /api/strava/me/`, `POST /api/strava/logout/` bleiben. `GET me/` liefert
+  `athlete_id` (`null` ohne Strava), `strava_connected`, `email`, `login_email`,
+  `email_verified`, `has_password`, `auto_upload_to_strava`, `email_notifications_enabled`,
+  `needs_email`, die Einwilligungen und `can_upload`/`private_routes`; `PATCH me/`
+  (`UserSettingsSerializer`) schreibt `email` an den Django-`User`, alles andere ans
+  `Profile`. Wird zum ersten Mal eine Adresse gesetzt und `welcome_email_sent_at`
   ist noch leer, wird die bei der Erstanmeldung ins Leere gelaufene Willkommens-Mail
   nachgeholt.
   `DELETE me/?confirm=true` löscht das Konto samt aller Daten (Art. 17 DSGVO): es reicht,
-  den `User` zu löschen — `StravaProfile` hängt per OneToOne-CASCADE daran, `Bike`/`Ride`
-  per FK-CASCADE am Profil, alles Weitere daran. Die Bestätigung im Query-String ist
+  den `User` zu löschen — `Profile` hängt per OneToOne-CASCADE daran, `StravaConnection`,
+  `Bike`/`Ride` per CASCADE am Profil, alles Weitere daran (die Originaldateien der Fahrten
+  per `post_delete`-Signal). Die Bestätigung im Query-String ist
   Pflicht, weil ein versehentliches DELETE jahrelange Fahrthistorie entfernt.
   **Die E-Mail-Adresse wird bewusst nicht gehasht** — sie existiert ausschließlich zum
   Versenden (`app_notifications/services.py::send_templated_email`), an einen Hash lässt
   sich nichts schicken, und für Adressen wäre er ohnehin in Minuten rückrechenbar.
   Stattdessen ist sie dort entfernt, wo sie ohne Zweck sichtbar wäre: **nicht im Admin**
-  (`UserWithoutEmailAdmin` ersetzt Djangos `UserAdmin`; `StravaProfileAdmin` sucht nicht
+  (`UserWithoutEmailAdmin` ersetzt Djangos `UserAdmin`; `ProfileAdmin` sucht nicht
   über `user__email` — eine Suche verriete die Adresse auch ohne Anzeige, weil ein
   Treffer sie bestätigt) und **nicht in Logs** (bei Versandfehlern steht die
-  Athleten-Id; Logdateien leben länger und werden breiter gelesen als die Datenbank).
-  **Einwilligungen** (`app_auth/consent.py`): `StravaProfile.weather_consent_at` und
-  `ai_consent_at` sind Zeitpunkte statt Flags, weil sie der Nachweis sind; `GET|PATCH me/`
+  Profil-Id; Logdateien leben länger und werden breiter gelesen als die Datenbank).
+  **Einwilligungen** (`app_auth/consent.py`): `Profile.weather_consent_at`,
+  `route_weather_consent_at` und `ai_consent_at` sind Zeitpunkte statt Flags, weil sie der Nachweis sind; `GET|PATCH me/`
   bilden sie als Bools ab. Stravas API Agreement verbietet die Weitergabe von Nutzerdaten an
   Dritte ohne ausdrückliche Einwilligung. Ohne Wetter-Einwilligung gehen beim Import keine
   Koordinaten an Open-Meteo (`recompute_wind` überspringt solche Nutzer und holt nach einer
@@ -77,10 +117,14 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `Ride.track`/`RideStream.latlngs` sind ein deutlich sensiblerer Datensatz als jede
   Adresse.
   `api/utils.py` hat
-  `get_valid_access_token()`/`strava_get()` als geteilten Strava-HTTP-Helper mit
-  Token-Refresh + 401-Retry — von anderen Apps wiederverwendet.
+  `get_valid_access_token()`/`strava_get()`/`strava_request()` als geteilten
+  Strava-HTTP-Helper mit Token-Refresh + 401-Retry — von anderen Apps wiederverwendet. Sie
+  nehmen eine `StravaConnection` oder ein Profil mit Verbindung (sonst
+  `StravaNotConnected`).
+  Tests legen Konten mit `app_auth/testing.py::make_profile()` an: Profil- und Strava-Felder
+  gemischt, ohne `strava_athlete_id` entsteht ein Konto ohne Strava.
 - **`app_dashboard`** — Ride-Ingestion, Geodaten, Wetter/Wind. Models `Ride` (PostGIS-Track,
-  `weather_data` JSONField, FK zu `StravaProfile`+`Bike`), `RideStream` (Rohdaten-Zeitreihe).
+  `weather_data` JSONField, FK zu `Profile`+`Bike`), `RideStream` (Rohdaten-Zeitreihe).
   **`api/wind.py` ist die einzige Quelle für alles Windbezogene** (ersetzt das frühere
   `api/utils.py`, das dabei entfallen ist). `build_wind_segments()` teilt den vollen
   GPS-Stream in Abschnitte *gleicher Distanz* und rechnet je Abschnitt den dortigen Kurs
@@ -100,15 +144,98 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Refactoring `wind_direction_10m` mit in `weather_data`. **Altfahrten ohne dieses Feld
   bleiben auf `wind_source="none"` (Strecke sichtbar, keine Einfärbung), bis
   `recompute_wind` gelaufen ist — der Backfill gehört zu jedem Deploy dieser Änderung.**
+  **Fahrten ohne Strava.** `Ride.source` (`RideSource`: `strava` | `recorder` | `file` |
+  `manual`, Model-Default bewusst `manual` — eine fälschlich als `strava` markierte Fahrt
+  würde beim Trennen gelöscht), `Ride.strava_id` nullable (NULL = nicht auf Strava),
+  `Ride.external_id` (UUID vom Client, eindeutig je Athlet — Idempotenzschlüssel und
+  `external_id` beim Strava-Upload), `Ride.start_date_utc` (echte UTC für den Abgleich;
+  NULL bei Altfahrten), `Ride.source_file` (die hochgeladene Datei, unverändert).
+  `POST /api/activities/import/` (multipart: GPX/TCX/FIT aus dem Radcomputer oder vom
+  Gerät), `POST /api/activities/manual/`, `PATCH /api/activities/<id>/` (Name, Rad — ein
+  Radwechsel rechnet beide Räder neu), `DELETE /api/activities/<id>/` (nur nicht von Strava
+  stammende Fahrten; 400 `strava_ride` sonst, weil der nächste Sync sie zurückbrächte).
+  `api/ride_files.py` liest die Dateien in eine Form (`ParsedRide`), deren Punkte
+  `stream_data()` in die Form von Stravas Streams bringt — Wind, Regen und Verschleiß
+  rechnen damit unverändert. Geplante Routen ohne Zeitstempel werden abgelehnt
+  (`no_timestamps`), Größe und Punktzahl sind begrenzt. `api/ingest.py` legt die Fahrt an:
+  `start_date` als **Ortszeit, als UTC beschriftet** (wie Stravas `start_date_local`), die
+  Zone aus dem Startpunkt (`timezonefinder`), sonst die des Clients, sonst Europe/Berlin.
+  Danach `services.enrich_ride()` — **dieselbe Funktion wie beim Strava-Import** für
+  Wetter, Wind, Regen, Stream und Verschleiß. Die Originaldatei liegt in
+  `RideFileStorage` unter `RIDE_FILES_ROOT`: ohne URL, nie ausgeliefert, mit der Fahrt
+  gelöscht (`signals.py`). Darum führt `RideSerializer` seine Felder ausdrücklich und
+  `RideAdmin` blendet die Datei aus.
+  **`api/ride_matching.py::find_matching_ride()` ist die einzige Stelle, die entscheidet,
+  ob eine Fahrt schon da ist**: `external_id`, sonst Startzeit ± 2 min (UTC; Altfahrten
+  über Ortszeit) und Strecke ± 5 %. Beim Datei-Import → 409 `duplicate_ride`, beim
+  Strava-Import → nur verknüpfen (siehe unten).
+  **Upload zu Strava** (`api/strava_upload.py`, Model `StravaUpload` je Fahrt, Task
+  `upload_ride_to_strava`): erst speichern, dann im Hintergrund hochladen (Datei →
+  `POST /uploads` mit der `external_id`, Fahrt ohne Datei → `POST /activities`), mit
+  Backoff nachfragen, am Ende `strava_id` setzen und Rad/Radtyp/Feed per
+  `PUT /activities` nachtragen. Automatisch nach `Profile.auto_upload_to_strava`, je Fahrt
+  abwählbar (`upload_to_strava`), erneut über `POST activities/<id>/strava-upload/`.
+  „duplicate of activity N" von Strava (das Gerät hat sie selbst hochgeladen) → verknüpfen
+  statt Fehler. **Kein Duplikat beim Zurückmelden:** Webhook, voller Sync und Radcomputer
+  laufen alle durch `sync_activity_to_db`, das zuerst `link_to_local_ride()` versucht (unter
+  einer Zeilensperre auf das Profil) und eine passende lokale Fahrt nur verknüpft.
+  Importiert ein schnellerer Webhook doch eine Kopie, entfernt `link_ride_to_strava()` sie.
+  Ob Strava die `external_id` bei `GET /activities` unverändert zurückgibt, ist nicht
+  dokumentiert und nicht gegen das echte Strava geprüft — deshalb trägt der Zeitabgleich.
+  **Trennen** (`DELETE /api/strava/connection/?confirm=true`, ohne `confirm` 400 mit
+  `strava_rides`; dazu der Webhook bei Widerruf, `object_type=athlete`,
+  `updates.authorized=false`): Stravas API Policy verlangt, über die API bezogene Daten zu
+  löschen → Fahrten mit `source=strava` weg, eigene bleiben (nur entknüpft), Zugriff bei
+  Strava widerrufen, Bestätigung per Mail (`strava_disconnected.html`, Pflicht laut Policy).
+  **Der Verschleiß bleibt exakt stehen** (`api/strava_disconnect.py`): vorher je Teil
+  `prior_km`/`prior_weather_km` um den Strava-Anteil erhöht, und — sonst würde eine fällige
+  Kette wieder grün — `ComponentCheck.carried_km` (km nach der letzten Prüfung) und
+  `MaintenanceInterval.carried_km` (km seit der letzten Erledigung, gebunden an
+  `carried_km_baseline`; eine neue Erledigung zählt ohne Übertrag). Ein Webhook-`delete` auf
+  eine eigene Fahrt entknüpft sie nur.
   `api/services.py`: `StravaSyncService` (Bikes + paginierte Activities),
-  `StravaImportService.sync_activity_to_db` (Polyline-Decode → Shapely-RDP-Simplify →
-  Gear-Matching → Streams → Open-Meteo-Wetter → Windabschnitte), `WeatherService`,
+  `StravaImportService.sync_activity_to_db` (Abgleich mit lokalen Fahrten → Polyline-Decode
+  → Shapely-RDP-Simplify → Gear-Matching → Streams → `enrich_ride()`), `WeatherService`,
   `build_ride_summary_prompt` (baut den Prompt für die optionale KI-Fahrt-Zusammenfassung,
   nutzt denselben `app_maintenance.api.ai_providers.get_ai_provider()` wie die
   Wetter-Verschleiß-Erklärung — App-Grenze bewusst überschritten statt dupliziert).
-  Celery-Task `run_strava_sync` in `api/tasks.py`. Management-Command `recompute_wind.py`
+  Celery-Tasks `run_strava_sync` (nimmt die Id der `StravaConnection`) und
+  `upload_ride_to_strava` in `api/tasks.py`. Management-Command `recompute_wind.py`
   (Backfill, `--dry-run`) — rechnet `weather_data` inkl. Windrichtung und
-  `RideStream.avg_headwind` neu. `GET /api/activities/<id>/` liefert neben
+  `RideStream.avg_headwind` neu, auch für Fahrten ohne GPS-Stream (Wind dann grob).
+  **`WeatherService.get_historical_weather` fragt mit `timezone=auto`**: `Ride.start_date`
+  ist Stravas `start_date_local`, also Ortszeit trotz `Z`. Ohne den Parameter kamen die
+  Stunden in UTC, und das Wetterfenster jeder Fahrt lag um den UTC-Abstand daneben (Winter
+  1 h, Sommer 2 h zu spät) — Regenfahrten erschienen trocken. **`api/ride_rain.py` ist die
+  einzige Quelle für „wie nass war diese Fahrt"** (`ride_precipitation()`): bevorzugt
+  `weather_data["ride_rain"]` (15-Minuten-Werte der Historical-Forecast-API, nativ nur in
+  Mitteleuropa/Nordamerika), sonst die Stundenwerte, gewichtet mit dem Anteil der Fahrt an
+  jeder Stunde. Liste, Detail, Karte (`apply_ride_rain()`), Verschleiß und KI-Texte lesen
+  daraus. Abgefragt wird **der Startpunkt**, das deckt `weather_consent_at` ab. Punkte entlang
+  der Strecke (je Viertelstunde einer, auf ~1 km gerundet, max. 12 je Fahrt) gehen nur mit der
+  eigenen Einwilligung `Profile.route_weather_consent_at` raus, die auf der
+  Wetter-Einwilligung aufbaut und mit ihr endet; geprüft wird in
+  `WeatherService.get_ride_rain()` direkt vor dem Aufruf. Gespeichert werden nur Regenwerte.
+  Altfahrten bekommen `ride_rain` durch `recompute_wind` (für den Backfill mit `--pause`, wegen
+  der Limits von Open-Meteo), danach `recompute_weather_wear`.
+  **Für den Verschleiß zählt aber nicht die Regenmenge, sondern ob die Straße nass war:
+  `api/road_wetness.py::ride_wetness()` ist die einzige Quelle für den Regenfaktor.** Je
+  Viertelstunde der Fahrt eine Stufe (trocken 0, Niesel/leicht 1.0, mäßig ab 1 mm/h 1.5,
+  stark ab 4 mm/h 2.0), dazwischen nasse Straße ohne Regen (bis 0.5). Die Straße ist ein
+  Wasserfilm, den Regen füllt und eine vereinfachte Penman-Verdunstung aus Sonne
+  (`shortwave_radiation`), Temperatur, Luftfeuchte (`relative_humidity_2m`) und Wind
+  leert — ein Sommerschauer ist nach einer Stunde weg, eine graue Novemberstraße bleibt
+  den Tag über nass. Der Regenfaktor ist der zeitgewichtete Mittelwert, die Dauer steckt
+  also im nassen Anteil der Fahrt. Damit ein Guss vor dem Losfahren zählt, holt
+  `get_historical_weather` ab dem Vortag, und `weather_data["before"]` speichert
+  `LOOKBACK_HOURS` Stunden vor dem Start (nur Wetterwerte). Altfahrten ohne diesen Block
+  rechnen mit trockener Straße beim Start, bis `recompute_wind` und danach
+  `recompute_weather_wear` gelaufen sind — beides gehört zum Deploy dieser Änderung. Die
+  Konstanten sind Startwerte wie die Sensitivitäten, nicht gemessen.
+  Mit `auto` liefert
+  Open-Meteo Ortszeit ohne Zone, `_to_aware()` liest beide Seiten als „UTC“. Altfahrten
+  korrigiert erst `recompute_wind`, danach `recompute_weather_wear` (der Wetter-Verschleiß
+  hängt an `weather_data`) — beides gehört zum Deploy dieser Änderung. `GET /api/activities/<id>/` liefert neben
   `geo_json_full` (nur noch für die Bounds) das Feld `wind_segments`: eine
   GeoJSON-FeatureCollection mit einem Feature je Abschnitt
   (`headwind`/`wind_direction`/`bearing`/`precipitation`), die das Frontend direkt
@@ -133,13 +260,14 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `assembly` = physische Einheit, die man am Stück ab- und aufzieht (nur die beiden
   Laufradsätze); `area` = Teile am selben Ort, die unabhängig verschleißen (Bremsbeläge
   3.000 km neben Bremsscheibe 15.000 km neben Bremsflüssigkeit 730 Tage; Kette 2.000 km
-  neben Kurbel 30.000 km). **Nur `swap/`** (alle Teile erneuern) wird für `area`
-  serverseitig mit 400 `not_an_assembly` abgelehnt und im Client nicht angeboten — dort
-  wird pro Zeile einzeln getauscht. `activate/` hängt bewusst **nicht** an `kind`:
-  Wechseln ist nicht destruktiv und hat reale Fälle außerhalb der Laufräder — in den
-  Produktivdaten hat ein Rad zwei „Bremse hinten"-Instanzen (Carbon-Beläge geparkt,
-  Alu-Beläge aufgezogen), weil die Belagsmischung zum Laufradsatz passen muss. Eine
-  `kind`-Prüfung dort hätte genau diesen Wechsel blockiert. Niemand hat ein zweites komplettes „Cockpit" im Keller.
+  neben Kurbel 30.000 km). **Ein Bereich hat je Rad genau eine (nicht ausgemusterte)
+  Instanz**: ein zweiter `POST assemblies/` → 400 `area_exists` (mit `assembly_id` der
+  vorhandenen), `restore/` neben einer vorhandenen ebenso, `activate/` zwischen zwei
+  Bereichen → 400 `not_an_assembly`, und `available_groups` bietet einen belegten Bereich
+  gar nicht erst an. Zwei Belag-Sätze sind **zwei Teile im selben Platz**, nicht zwei
+  „Bremse hinten" — früher der einzige Weg, sie abzubilden; Migration `0025` hat solche
+  Zwillinge zusammengelegt, `0027` die ungruppierten Reste (`test_merge_area_twins.py`).
+  Welcher Belag zu welchem Laufrad gehört, regeln die **Kopplungen** (siehe unten).
   **`MountPosition`** (`ComponentGroup.position`/`ComponentTemplate.position`) macht
   vorne/hinten zu einem Feld. Vorher stand die Seite nur im Freitext-Namen und wurde im
   Frontend-Diagramm per `display_name.includes('vorne')` wieder herausgelesen: ein
@@ -150,11 +278,12 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Ausnahmen (Kassette, Freilaufkörper, Schaltwerk, Umwerfer, ...) in Migration `0023`;
   das Diagramm liest jetzt `template_detail.position`.
   `BikeAssembly` (per-Bike-Instanz einer `ComponentGroup`: eigener `name`, `installed_at`,
-  `status` — **mehrere Instanzen je `(bike, group)` sind erlaubt** (Sommer-/Winter-LRS),
-  aber max. eine *aktive*. Der Zustand steckt in **einem** Feld
+  `status` — **mehrere Instanzen je `(bike, group)` sind erlaubt** (Sommer-/Winter-LRS,
+  nur bei `kind=assembly`), aber max. eine *aktive*. Der Zustand steckt in **einem** Feld
   (`AssemblyStatus`: `active` = am Rad; `parked` = abgezogen, aber nicht entsorgt —
-  Komponenten bleiben `is_mounted=True`, weil sie ja weiter auf dem Laufradsatz sitzen;
-  `retired` = ausgemustert, Komponenten ausgebaut, `retired_at` hält das Datum). Bis
+  Komponenten bleiben `status=mounted`, weil sie ja weiter auf dem Laufradsatz sitzen,
+  sammeln aber keine km; `retired` = ausgemustert, die montierten Teile werden mit
+  ausgemustert, `retired_at` hält das Datum). Bis
   Migration `0022` war das eine Kodierung über zwei Felder (`is_active` + `retired_at`),
   die jede Lesestelle kennen musste. `is_active`/`is_parked`/`is_retired` sind seither
   abgeleitete Properties — im API-Response bleiben `is_active`/`is_parked` erhalten, weil
@@ -163,41 +292,69 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `clean()` liefert nur noch die verständlichere Meldung, garantiert aber nichts — es lief
   nie gegen eine Race zwischen zwei Requests. `status`/`retired_at` sind über
   `PATCH assemblies/<id>/` bewusst **read-only**: ein Wechsel muss über
-  `activate`/`retire`/`swap` laufen, sonst bliebe die `AssemblyUsagePeriod` offen und der
-  abgezogene Satz sammelte weiter km. `BikeAssembly.objects.active()`/`.parked()` als
-  Queryset-Helfer; `compute_km()`/
-  `worst_status()`/`is_parked`/`open_period()`/`ensure_open_period()` als Fat-Model-Methoden),
+  `activate`/`retire`/`restore` laufen, sonst stimmten die Nutzungszeiträume nicht mehr.
+  `BikeAssembly.objects.active()`/`.parked()`/`.retired()` als Queryset-Helfer;
+  `compute_km()`/`worst_status()`/`open_period()`/`sync_usage_period()`/
+  `pull_first_period_back()` als Fat-Model-Methoden. **Kopplungen:**
+  `linked_assemblies` (symmetrisch, Vorder- + Hinterrad eines Satzes) und
+  `linked_components` (einzelne Teile aus Bereichen, z.B. die Carbon-Beläge zum
+  Carbon-Laufrad) legen fest, was beim Aufziehen mitwechselt — gesetzt über
+  `PUT assemblies/<id>/links/`, geprüft in `lifecycle.set_links()` (nie zwei Laufräder
+  derselben Seite, auch nicht über Ketten von Kopplungen; je Slot nur ein Teil; Teile
+  auf einem Laufrad wechseln ohnehin mit und sind nicht koppelbar)),
   `AssemblyUsagePeriod` (Zeitraum, in dem eine Baugruppe tatsächlich am Rad war:
-  `started_at`/`started_distance_km` + `ended_at`/`ended_distance_km`, offene Periode =
-  aktuell montiert, max. eine je Baugruppe. **Ohne dieses Model würde ein abgezogener
-  Laufradsatz im Keller weiter km sammeln**, da `wear_km` am Bike-Odometer hängt.
-  Angelegt/geschlossen von den `_mount_assembly`/`_park_assembly`/`_retire_assembly`-Helfern
-  in `api/views.py`; `ensure_open_period()` zieht sie für Altbestände nach, die außerhalb der
-  API entstanden sind — Schema in Migration `0018`, Backfill in `0019`),
+  `started_at`/`ended_at` auf der Uhr der Fahrten, offene Periode = aktuell montiert,
+  max. eine je Baugruppe und nur bei `status=active`. Grundlage für `assembly_km` und
+  dafür, dass ein Teil nicht in eine Zeit zurückdatiert werden kann, in der die
+  Baugruppe im Keller lag),
+  `ComponentUsagePeriod` (dasselbe je Teil: **daran hängen die km jeder Komponente**.
+  Beim Parken einer Baugruppe enden die Zeiträume ihrer Teile, beim Aufziehen beginnen
+  neue — ein Teil kann so auch auf ein anderes Laufrad umziehen, ohne seine
+  Vergangenheit zu verlieren). Beide Zeitraum-Arten hält `save(usage_at=...)` selbst
+  konsistent (`sync_usage_period()`: offener Zeitraum genau dann, wenn das Ding gerade
+  km sammelt) — auch für Objekte aus Admin oder `seed_dev_data`. Die alten
+  Tacho-Schnappschüsse (`distance_at_install`/`distance_at_retire`,
+  `started_distance_km`, `carried_over_*`, `last_done_distance_km`) sind mit den
+  Migrationen `0024`–`0026` entfallen; `0025` hat den Bestand so übertragen, dass sich
+  keine angezeigten km verschoben, außer wo sie vorher falsch waren,
   `ComponentTemplate` (Katalog, Fixture `fixtures/component_templates.json`,
   optionales FK `group`; `maintenance_kind` `part`|`consumable` — `consumable` wird als
   `MaintenanceInterval` statt als `Component` instanziiert; `default_in_group` = Vorauswahl
   im Baugruppen-Dialog), `ComponentSlot`
   (Position innerhalb einer `BikeAssembly`, FK `assembly` null=alt/ungruppiert;
   bedingte Unique-Constraints `(assembly, template)` bzw. `(bike, template)` statt des
-  früheren `unique_together`), `Component` (physisches Teil,
-  `is_mounted` via `clean()`/`save()`-Override erzwungen: nur 1 montiertes Teil je Slot;
-  `distance_at_retire` = km-Stand beim Ausbau, damit ein mitten in einer Nutzungsperiode
-  getauschtes Teil sauber abgeschnitten wird;
-  zusätzlich `weather_wear_km`/`weather_wear_ride_count`/`weather_wear_computed_at` — async
-  von `WeatherWearService` befüllt, nie live berechnet),
+  früheren `unique_together`), `Component` (physisches Teil; Zustand in **einem** Feld
+  `status` = `ComponentStatus` `mounted` | `spare` (abgenommen, liegt im Regal) |
+  `retired` (verschlissen/entsorgt, `retired_at` gesetzt) — analog zu `AssemblyStatus`.
+  Vorher gab es nur „montiert ja/nein", ein abgenommener guter Reifen und ein
+  weggeworfener waren nicht zu unterscheiden. `is_mounted`/`is_spare`/`is_retired` sind
+  abgeleitete Properties, also **nicht** filterbar — in Querysets
+  `Component.objects.mounted()`/`.spare()`/`.retired()` bzw. `status=ComponentStatus.MOUNTED`
+  nehmen. Höchstens ein montiertes Teil je Slot garantiert der partielle
+  Unique-Constraint `uniq_mounted_component_per_slot`, `clean()` liefert nur die Meldung.
+  `installed_at` = Tag des **ersten** Einbaus (bleibt bei späteren Wechseln stehen, daran
+  hängt die Tage-Achse); `prior_km`/`prior_weather_km` = was das Teil schon hatte, bevor
+  es erfasst wurde (gebraucht gekauft), wird auf beide Achsen addiert;
+  `weather_wear_km`/`weather_wear_ride_count`/`weather_wear_computed_at` — von
+  `WeatherWearService` befüllt, nie live berechnet),
   `MaintenanceInterval` (Verbrauchsmaterial/Pflege: `interval_km`/`interval_days` +
-  `last_done_at`/`last_done_distance_km`; `status(bike_total, as_of=None)` spiegelt
-  `compute_wear`; "Erledigt" = neuer `MaintenanceLog` + Baseline-Reset, kein Zustand-%),
+  `last_done_at`/`km_baseline_at` — ab diesem Zeitpunkt zählen die km, leer = ab dem
+  Morgen von `last_done_at`; hängt das Intervall an einer Baugruppe, zählen nur deren
+  Zeiten am Rad. `status(ledger, as_of=None)` spiegelt `compute_wear`; "Erledigt" = neuer
+  `MaintenanceLog` + Baseline-Reset, kein Zustand-%; ein nachgetragener älterer Termin
+  setzt nichts zurück, `DELETE intervals/<id>/log/` nimmt den letzten exakt zurück),
   `MaintenanceLog` (Historie der Erledigungen), `WeatherSensitivityCoefficient`
   (Regen/Hitze/Kälte/Wind-Gewichtung je `ComponentCategory`, geseedet in Migration `0006`
   bzw. für neu hinzugekommene Kategorien in Folgemigrationen wie `0011`,
   Basis für eine spätere Kalibrierung aus `ComponentCheck.condition_pct`-Verlauf; die
   Landing-Page rechnet ohne Anmeldung und hält eine Kopie von Formel und Startwerten in
   `kudos_care_frontend/.../app-landing/models/wear-formula.ts`, Änderungen dort nachziehen),
-  `ComponentCheck` (Log eines Checks/Release, optional `condition_pct` + Snooze).
-  `AthleteMixin` (`api/views.py`) scoped alle Querysets auf
-  `request.session["strava_athlete_id"]`.
+  `ComponentCheck` (Log eines Checks/Release, optional `condition_pct` + Snooze;
+  `baseline_moment()` = ab hier zählen die km für den Warn-Status neu, plus `carried_km`
+  für km, deren Fahrten beim Trennen von Strava gelöscht wurden;
+  `DELETE components/<id>/check/` nimmt die letzte Prüfung zurück).
+  `AthleteMixin` (`api/views.py`) scoped alle Querysets auf das Profil des eingeloggten
+  Users (`app_auth/profiles.py::profile_for()`).
   **Query-Konventionen** (abgesichert durch `test_query_counts.py`, siehe Testing): die
   Bike-Endpoints dürfen nicht mit der Slot-Anzahl skalieren. Drei Regeln dahinter:
   (1) `Bike.total_distance_km` ist ein Property mit eigener `aggregate(Sum)`-Query —
@@ -208,8 +365,11 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `prefetch_related("rides")` auf `Bike` ist **falsch** — es lädt je Fahrt
   LineString-Track und `weather_data`-JSON, die kein Serializer anfasst; die Distanz
   kommt aus der Annotation. (3) `ComponentSlot.mounted_component` iteriert bewusst
-  `components.all()` statt `.filter(is_mounted=True)`, weil ein `.filter()` auf einem
-  prefetchten Related-Manager den Prefetch-Cache umgeht. Prefetch-Ketten brauchen
+  `components.all()` statt `.mounted()`, weil ein `.filter()` auf einem
+  prefetchten Related-Manager den Prefetch-Cache umgeht. Die km aller Teile kommen aus
+  **einem** `RideLedger` je Request und Bike (`serializers.ride_ledger(context, bike_id)`,
+  kumulierte km je Fahrt, Abfrage per Bisektion), nie aus einer Query je Teil.
+  Prefetch-Ketten brauchen
   entsprechend `slots__template__group` (für `ComponentTemplateSerializer.group_name`)
   und `slots__components__checks`; Baugruppen-Ketten zusätzlich `slots__bike`, da Django
   bei diesem Pfad nur `slot.assembly` zurückcacht.
@@ -221,29 +381,40 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `api/serializers.py` hatte mit `WarnStatus` zusätzlich einen zweiten Namen für dieselben
   vier Konstanten. In der Prioritätsordnung steht `unknown` bewusst hinter `ok`: ein Teil
   ohne Datenbasis soll die Bike-Ampel nicht schönen, aber auch keine Warnung erfinden.
-  `compute_wear()` kombiniert km-/Tage-/Wetter-Achse zum schlechtesten Einzelwert; optionaler
-  `as_of`-Parameter (Default: heute) projiziert nur die Tage-Achse auf ein zukünftiges Datum —
-  genutzt von `app_notifications` für die Fahrt-Vorhersage-Warnung, km-/Wetter-Achse bleiben
-  auf dem aktuellen Stand, da zukünftige Distanz unbekannt ist.
-  **`api/usage.py` ist die einzige Quelle dafür, wann ein Teil tatsächlich am Rad war**
-  (analog zu `app_dashboard/api/wind.py` für alles Windbezogene): `component_km_windows()`
-  schneidet die `AssemblyUsagePeriod`s gegen die Einbau-/Ausbau-Spanne der Komponente,
-  `component_active_km(..., since_km=...)` summiert daraus die km (auch für die
-  `ComponentCheck`-Baseline nach einer Freigabe), `component_date_windows()` liefert das
-  Datums-Pendant für den Ride-Filter. Die **Tage-Achse bleibt bewusst außen vor** — Gummi
-  und Dichtmilch altern auch im Keller, `wear_days` läuft über Parkzeiten hinweg weiter.
-  Ohne Baugruppe (ungruppierte Alt-Slots) oder ohne Perioden greift ein Fallback auf genau
-  ein Fenster ab Einbau, also das Verhalten von vor der Umstellung.
+  `compute_wear(component, ledger, as_of=None, extra_km=0.0)` kombiniert
+  km-/Tage-/Wetter-Achse zum schlechtesten Einzelwert. `as_of` (Default: heute) projiziert
+  die Tage-Achse auf ein zukünftiges Datum, `extra_km` (geschätzte Strecke der nächsten
+  Fahrt) zählt auf km- und Wetter-Achse mit Faktor 1 — beides für Fahrt-Vorhersage-Mail
+  und Prognose. Ohne `extra_km` sah die Vorhersage km-begrenzte Teile nie kommen.
+  **`api/usage.py` ist die einzige Quelle dafür, wann ein Teil am Rad war und wie viele
+  km darauf fallen** (analog zu `app_dashboard/api/wind.py`). Die Regel ist ein Satz:
+  **eine Fahrt gehört den Teilen, die zu ihrem Startzeitpunkt am Rad waren.** km werden
+  nie gespeichert, sondern aus den Fahrten in den Nutzungszeiträumen live gezählt
+  (`RideLedger.km_in()`, `component_km()`, `assembly_km()`, `interval_km_since_done()`;
+  `clip_windows()` für die Baseline nach Prüfung/Erledigung). km- und Wetter-Achse zählen
+  dadurch **dieselben** Fahrten; eine nachimportierte oder gelöschte Fahrt stimmt
+  automatisch — vorher landete eine erst nach dem Reifentausch synchronisierte Fahrt beim
+  neuen Reifen. Fenster sind halboffen (`start <= Fahrt < ende`), beim Tausch A → B gehört
+  jede Fahrt genau einem Teil. **Die Uhr:** `Ride.start_date` ist Ortszeit mit `Z`, also
+  liegen alle Zeiträume auf derselben Uhr (`ride_clock_now()`, Europe/Berlin als „UTC"
+  beschriftet) — mit dem echten `timezone.now()` zählte die 10-Uhr-Fahrt, nach der man um
+  11 Uhr den Reifen wechselt, zum neuen Reifen. `moment_for(day)`: heute = jetzt (die
+  heutige Fahrt gehört noch zum alten Teil), ein vergangener Tag = ab dessen Morgen. Die
+  **Tage-Achse bleibt bewusst außen vor** — Gummi und Dichtmilch altern auch im Keller,
+  `wear_days` läuft über Parkzeiten hinweg weiter und bleibt erst beim Ausmustern stehen.
   `ComponentSlot.objects.on_bike(bike)` (bzw. `serializers.slots_on_bike()` für bereits
   geprefetchte Querysets) hält geparkte Baugruppen aus Bike-Ampel, Diagramm,
   Zustandsbericht und Warn-E-Mails heraus — sonst zählte ein Satz im Keller doppelt mit.
   `api/services.py`: `WeatherWearCalculator` (reine Formel: Wetter → Verschleiß-Multiplikator
-  pro Ride; `ride_multiplier_detail()` gibt zusätzlich die Einzelbeiträge zurück,
+  pro Ride, gedeckelt bei `MAX_MULTIPLIER` = 3; den Regenfaktor liefert
+  `app_dashboard/api/road_wetness.py`; `ride_multiplier_detail()` gibt zusätzlich die Einzelbeiträge zurück,
   `ride_multiplier()` ist der dünne Wrapper darauf) + `WeatherWearService` (voller Recompute
-  über die Ride-Historie seit Einbau, nur aktuell montierte Komponenten — der Ride-Filter
-  läuft über `usage.component_date_windows()`, Fahrten aus einer Parkphase fallen also
-  heraus; `recompute_bike(include_parked=False)` überspringt geparkte Sätze, deren Endwert
-  einmalig beim Abziehen final berechnet wird); außerdem `get_new_component_warnings()`/
+  über die Fahrten in den Nutzungszeiträumen des Teils (`usage.component_windows()`),
+  Fahrten aus einer Parkphase fallen also heraus; `recompute_bike()` rechnet **jedes je
+  gefahrene** Teil neu, nicht nur die montierten — eine nachimportierte oder gelöschte
+  Fahrt kann auch einen Reifen im Regal betreffen; ohne neue Zahlen bleibt der
+  Zeitstempel stehen, daran hängt die Staleness der KI-Erklärung); außerdem
+  `get_new_component_warnings()`/
   `get_predicted_unsafe_bikes()` als fachliche Grundlage für `app_notifications` (siehe dort).
   Celery-Task `recompute_weather_wear_for_bike` in
   `api/tasks.py`, getriggert nach jedem Ride-Import (Hook in
@@ -254,10 +425,37 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   und je Komponente `share_of_life_pct` (Anteil an der empfohlenen Lebensdauer). Die
   Rechnung war immer schon fahrtbezogen — persistiert wurde nur die Summe. Anders als
   `WeatherWearService` rekonstruiert das die **Historie**: berücksichtigt werden die zum
-  Fahrtzeitpunkt montierten Teile (`installed_at`/`retired_at`), nicht die heute
+  Fahrtzeitpunkt am Rad waren (über ihre `ComponentUsagePeriod`s), nicht die heute
   montierten. KI-Erzähltext via `build_ride_wear_impact_prompt()` + Cache-Felder
   `Ride.wear_impact_summary`/`wear_impact_generated_at`, Staleness über
   `ride_wear_impact_is_stale()` (Komponenten seither geändert?).
+  `attach_segment_wear(breakdown, segments)` hängt je Kategorie `segment_extra_km` an
+  (Index = `wind_segments`-Feature-Index) — für den Verlauf „wo der Aufschlag entstand"
+  auf der Fahrt-Seite. **Das verteilt nur, es rechnet nicht neu:** die Summe ist der
+  `extra_km` der Kategorie. Die App rechnet je Fahrt aus dem gemittelten Stundenwetter;
+  dieselbe Formel je Abschnitt ergäbe wegen Schwellen/Caps eine andere Summe, und die
+  Seite nennte zwei Zahlen für eine Fahrt. Das Abschnittswetter bestimmt nur das Gewicht
+  (`Länge × (Abschnitts-Multiplikator − 1)`, über
+  `WeatherWearCalculator.conditions_multiplier_detail()`), ohne Abschnittswetter wird nach
+  Länge verteilt.
+  `next_ride_forecast(bike)` ist dieselbe Projektion für die **Dashboard-Prognose**
+  (`GET bikes/<id>/next-ride/`): bei jedem Abstand und schon ab `warn` statt erst ab
+  kritisch — die Mail ist der Alarm, das hier die Vorschau. Liefert Posten nur als
+  `kind`/`id`/`status_today`/`status_then`, die Beschriftung macht der Client aus
+  `assemblies/`. `is_overdue` kennzeichnet ein Rad, dessen Rhythmus schon überschritten
+  ist (dann ist `predicted_date` heute, statt dass die App jeden Tag "heute" behauptet).
+  `ride_day_weather(bike, day)` hängt an Prognose (`weather`) und Vorhersage-Mail einen
+  kurzen **Wetterbericht für den Fahrtag**: Abruf in `app_dashboard/api/forecast_weather.py`
+  (Open-Meteo, nur das Fahrfenster 8–20 Uhr Ortszeit, Ort = Startpunkt der letzten Fahrt,
+  auf ~1 km gerundet, 1 h gecacht, Horizont 15 Tage). Die Stundenwerte haben die Form von
+  `Ride.weather_data`, damit `weather_wear_note()` mit **derselben**
+  `WeatherWearCalculator`-Formel sagt, was das Wetter fürs Rad heißt (stärkste betroffene
+  Kategorie unter den montierten Teilen). Ohne Wetter-Einwilligung geht nichts raus
+  (`status: consent_required`); `out_of_range`/`no_location`/`unavailable` erklären das
+  Fehlen. Das Wetter verändert die Verschleiß-Projektion bewusst **nicht** — es ist eine
+  Vorhersage über eine Vorhersage.
+  `MaintenanceInterval.status()`/`usage_ratio()` haben dafür dasselbe `extra_km` wie
+  `compute_wear()`; ohne das tauchte "Kette ölen alle 300 km" in keiner Prognose auf.
   `api/bike_assistant.py`: **„Kudo"**, der KI-Assistent fürs Bike-Anlegen.
   `suggest_models()` (Hersteller + Baujahr → Modellauswahl) und `suggest_setup()`
   (Modell → Vorbelegung für den Setup-Stepper). Beide gehen über
@@ -346,149 +544,166 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   (kein Zahlen-Vergleich nötig) — ungültig sobald sich `warn_status_overall` seit der letzten
   Generierung geändert hat (typischerweise nach einer Freigabe via `ComponentCheckView`).
   Management-Command `recompute_weather_wear.py` (Backfill, `--dry-run`).
-  **Baugruppen-Flow** (`api/views.py`): `GET groups/?bike_type=` liefert den
+  **`api/lifecycle.py` ist die einzige Stelle für Zustandswechsel** von Teilen und
+  Baugruppen: aufziehen, abnehmen, ausmustern, wiederherstellen, umziehen, Laufrad
+  wechseln. Die Views rufen nur diese Funktionen auf; sie halten die Nutzungszeiträume
+  richtig und rechnen danach den Wetter-Verschleiß der betroffenen Teile nach (ein
+  Fehler dabei lässt den Wechsel nie scheitern). Alle nehmen optional ein Datum
+  (`on`): Zukunft → 400 `future_date`, eine Geschichte, die nicht aufgeht (Tausch vor
+  dem Einbau, Wechsel vor dem letzten Einsatz), → 400 `date_before_mount` statt stiller
+  Korrektur.
+  *Einzelne Teile* (`components/<id>/mount|unmount|retire|restore|move/`):
+  `mount_component()` zieht ein Teil auf und legt das bisherige ins Regal — ab da zählen
+  die km für das neue, das alte bleibt bei seiner Zahl stehen, und beim
+  Hin-und-Herwechseln zweier Beläge zählt jeder nur seine eigenen km.
+  `unmount_component()` → `spare`, `retire_component()` → `retired` (und löst seine
+  Kopplungen, sonst kehrte es beim nächsten Laufradwechsel zurück), `restore_component()`
+  → zurück ins Regal. `move_component()` zieht ein Teil auf einen Platz **gleicher Art
+  am selben Rad** um (der Reifen vom Alu- aufs Carbon-Laufrad) und nimmt seine km mit,
+  weil sie an seinen Zeiträumen hängen, nicht am Slot (400 `slot_mismatch` sonst).
+  `add_component(slot, mount=...)` (`POST slots/<id>/components/`) legt ein neues Teil
+  an, mit `mount=False` direkt ins Regal (der Winterreifen für November). Auf einer
+  ausgemusterten Baugruppe geht nichts davon (400 `assembly_retired`).
+  `set_installed_on()` korrigiert den ersten Einbautag — die km ab dann zählen — und
+  zieht dabei den Beginn der Baugruppe mit zurück (`pull_first_period_back()`); eine Zeit
+  im Keller dazwischen fällt per `intersect_windows()` heraus. Ohne das zeigte der
+  naheliegende Ablauf „Baugruppe heute anlegen, dann die Teile aufs echte Datum
+  setzen" 0 km. Nach vorne geschoben wird nie. **`POST bikes/<id>/installed-at/`**
+  (`set_installed_on_bulk()`) setzt das für alle montierten Teile auf einmal, optional
+  auf eine Baugruppe begrenzt; ohne Begrenzung nur, was am Rad ist — ein geparkter Satz
+  hat seine eigene Geschichte. `set_prior_km()` gibt der Wetter-Achse dieselbe
+  Vorgeschichte (über deren Wetter wissen wir nichts).
+  *Baugruppen:* `activate_assembly()` (`POST assemblies/<id>/activate/`) zieht eine
+  geparkte Baugruppe auf: was an ihr gekoppelt ist, wechselt mit (das andere Laufrad des
+  Satzes, die passenden Beläge — **nicht die Bremse**), der bisher aufgezogene Satz wird
+  geparkt und behält seine Teile, alles zum selben Zeitpunkt. Wird dabei ein Belag
+  abgenommen, merkt sich das abgezogene Laufrad ihn als Partner, falls es keinen hat —
+  die Kopplung einmal einzurichten reicht, der Rückweg stimmt von selbst.
+  `GET activate/` liefert die Vorschau aus **derselben** Rechnung (`plan_activation()`),
+  inklusive Teilen, die mangels Partner montiert bleiben (`unpaired`). Ausgemustertes
+  lässt sich nicht aufziehen (400 `retired`). `retire_assembly(with_linked=...)`
+  (`POST assemblies/<id>/retire/`) mustert aus: montierte Teile mit, Ersatzteile bleiben
+  Ersatz; erneutes Ausmustern ändert nichts. `restore_assembly()`
+  (`POST assemblies/<id>/restore/`) holt sie samt der am selben Tag mit ausgemusterten
+  Teile zurück — geparkt, wenn schon etwas aufgezogen ist, und ein am selben Tag
+  ausgemusterter gekoppelter Partner kommt mit. Ein „Baugruppe erneuern" (`swap/`) gibt es
+  nicht mehr: es hinterließ montierte Teile an ausgemusterten Baugruppen (in `0025`
+  bereinigt); erneuert wird je Teil.
+  **Baugruppen-Endpoints** (`api/views.py`): `GET groups/?bike_type=` liefert den
   `ComponentGroup`-Katalog mit genesteten Templates (getrennt `parts`/`consumables`).
-  `GET bikes/<id>/assemblies/` liefert die aktiven `BikeAssembly`s (Slots inkl. Wear +
-  Intervalle inkl. Status), die geparkten Alternativen (`parked_assemblies` — inaktiv, aber
-  nicht ausgemustert), die noch nicht zugeordneten Alt-Slots (`ungrouped_slots`), die
-  ausgebauten Ersatzteile (`spare_components`, siehe unten) und die zum Bike-Typ passenden
-  Katalog-Gruppen (`available_groups`). Letzteres enthält bewusst **auch Gruppen mit bereits
-  aktiver Instanz** (Flag `has_active_instance`, gesetzt via `ComponentGroupSerializer`-Context
-  `used_group_ids`) — sonst ließe sich über den "Baugruppe hinzufügen"-Dialog nie ein zweiter
-  Satz (Sommer-/Winter-LRS) anlegen, obwohl `POST` das längst unterstützt (siehe unten). Bis
-  Anfang September 2026 wurden solche Gruppen serverseitig herausgefiltert — ein Prod-Bug, bei
-  dem ein zweiter Laufradsatz im "+ Baugruppe hinzufügen"-Dialog schlicht nicht mehr auftauchte.
-  `POST bikes/<id>/assemblies/`
-  legt eine Baugruppe komplett an (ein Dialog = eine Baugruppe): `BikeAssembly` +
-  `ComponentSlot`s (+ montierte `Component`s) für die inkludierten `parts` +
-  `MaintenanceInterval`s für die inkludierten `intervals`, atomar, nach demselben
-  Unmount-dann-Mount-Muster wie `SlotMountView`; Templates werden serverseitig gegen
-  `group.templates` geprüft, Bike-Typ-Mismatch → 400. Ist für die Gruppe **bereits eine
-  Instanz aufgezogen, entsteht die neue geparkt** (kein 409 mehr) — die bestehende soll nicht
-  ungefragt verdrängt werden; das optionale Body-Feld `activate: true` erzwingt den direkten
-  Wechsel. Ein Part-Item kann statt `brand`/`model_name` eines von zwei
-  Übernahme-Feldern mitgeben: `existing_slot_id` übernimmt eine bereits vorhandene, noch
-  ungruppierte `ComponentSlot` (typischerweise ein Alt-Teil aus `ungrouped_slots`, **durchgehend
-  montiert**) per Slot-Umhängen; `reuse_component_id` reaktiviert stattdessen ein bereits
-  **ausgebautes** Teil (`spare_components` — z.B. der zurückgelegte Laufradsatz aus dem Keller;
-  Kandidaten sind schlicht alle `is_mounted=False`-Components des Bikes je Template, unabhängig
-  davon, ob deren alte Baugruppe noch existiert/aktiv ist), indem die Component in einen frisch
-  angelegten Slot dieser Baugruppe umzieht. Beide Felder legen keine neue `Component` an; sie
-  schließen sich gegenseitig aus. Der Unterschied bei der Nutzungsperiode:
-  bei `existing_slot_id` (nie ausgebaut, durchgehender Verlauf) zieht `_build_assembly_from_request`
-  den Periodenbeginn auf das früheste Einbaudatum/km unter allen übernommenen Teilen zurück,
-  damit der Verlauf nicht durch die neue `AssemblyUsagePeriod` abgeschnitten wird (siehe
-  `api/usage.py`) — neu angelegte Teile bleiben beim gemeinsamen `installed_at`. Bei
-  `reuse_component_id` (echte Standzeit dazwischen) passiert das bewusst **nicht** — die neue
-  Nutzungsperiode zählt km erst ab jetzt, sonst zählten km mit, die währenddessen ein anderer
-  Satz gefahren ist. Der davor real aufgelaufene Verschleiß geht dabei aber **nicht** verloren:
-  `Component.carried_over_wear_km`/`carried_over_weather_wear_km` frieren ihn einmalig ein (weil
-  `component_active_km()`/`component_date_windows()` nur die Perioden der *aktuellen* Baugruppe
-  sehen), `compute_wear()` bzw. `WeatherWearService.recompute_component()` addieren ihn auf den
-  künftig neu berechneten Wert drauf — die km-Achse macht also am eingefrorenen Stand weiter,
-  nicht bei 0. Die Tage-Achse altert ohnehin unverändert seit dem ursprünglichen `installed_at`
-  weiter — exakt wie bei einer geparkten statt ausgebauten Baugruppe.
-  `SpareComponentSerializer.prior_wear_km` zeigt den (voraussichtlichen) Carry-over-Wert schon
-  im Vorschlag an, bevor er tatsächlich übernommen wird. `_spare_components_for_bike` liefert
-  bewusst **alle** ausgebauten Kandidaten je Template, ohne auf einen zu reduzieren — ein Slot
-  kann mehrere frühere Teile gleichzeitig ausgebaut haben (z.B. mehrere historische Felgen auf
-  einem seit Jahren bestehenden, inzwischen ausgemusterten Slot), und keine Datums-Heuristik
-  ("zuletzt ausgebaut"/"zuletzt eingebaut"/"am längsten montiert") erriet zuverlässig "die eine
-  richtige" — mal gewann ein am selben Tag angelegtes Test-Artefakt, mal ein uralter
-  Platzhalter-Eintrag. Der Client (`AssemblyChecklistComponent`) zeigt bei mehr als einem
-  Kandidaten je Template ein Auswahlfeld statt zu raten. `_validate_assembly_items`
-  prüft entsprechend, dass der referenzierte Slot/die referenzierte Component zum Bike und zum
-  Template der Zeile gehört (und bei `existing_slot_id` zusätzlich ein montiertes Teil hat).
-  Drei getrennte Aktionen auf einer Instanz, die man nicht verwechseln darf:
-  `POST assemblies/<id>/activate/` **wechselt** zwischen zwei vorhandenen Sätzen (der bisher
-  aufgezogene wird geparkt, seine Teile bleiben montiert),
-  `POST assemblies/<id>/retire/` **mustert aus** (Komponenten ausgebaut,
-  `retired_at`/`distance_at_retire` gesetzt), und `POST assemblies/<id>/swap/` **erneuert die
-  Teile** (alte Instanz ausgemustert, neue aktive mit frischen Teilen — der alte
-  „Baugruppe tauschen"-Pfad). Beim Erneuern bleiben die **nicht angehakten** Teile am
-  Rad: ihr Slot zieht in die neue Instanz um (`_carry_over_slots()`,
-  `_retire_assembly(keep_slot_ids=...)`), mit Verlauf und zurückdatiertem
-  Periodenbeginn. Vorher fielen sie ersatzlos weg — die alte Instanz wurde komplett
-  ausgemustert, die neue nur aus den angehakten Zeilen aufgebaut; wer an einem Antrieb
-  nur die Kette erneuerte, verlor Kurbel und Tretlager vom Rad (nachgestellt: 1 von 3
-  Teilen blieb montiert).
-  `DELETE assemblies/<id>/` **löst nur die Gruppierung auf**: Slots und Intervalle werden
-  entkoppelt (`assembly = None`, tauchen danach unter „Ohne Baugruppe" auf), die Teile
-  bleiben montiert. Vorher cascadierte das über Slots/Components/Intervalle/Perioden —
-  die Gruppierung wegzuwerfen hieß, die Kette samt Verschleiß-Historie wegzuwerfen.
-  Kollidiert ein Slot mit einem bereits ungruppierten desselben Templates
-  (`uniq_bike_template_ungrouped`), bricht der Aufruf vorher mit 400
-  `ungrouped_conflict` ab statt in einen IntegrityError zu laufen.
-  `POST intervals/<id>/log/` = "Erledigt".
-  `POST bikes/<id>/slots/` (freies Einzel-Slot-Anlegen) entfällt für den Client — Slots
-  entstehen über den Baugruppen-Create oder `POST assemblies/<id>/items/`; `GET` bleibt.
+  `GET bikes/<id>/assemblies/` liefert in einem Rutsch die aktiven Baugruppen (Slots inkl.
+  Wear + Intervalle inkl. Status), die geparkten (`parked_assemblies`), die ausgemusterten
+  (`retired_assemblies`), die ungruppierten Alt-Slots (`ungrouped_slots`), die Teile im
+  Regal (`spare_components`) und die anlegbaren Katalog-Gruppen (`available_groups`). Dort
+  fehlt ein Bereich mit vorhandener Instanz (man ergänzt Teile statt eine zweite Bremse
+  anzulegen); ein Laufrad bleibt dagegen wählbar und trägt `has_active_instance` — bis
+  Anfang September 2026 wurden auch Laufräder herausgefiltert, und ein zweiter
+  Laufradsatz ließ sich im Dialog schlicht nicht anlegen.
+  `POST bikes/<id>/assemblies/` legt eine Baugruppe komplett an (ein Dialog = eine
+  Baugruppe): `BikeAssembly` + Slots + Teile für die inkludierten `parts` +
+  `MaintenanceInterval`s für die inkludierten `intervals`, atomar, über `lifecycle`.
+  Templates werden serverseitig gegen `group.templates` geprüft, Bike-Typ-Mismatch → 400.
+  Ist für ein Laufrad **bereits eine Instanz aufgezogen, entsteht die neue geparkt** —
+  die bestehende soll nicht ungefragt verdrängt werden, ihre Teile sammeln bis zum
+  Aufziehen keine km; `activate: true` erzwingt den direkten Wechsel. Ein Part-Item kann
+  statt `brand`/`model_name` eines von zwei Übernahme-Feldern mitgeben (gegenseitig
+  ausschließend, keines legt eine neue `Component` an): `existing_slot_id` hängt einen
+  ungruppierten Slot samt montiertem Teil in die Baugruppe um und zieht ihren Beginn auf
+  dessen ersten Zeitraum zurück; `reuse_component_id` holt ein Teil aus dem Regal per
+  `move_component()` auf einen neuen Platz. In beiden Fällen bleibt die Geschichte des
+  Teils stehen, denn sie hängt an seinen Zeiträumen — eine eingefrorene Zahl
+  (`carried_over_*`) braucht es dafür nicht mehr. `SpareComponentSerializer.prior_wear_km`
+  zeigt die bisherigen km schon im Vorschlag. `_spare_components_for_bike` liefert
+  bewusst **alle** Regal-Teile je Template, ohne auf einen Kandidaten zu reduzieren — keine
+  Datums-Heuristik („zuletzt ausgebaut"/„am längsten montiert") erriet zuverlässig den
+  richtigen, mal gewann ein Test-Artefakt, mal ein uralter Platzhalter. Der Client
+  (`AssemblyChecklistComponent`) zeigt bei mehreren eine Auswahl. `_validate_assembly_items`
+  prüft, dass Slot/Teil zum Bike und zum Template der Zeile gehören (bei
+  `existing_slot_id` zusätzlich: ungruppiert und mit montiertem Teil).
+  **`DELETE assemblies/<id>/?confirm=true` löscht endgültig**, samt aller Teile und ihres
+  Verlaufs — wer die Geschichte behalten will, mustert aus. Ohne Bestätigung 400
+  `confirm_required` mit der Zahl der Teile (eine leere Baugruppe braucht keine). Vorher löste DELETE nur die Gruppierung auf und hängte dabei
+  die Teile eines Laufrads aus dem Keller als „am Rad" zurück. Analog
+  `DELETE slots/<id>/?confirm=true`.
   **`POST assemblies/<id>/items/`** trägt ein einzelnes Element in eine bestehende
-  Baugruppe nach (der Assistent greift nur beim Anlegen; vorher musste man die ganze
-  Baugruppe neu bauen). `template.maintenance_kind` entscheidet, ob ein `ComponentSlot`
-  oder ein `MaintenanceInterval` entsteht; Template muss zur Gruppe gehören.
-  **`POST bikes/<id>/installed-at/`** setzt das Einbaudatum für **alle** montierten Teile
-  auf einmal, optional auf eine Baugruppe begrenzt. `distance_at_install` kommt aus
-  `_odometer_at()`, nicht vom Client — sonst sehen Teile und Nutzungsperiode
-  verschiedene Zahlen.
-  **`BikeAssembly.sync_open_period_start()`** zieht den Beginn der laufenden Periode auf
-  den frühesten Einbaupunkt der montierten Teile zurück und wird nach jedem Anlegen/
-  Ändern einer Komponente aufgerufen. Ohne das zeigte der naheliegende Ablauf
-  „Baugruppe heute anlegen, danach die Teile aufs echte Datum korrigieren" **0 km**:
-  `api/usage.py` schneidet die km gegen die Perioden, und die begann nach dem Einbau
-  (an Produktivdaten gesehen: Teile seit 30.03. bei 5 km, Periode ab 02.09. bei
-  1.208 km). Der Beginn wird nur zurückgezogen, nie nach vorne geschoben, und **nie vor
-  das Ende der letzten abgeschlossenen Periode** — sonst überlappen beide und
-  `assembly_km_windows()` summiert denselben Zeitraum zweimal (gemessen: 19.691 km an
-  einem Rad mit 9.868 km).
-  **Einzeltausch im Slot** (`slots/<id>/mount|unmount`, neues Teil über
-  `slots/<id>/components/`) läuft über die Helfer `_unmount_current()` und `_remount()`.
-  Beide gehören zusammen und beheben zwei Fehler, die den Wechsel zwischen zwei Teilen
-  in einem Slot (z.B. zwei Bremsbelag-Sätze) unbrauchbar machten: (1) beim Ausbauen wurde
-  nur `retired_at` gesetzt, nie `distance_at_retire` — damit griff der Altbestands-
-  Fallback in `api/usage.py` („ausgebaut, aber ohne km-Stand → bis heute rechnen", für
-  Daten vor Migration `0018` gedacht) und das ausgebaute Teil sammelte unbegrenzt weiter
-  km (gemessen: nach 100 km ausgebaut, stand bei 150, als der Nachfolger 50 km gefahren
-  war). (2) Beim Wiedermontieren fehlte jede Buchführung über die Standzeit — eine
-  Komponente hat genau einen Einbaupunkt, der zurückgeholte Belag zählte die km des
-  anderen mit (180 statt 130). `_remount()` friert den bisherigen Verschleiß deshalb in
-  `carried_over_wear_km`/`carried_over_weather_wear_km` ein und setzt den Einbaupunkt auf
-  jetzt — dasselbe Muster wie `reuse_component_id` im Baugruppen-Create. Katalog + Zuordnung aller
-  System-Templates zu Gruppen in Migration `0016`, Backfill bestehender Slots →
-  `BikeAssembly`/`MaintenanceInterval` (erzwungen) in `0017`. Kassette gehört seit
-  Migration `0020` zur Gruppe "Laufrad hinten" (nicht mehr "Antrieb") — sie sitzt physisch
-  auf dem Freilaufkörper und wird beim Laufradwechsel typischerweise mitgetauscht, taucht
-  also jetzt bei `assemblies/<id>/activate|swap/` auf "Laufrad hinten" mit auf. `0020` hängt
-  dafür auch bestehende Kassette-Slots in den aktiven "Laufrad hinten"-Satz desselben Bikes
-  um; ohne aktiven Satz bleibt der Slot ungruppiert statt eine Baugruppe zu erzwingen.
+  Baugruppe nach (der Assistent greift nur beim Anlegen). `template.maintenance_kind`
+  entscheidet, ob ein Slot oder ein `MaintenanceInterval` entsteht; Template muss zur
+  Gruppe gehören, Duplikat → 400.
+  `POST bikes/<id>/slots/` gibt es nicht — Slots entstehen über den Baugruppen-Create oder
+  `items/`; `GET` bleibt. Eigene Vorlagen (`POST templates/`) gehören ihrem Anleger und
+  sind nur für ihn sichtbar/änderbar, gelöscht nur wenn unbenutzt; Katalog-Vorlagen sind
+  read-only (vorher lagen eigene Vorlagen besitzerlos in einem gemeinsamen Topf).
+  `POST intervals/<id>/log/` = "Erledigt". Katalog + Zuordnung aller System-Templates zu
+  Gruppen in Migration `0016`, Backfill bestehender Slots → `BikeAssembly`/
+  `MaintenanceInterval` in `0017`. Kassette gehört seit Migration `0020` zur Gruppe
+  "Laufrad hinten" (nicht mehr "Antrieb") — sie sitzt auf dem Freilaufkörper und wechselt
+  beim Laufradwechsel mit. `0020` hängt dafür auch bestehende Kassette-Slots in den
+  aktiven "Laufrad hinten"-Satz desselben Bikes um; ohne aktiven Satz bleibt der Slot
+  ungruppiert.
+  **`api/history.py` ist die einzige Quelle für den Verlauf eines Rads**
+  (`GET bikes/<id>/history/` → `{"events": [...]}`, neueste zuerst, vier Queries
+  unabhängig von der Menge). Gebaut aus dem, was ohnehin gespeichert ist — ein eigenes
+  Ereignis-Log gibt es nicht: Einbau/Ausmustern aus `Component.installed_at`/`retired_at`,
+  jede `ComponentCheck`, jedes `MaintenanceLog`, Auf-/Abziehen aus den
+  `AssemblyUsagePeriod`s **nur bei `kind=assembly`** (Laufradsätze), Ausmustern einer
+  Baugruppe. **Bewusst nicht** aus den `ComponentUsagePeriod`s: die enden und beginnen bei
+  jedem Laufradwechsel neu, als „ein-/ausgebaut" stünden dann Ereignisse da, die nie
+  passiert sind. Das Ende einer Periode am Ausmusterungstag steht nur als „ausgemustert".
+  Die Einträge sind Daten (`kind`, `title`, `where`, `condition_pct`, `note`), keine Sätze;
+  formuliert wird im Client (`shared/utils/history.ts`).
+  **`api/year_stats.py`** liefert die Jahresbilanz für den Showroom
+  (`GET bikes/<id>/stats/?year=`, ohne `year` das laufende, Zukunft/Unsinn → 400
+  `invalid_year`): km, Fahrten, nasse Fahrten (`WET_MM_PER_HOUR`, Kopie des Frontend-Werts
+  in `ride-insights.ts`) und je `ComponentCategory` der **heute montierten** Teile der
+  Wetteraufschlag des Jahres, aufgeteilt auf Regen/Kälte/Hitze/Wind. Dieselbe Formel wie
+  `WeatherWearService`; die Treiber verteilen den gekappten Aufschlag im Verhältnis der
+  ungekappten Beiträge, ihre Summe ist also genau `extra_km`. Bewusst **keine Summe über
+  Kategorien** — jede zahlt ihren eigenen Multiplikator, die Summe hätte kein Teil je
+  gesehen. Jahresgrenzen als „UTC" gelesen, weil `start_date` Ortszeit mit `Z` ist.
+  Drei Queries, unabhängig von der Zahl der Fahrten.
   Endpoints unter `/api/maintenance/`: `assistant/models/`,
   `bikes/<id>/assistant/setup/`, `bikes/`, `bikes/<id>/condition-report/`,
-  `groups/`, `bikes/<id>/assemblies/` (GET/POST), `assemblies/<id>/` (PATCH/DELETE),
-  `assemblies/<id>/activate/`, `assemblies/<id>/retire/`,
-  `assemblies/<id>/swap/`, `bikes/<id>/intervals/`, `intervals/<id>/` (PATCH/DELETE),
-  `intervals/<id>/log/`, `bikes/<id>/slots/` (nur GET), `slots/<id>/mount|unmount`,
-  `slots/<id>/components/`, `components/<id>/check/`,
-  `components/<id>/weather-explanation/`, `components/<id>/check-instructions/`, `templates/`.
+  `bikes/<id>/next-ride/`, `bikes/<id>/history/`, `bikes/<id>/stats/`,
+  `bikes/<id>/installed-at/`, `groups/`, `bikes/<id>/assemblies/` (GET/POST),
+  `assemblies/<id>/` (GET/PATCH/DELETE), `assemblies/<id>/items/`,
+  `assemblies/<id>/activate/` (GET = Vorschau, POST), `assemblies/<id>/retire/`,
+  `assemblies/<id>/restore/`, `assemblies/<id>/links/` (PUT), `bikes/<id>/intervals/`,
+  `intervals/<id>/` (PATCH/DELETE), `intervals/<id>/log/` (POST/DELETE),
+  `bikes/<id>/slots/` (nur GET), `slots/<id>/` (GET/PATCH/DELETE),
+  `slots/<id>/components/` (GET/POST), `components/<id>/` (GET/PATCH/DELETE),
+  `components/<id>/mount|unmount|retire|restore|move/`, `components/<id>/check/`
+  (POST/DELETE), `components/<id>/weather-explanation/`,
+  `components/<id>/check-instructions/`, `templates/`, `templates/<id>/`.
 - **`app_notifications`** — E-Mail-Versand, kein eigenes Domain-Model (keine Endpoints, kein
   `urls.py`). Dedupe-/Status-Felder für Benachrichtigungen liegen stattdessen direkt an den
   betroffenen Domain-Models (analog zu den KI-Cache-Feldern in `app_maintenance`):
-  `StravaProfile.email_notifications_enabled`/`welcome_email_sent_at`,
+  `Profile.email_notifications_enabled`/`welcome_email_sent_at`,
   `Component.last_warn_notified_status`, `Bike.predicted_unsafe_notified_for_date`.
   `services.py::send_templated_email()` rendert ein gemeinsames HTML-Template
   (`templates/emails/base_email.html`, alle E-Mails erben per `{% extends %}` davon) mit
   Plaintext-Fallback via `html_to_plaintext()`. Letzteres statt `strip_tags` allein, weil
   `strip_tags` nur Tags entfernt, nicht den Inhalt von `<style>` — sonst landet das
   komplette Stylesheet im Plaintext-Teil; zusätzlich werden HTML-Entities aufgelöst.
-  Das Layout ist **tabellenbasiert** (Outlook rendert mit Word und bricht bei
-  div/flex), hell mit dunklem Marken-Band und Lime-CTA — durchgehend dunkel wie die App
-  invertieren Outlook und einige Gmail-Dark-Modes teilweise. Webfonts werden in Mail-
-  Clients meist nicht geladen, es zählen die Fallback-Stacks. Deutsche Status-Labels
-  kommen aus dem Template-Filter `templatetags/notification_extras.py::warn_label`
-  (vorher stand dort der rohe Slug „critical"). Design prüfen ohne Versand:
-  `python manage.py preview_emails --text --open`. gibt bei Opt-out/fehlender E-Mail/Versandfehler `False`
-  zurück statt zu werfen. Drei E-Mail-Typen, alle über `tasks.py`: (1) Willkommens-Mail
+  Das Layout ist ein **Werkstattzettel** und **tabellenbasiert** (Outlook rendert mit
+  Word und bricht bei div/flex): helles „Zeichenpapier" mit den Light-Mode-Tokens der
+  App, dunkles Band mit der Wortmarke, Lime nur auf dem Knopf — durchgehend dunkel wie
+  die App invertieren Outlook und einige Gmail-Dark-Modes teilweise. **Keine Webfonts
+  per `<link>`**: Google Fonts schickt beim Öffnen die IP des Empfängers an Google; es
+  zählen die Fallback-Stacks. Je Teil eine Zeile (`templates/emails/_wear_line.html`):
+  Statusform (◆/▲), die Zahl, nach der man handelt („312 km drüber"/„noch 18 Tage"),
+  Herleitung und ein Balken. **Die Templates rechnen nichts** — `presentation.py` baut
+  aus `compute_wear()` die `WearLine`s, gruppiert je Rad, formuliert Betreff
+  (nennt das dringendste Teil) und Überschrift und formatiert deutsche Daten
+  (`LANGUAGE_CODE` ist `en-us`, der `date`-Filter schriebe „Saturday"). Die
+  Restwert-Regel ist eine **Kopie von `partRemaining()`** im Frontend
+  (`app-maintenance/shared/utils/utils.ts`), damit Mail und App dieselbe Zahl nennen —
+  Änderungen dort nachziehen. Design prüfen ohne Versand:
+  `python manage.py preview_emails --text --open` (schickt die Beispieldaten durch
+  dieselben Helfer und gibt den Betreff mit aus). `send_templated_email()` gibt bei
+  Opt-out/fehlender E-Mail/Versandfehler `False` zurück statt zu werfen. Drei E-Mail-Typen, alle über `tasks.py`: (1) Willkommens-Mail
   (`send_welcome_email_task`) — automatisch bei Erstanmeldung (Hook in
   `app_auth/api/views.py::StravaAuthCallbackView`), rückwirkend für Bestandsnutzer per
-  Admin-Action "Willkommens-E-Mail senden" auf `StravaProfileAdmin`; (2) Komponenten-Warnung
+  Admin-Action "Willkommens-E-Mail senden" auf `ProfileAdmin`; (2) Komponenten-Warnung
   (warn/critical, gebündelt als eine Sammel-Mail statt einer Mail pro Komponente) — zwei
   Auslöser teilen sich denselben Dedupe (`Component.last_warn_notified_status`): sofort nach
   einer Fahrt (`check_component_warnings_for_bike`, siehe Hook in `app_maintenance`) und
@@ -496,7 +711,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   (`check_component_warnings`, Celery Beat); (3) Fahrt-Vorhersage
   (`check_bike_unsafe_predictions`, täglich) — sagt aus dem Ride-Verlauf eines Bikes (Median
   der Tage-Lücken zwischen den letzten Fahrten, siehe
-  `app_dashboard/api/services.py::predict_next_ride_date`) das nächste voraussichtliche
+  `app_dashboard/api/services.py::ride_rhythm`, die einzige Quelle für Fahrtrhythmus und
+  -strecke; `predict_next_ride_date`/`_km` sind dünne Wrapper) das nächste voraussichtliche
   Fahrtdatum voraus und warnt, wenn eine Komponente bis dahin voraussichtlich kritisch wird
   (`compute_wear(..., as_of=predicted_date)`), obwohl sie **heute** noch nicht kritisch ist —
   ist sie das schon, deckt (2) den Fall bereits ab, keine doppelte Mail. `tasks.py` liegt
@@ -507,17 +723,30 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `StravaImportService`. Management-Command `resync_strava_activities.py` für manuelles
   Re-Enqueue fehlgeschlagener Imports.
 - **`app_radcomputer`** — Backend für den Radcomputer im Frontend (Fahrt aufzeichnen am
-  Lenker). Keine Models, nur Durchreichen an Strava über `app_auth.api.utils.strava_request`
-  (Token-Refresh + einmaliger Retry bei 401): `POST /api/radcomputer/upload/` (TCX/GPX/FIT,
-  multipart) → Strava `/uploads`, `GET upload/<id>/` → Verarbeitungsstand,
+  Lenker). **Aufgezeichnete Fahrten gehen nicht hier durch**, sondern an
+  `POST /api/activities/import/` (`source=recorder`, siehe `app_dashboard`); die früheren
+  `upload/`, `upload/<id>/` und `activities/<id>/complete/` sind entfallen. Hier bleiben:
   `GET routes/` → gespeicherte Routen des Athleten (Radrouten zuerst, IDs als String, weil
-  länger als JS-Zahlen), `GET routes/<id>/gpx/` → GPX. Upload braucht `activity:write`;
-  der Login fragt es mit an, Strava lässt es aber abwählen — fehlt es in
-  `StravaProfile.scope`, antworten Upload-Endpunkte mit 403 `code=scope_missing` und das
-  Frontend holt die Erlaubnis nach. Hochgeladene Fahrten kommen über den
-  Webhook (`app_strava_webhook`) automatisch als `Ride` zurück.
-  Dazu zwei Models, beide per CASCADE am `StravaProfile` (Kontolöschung räumt sie mit
-  ab): `RadcomputerSettings` (1:1, explizite Felder mit Choices/Bereichen statt JSON;
+  länger als JS-Zahlen, `polyline` = Stravas `summary_polyline` für den Umriss in der Liste,
+  leer ohne Kartendaten), `GET routes/<id>/gpx/` → GPX (ohne Strava 403
+  `strava_not_connected`). Der Upload zu Strava braucht `activity:write`; der Login fragt es
+  mit an, Strava lässt es aber abwählen — fehlt es in `StravaConnection.scope`, meldet der
+  Import `strava_upload.status = scope_missing` und das Frontend holt die Erlaubnis nach.
+  `GET wind/?lat=&lon=` liefert den **aktuellen** Wind am Standort (Open-Meteo-Forecast,
+  `speed_kmh`/`gusts_kmh`/`direction_deg` meteorologisch = woher, wie `api/wind.py`), aus
+  demselben Abruf außerdem `temperature_c` und `precipitation_mm` (Summe der letzten
+  15 Minuten) für die Datenfelder „Temperatur“ und „Regen jetzt“. Live-
+  Koordinaten an einen Dritten → nur mit Wetter-Einwilligung (403
+  `weather_consent_required`, nichts verlässt den Server). Koordinaten werden auf 2
+  Nachkommastellen (~1 km) gerundet, bevor sie rausgehen; das ist zugleich der
+  Cache-Schlüssel (10 min, Djangos Default-Cache). Open-Meteo-Ausfall → 502, wird nicht
+  gecacht. Koordinaten nie loggen. Der Radcomputer fragt alle 10 min bzw. 5 km neu.
+  Dazu zwei Models, beide per CASCADE am `Profile` (Kontolöschung räumt sie mit
+  ab): `RadcomputerSettings` (1:1, explizite Felder mit Choices/Bereichen statt JSON —
+  einzige Ausnahme `data_pages`, die frei belegten Datenseiten als
+  `[{name, fields: [...]}]`: Seitenzahl und Felder sind frei, der Serializer prüft nur
+  Form und Schlüsselformat, nicht die Feldnamen, damit ein neues Client-Feld keine
+  Backend-Änderung braucht; dazu `map_style` und `bell_button`;
   `GET|PUT settings/`, `PUT` ist ein partielles Upsert, `GET` liefert ohne Datensatz die
   Defaults mit `stored: false`) und `SavedPlace` (feste Ziele, `GET|POST places/`,
   `DELETE places/<id>/`, max. 50, `POST` mit vorhandenem Namen ersetzt). **Name und
@@ -537,40 +766,44 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
 "api/"          -> app_auth             (/api/strava/auth|me|logout/)
 "api/"          -> app_dashboard        (/api/strava/sync*, /api/activities/*)
 "api/"          -> app_maintenance      (/api/maintenance/*)
-"api/radcomputer/" -> app_radcomputer  (/api/radcomputer/upload|routes/*)
+"api/radcomputer/" -> app_radcomputer  (/api/radcomputer/upload|activities|routes|wind|settings|places/*)
 ```
 
 ## Auth-Flow
 
-Django Built-in `User` (kein `AUTH_USER_MODEL`-Override), 1:1 verknüpft mit `StravaProfile`.
-Frontend holt Strava-OAuth-`code` → `POST /api/strava/auth/` → Backend tauscht Token,
-erstellt/aktualisiert `User`+`StravaProfile`, ruft `login()`, speichert zusätzlich
-`strava_athlete_id` in der Session (wird downstream statt `request.user` genutzt).
+Django Built-in `User` (kein `AUTH_USER_MODEL`-Override), 1:1 verknüpft mit `Profile`,
+optional daran eine `StravaConnection`. Drei Wege hinein, alle enden in `login()`; danach
+findet jede View das Profil über `request.user`:
+- **E-Mail-Link** (`/api/auth/email-link/` → Mail → `/app/login/link?token=…` im Frontend →
+  `/api/auth/email-link/confirm/`), legt bei Bedarf das Konto an.
+- **Passwort** (`/api/auth/login/`), nur mit bestätigter Adresse.
+- **Strava-OAuth** (`code` → `POST /api/strava/auth/`): tauscht Token, findet das Konto über
+  die `StravaConnection` oder legt `User`+`Profile`+Verbindung an. Ist schon jemand
+  angemeldet, ruft das Frontend stattdessen `POST /api/strava/connect/` auf.
 Der echte Name (`firstname`/`lastname` aus der Strava-Antwort) wird bewusst **nicht**
 persistiert (kein DB-Feld, daher auch nicht im Admin sichtbar) — `StravaAuthCallbackView`
 gibt ihn nur einmalig im Login-Response direkt aus `athlete_data` zurück, `GET /api/strava/me/`
 liefert nur die `athlete_id`. Das Frontend cached den Namen für die Begrüßung clientseitig
 in `localStorage` (`StravaService.setLoggedInUser`/`displayNameStorageKey`), nicht im Backend.
-`StravaProfile.scope` hält die bei der **letzten** Anmeldung erteilten Strava-Rechte
+`StravaConnection.scope` hält die bei der **letzten** Anmeldung erteilten Strava-Rechte
 (kommagetrennt). Strava ersetzt sie bei jeder Anmeldung: Ein normaler Kudos-Login nach dem
 Freischalten im Radcomputer nimmt `activity:write` also wieder weg. Profile von vor dem
 Feld haben `""`. `GET /api/strava/me/` liefert daraus `can_upload`/`private_routes`.
 **Nur Session-Cookie-Auth**, kein JWT. `CsrfExemptSessionAuthentication`
-(`app_auth/mixins.py`) nur auf Login/Logout. Jede View setzt `permission_classes` explizit.
+(`app_auth/mixins.py`) nur auf den Anmelde-Endpoints und Logout. Jede View setzt `permission_classes` explizit.
 
 ### Dev-Mock ohne echten Strava-Login
 
 Für lokale Entwicklung ohne Strava-OAuth-Roundtrip: `POST /api/dev/login/`
-(`app_auth/api/dev_views.py::DevLoginView`) loggt einen festen Fake-Athleten
-(`app_auth/dev_auth.py::DEV_ATHLETE_ID`) ein — legt `User`+`StravaProfile` on-demand an,
-ruft `login()` und setzt `strava_athlete_id` in der Session, genau wie
-`StravaAuthCallbackView`. Die Route wird nur bei `settings.DEBUG=True` in
+(`app_auth/api/dev_views.py::DevLoginView`) loggt einen festen Fake-Nutzer
+(`app_auth/dev_auth.py::DEV_USERNAME`) **ohne Strava** ein — legt `User`+`Profile`
+on-demand an und ruft `login()`, so sieht man lokal den Weg jedes Kontos ohne Strava. Die Route wird nur bei `settings.DEBUG=True` in
 `app_auth/api/urls.py` registriert (existiert in Produktion also gar nicht), die View
 prüft `DEBUG` zusätzlich selbst als zweite Absicherung. Passende Testdaten dazu liefert
 das Management-Command `python manage.py seed_dev_data` (`app_maintenance/management/
 commands/seed_dev_data.py`, ebenfalls nur mit `DEBUG=True` lauffähig): legt ein Bike,
 montierte Komponenten (aus der bestehenden `component_templates`-Fixture) und eine
-Ride-Historie mit synthetischen Wetterdaten an und berechnet `weather_wear_km` synchron
+Ride-Historie (`source=recorder`, feste `external_id`s) mit synthetischen Wetterdaten an und berechnet `weather_wear_km` synchron
 (kein Celery-Worker nötig). Die Fake-Routen sind **geschlossene Schleifen** mit passendem
 `RideStream` (`_loop_route()`), nicht die frühere Zwei-Punkt-Gerade — nur so drehen sich
 die Kurse über die Fahrt und die Windabschnitte auf der Karte unterscheiden sich
@@ -589,6 +822,14 @@ die DB-Engine.
   `GET /api/v3/push_subscriptions` aktuell `403 Application Status: Inactive` — die
   Strava-App selbst ist auf strava.com/settings/api als inaktiv markiert, unabhängig vom
   Server. Muss dort reaktiviert werden, bevor die Subscription per API angelegt werden kann.
+  Vermutlich scheitern bis dahin auch die Uploads selbst erfasster Fahrten (`StravaUpload`
+  bleibt dann `failed`); der Abgleich hängt nicht am Webhook (Sync und Upload-Task
+  verknüpfen selbst).
+- Migrationen, die von `app_dashboard` abhängen, nie mit `("app_dashboard", "__latest__")`:
+  `app_maintenance/0025` tat das und bildete mit der ersten neuen Dashboard-Migration einen
+  Zyklus (inzwischen auf `0009` gepinnt). `app_auth/0011` (Umbenennung) hängt bewusst vom
+  letzten Bestandsstand jeder App ab, die noch `app_auth.stravaprofile` referenziert — auf
+  einer frischen DB ordnet Django sonst ein CreateModel hinter die Umbenennung.
 - `debug.log` ist aktuell in Git getrackt (siehe `git status`) — sollte vermutlich in
   `.gitignore`, prüfen bevor weitere Commits den Log-Diff aufblähen.
 - `core/celery.py` ruft `app.autodiscover_tasks()` ohne Argumente auf — das sucht bei
@@ -629,7 +870,11 @@ für `app_radcomputer/crypto.py`, der erste verschlüsselt, alle entschlüsseln 
 gespeicherten Orte unlesbar — gehört ins Backup der `.env`), `EMAIL_BACKEND` (Default Djangos SMTP-Backend),
 `EMAIL_HOST` (Default `smtp-relay.brevo.com`), `EMAIL_PORT` (Default `587`),
 `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` (Default `True`),
-`DEFAULT_FROM_EMAIL` (Default = `EMAIL_HOST_USER`), `FRONTEND_URL` (Basis für die Links in E-Mails; **ohne `DEBUG` Pflicht** — fehlt der Wert, bricht der Start mit `ImproperlyConfigured` ab. Vorher griff still `http://localhost:3000`, wodurch **jede Produktions-Mail auf den Rechner des Empfängers verlinkte**; aufgefallen ist das erst an echten Mails. Dev-Default ist jetzt `http://localhost:4200`, wo `ng serve` läuft), `MAINTENANCE_EMAIL_CHECK_HOUR` (Default `7`, Stunde der
+`DEFAULT_FROM_EMAIL` (Default = `EMAIL_HOST_USER`), `EMAIL_TIMEOUT` (Default `10` s; Konto-Mails
+gehen synchron im Request raus), `THROTTLE_AUTH_LOGIN`/`THROTTLE_AUTH_EMAIL` (Default
+`10/min`/`5/min`), `RIDE_FILES_ROOT` (Default `<BASE_DIR>/ride_files`; die Originaldateien
+selbst erfasster Fahrten — **nie in ein ausgeliefertes Verzeichnis legen**, gehört ins
+Backup), `FRONTEND_URL` (Basis für die Links in E-Mails; **ohne `DEBUG` Pflicht** — fehlt der Wert, bricht der Start mit `ImproperlyConfigured` ab. Vorher griff still `http://localhost:3000`, wodurch **jede Produktions-Mail auf den Rechner des Empfängers verlinkte**; aufgefallen ist das erst an echten Mails. Dev-Default ist jetzt `http://localhost:4200`, wo `ng serve` läuft), `MAINTENANCE_EMAIL_CHECK_HOUR` (Default `7`, Stunde der
 täglichen `app_notifications`-Checks). Die AI-Keys werden nur für die optionale
 KI-Erklärung gebraucht — ohne sie liefert der Endpoint kontrolliert 503, der Rest der App
 funktioniert unabhängig davon; E-Mail-Versand ist analog fehlertolerant
@@ -645,6 +890,16 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   `run_strava_sync`-Task (Success, 403-Reconnect, Generic-Failure) via `unittest.mock`,
   `ActivitySummaryViewTests` (KI-Fahrt-Zusammenfassung, Caching/Refresh, `requests.post`
   gemockt über `app_maintenance.api.ai_providers.requests.post`).
+- `app_dashboard/test_weather_timezone.py`: Open-Meteo wird mit `timezone=auto` gefragt,
+  ein Schauer während der Fahrt landet im Fenster der Fahrt, der Backfill erfasst auch
+  Fahrten ohne GPS-Stream.
+- `app_dashboard/test_ride_rain.py`: Zuordnung der 15-Minuten-Werte, fehlende Werte gelten
+  als unbekannt statt trocken, Stunden-Fallback nach Fahrtanteil, Streckenpunkte nur mit
+  eigener Einwilligung und gerundet, keine Koordinaten im Log.
+- `app_dashboard/test_road_wetness.py`: Regenstufen, Verdunstung (jeder Treiber trocknet
+  schneller, fehlende Werte rechnen vorsichtig), Guss vor dem Start zählt an grauen Tagen und
+  nicht bei Sonne, kurzer Schauer zählt mit seiner Dauer plus nasser Straße, `before`-Block
+  wird gespeichert.
 - `app_dashboard/test_wind.py`: reine Formel-Tests (`SimpleTestCase`, keine DB) für
   `api/wind.py`. Kernfall ist `OutAndBackTests` — Hin-und-Rück-Route bei konstantem Wind
   muss auf dem Hinweg Gegenwind, auf dem Rückweg Rückenwind und im Mittel ~0 liefern;
@@ -657,8 +912,8 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   treibt `warn_status_overall`), `ComputeWearAsOfProjectionTests` (Tage-Achse-Projektion für
   die Fahrt-Vorhersage-Warnung, `as_of` defaultet auf heute).
 - `app_maintenance/test_weather_wear.py`: `WeatherWearCalculatorTests` (reine Formel, keine
-  DB), `WeatherWearServiceTests` (Recompute gegen echte `Ride`-Objekte, inkl.
-  `carried_over_weather_wear_km` wird draufaddiert statt überschrieben),
+  DB), `WeatherWearServiceTests` (Recompute gegen echte `Ride`-Objekte, `prior_weather_km`
+  wird draufaddiert statt überschrieben, ohne neue Zahlen bleibt der Zeitstempel stehen),
   `ComponentWeatherExplanationViewTests` (KI-Endpoint, `requests.post` gemockt in
   `ai_providers.py`, inkl. Zweit-Prüfung durch das jeweils andere Gemini/Groq-Modell:
   bestandene Prüfung liefert die Antwort direkt, durchgefallene Prüfung löst genau eine
@@ -667,13 +922,37 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   (KI-Zustandsbericht, Caching, Invalidierung durch neuen Ride-Import),
   `RecomputeWeatherWearForBikeTaskTests` (löst nach erfolgreicher Neuberechnung
   `app_notifications.tasks.check_component_warnings_for_bike` aus, aber nicht bei Fehlschlag),
-  `WeatherWearParkedAssemblyTests` (Fahrten aus einer Parkphase zählen nicht mit, Altbestand
-  ohne Perioden rechnet unverändert weiter, `recompute_bike` überspringt geparkte Sätze).
+  `WeatherWearParkedAssemblyTests` (Fahrten aus einer Parkphase zählen nicht mit, ohne
+  Parklücke zählt alles seit Einbau, ein geparkter Satz sammelt nichts Neues).
 - `app_maintenance/test_usage_periods.py`: reine Fenster-Arithmetik aus `api/usage.py`
-  (`SimpleTestCase`, keine DB, Modelle als Stubs — im Stil von `app_dashboard/test_wind.py`).
-  Kernfälle: Parklücke fällt aus den km- und Datums-Fenstern, Fallback ohne Baugruppe/ohne
-  Perioden entspricht exakt dem früheren Verhalten, `since_km`-Baseline nach einer Freigabe,
-  frisch montiertes Teil = 0 km (nicht `unknown`).
+  (`SimpleTestCase`, keine DB — im Stil von `app_dashboard/test_wind.py`): `RideLedgerTests`
+  (halboffene Fenster, Summen über mehrere Fenster), `ClipWindowsTests` (Baseline nach
+  Prüfung/Erledigung), `IntersectWindowsTests` (Rückdatieren überspringt die Kellerzeit),
+  `RideClockTests` (die Uhr der Fahrten, `moment_for`), `BackfillConversionTests` (die
+  Umrechnung aus Migration `0025` verschiebt keine angezeigten km).
+- `app_maintenance/test_part_lifecycle.py`: **die Abläufe der Teile-Verwaltung, von der
+  API aus durchgespielt** (`api/lifecycle.py`) — jeder Test war im alten Stand falsch
+  oder unmöglich. `TireSwapTests` (km zählen immer für den Reifen, der drauf ist; jede
+  Fahrt gehört genau einem; Regal vs. ausgemustert; Alter läuft über Wechsel weiter;
+  Wetter-Achse zählt beim Hin-und-Her nicht doppelt; rückdatierter Tausch zählt ab dem
+  Morgen; Tausch vor dem Einbau/in der Zukunft → 400), `LateRideTests` (nachimportierte,
+  gelöschte und umgehängte Fahrten landen beim richtigen Teil, `recompute_bike` erreicht
+  auch Teile im Regal), `WheelSwitchTests` (**der Kernfall**: Carbon ↔ Alu wechselt den
+  ganzen Satz und nur die Beläge, nicht die Bremse; der Rückweg findet den alten Belag
+  ohne Einrichtung; die Vorschau verspricht, was passiert; geparkte Laufräder sammeln
+  keine km und bleiben aus der Bike-Ampel), `WheelRetireTests` (Laufrad, Satz oder
+  einzelnes Teil ausmustern, Ersatzteile bleiben Ersatz, gemeinsam Ausgemustertes kommt
+  gemeinsam zurück), `MoveBetweenWheelsTests` (Reifen nimmt seine km mit),
+  `LinkValidationTests`, `AreaHasOneInstanceTests`, `CrudTests` (inkl. Lösch-Bestätigung,
+  Athleten-Scoping, Auth), `CustomTemplateTests` (eigene Vorlagen sind privat),
+  `IntervalBaselineTests`, `BulkInstalledAtOnParkedWheelsTests`, `NotificationDedupeTests`,
+  `StatusFieldTests` (Constraint gegen zwei montierte Teile je Slot, Zeiträume folgen dem
+  Status).
+- `app_maintenance/test_merge_area_twins.py`: `MergeUngroupedAreaTwinsTests` — Migration
+  `0027` legt ungruppierte Alt-Plätze in den Platz ihres Bereichs zusammen; Kopplungen
+  überleben, sind beide Plätze belegt, bleibt alles stehen.
+- `app_maintenance/test_ai_diagnose.py`: `manage.py ai_diagnose` gibt nie einen Key-Wert
+  aus und unterscheidet fehlenden/ungültigen Key, Rate-Limit, falsches Modell, Timeout.
 - `app_maintenance/test_assemblies.py` (Auszug): `AssemblyStatusFieldTests` — die drei
   Properties lesen aus `status`; der partielle Unique-Constraint greift auch dann, wenn
   `clean()` gar nicht läuft (Test setzt per `.update()` eine zweite Instanz auf `active`
@@ -687,26 +966,17 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   alles stehen, Widersprüche werden abgewählt statt gelöscht, `researched` lügt nicht,
   Grounding wird nur bei `AI_GROUNDING_ENABLED` angefragt — und ein 429 darauf fällt
   auf reines Modellwissen zurück, statt den Nutzer ohne Vorbelegung stehenzulassen).
-- `app_maintenance/test_assembly_grouping.py`: `AssemblySwapKeepsUncheckedPartsTests`
-  (das nicht angehakte Teil bleibt montiert, dieselbe Component statt einer Kopie, hängt
-  danach an der neuen Instanz), `GroupKindTests` (`area` lehnt activate/swap mit 400 ab,
-  echte Baugruppe nicht), `AssemblyDeleteDissolvesTests` (Löschen behält die Teile und
-  entkoppelt sie, sie erscheinen als `ungrouped_slots`, Kollision mit einem bestehenden
-  ungruppierten Slot wird abgelehnt), `MountPositionTests` (Regressionstest gegen die
-  Migrations-Daten: Kassette ist fest `rear`, obwohl „hinten" nicht im Namen steht; nur
-  die Laufradsätze sind `assembly`).
-- `app_maintenance/test_slot_swap_wear.py`: `SlotSwapWearTests` — Verschleiß beim
-  Einzeltausch, wenn sich zwei Teile einen Slot teilen. Ein ausgebautes Teil bleibt bei
-  seiner Zahl stehen, ein neu montiertes startet bei 0, und beim Hin-und-Herwechseln
-  zählt jeder Belag nur seine eigenen km (130/50 statt 180/80); mehrfaches Wechseln
-  addiert sich, statt sich zu überschreiben.
+- `app_maintenance/test_assembly_grouping.py`: `GroupKindTests` (Wechsel zwischen zwei
+  Bereichen wird abgelehnt, ein Bereich ohne aktive Instanz darf wieder drauf),
+  `MountPositionTests` (Regressionstest gegen die Migrations-Daten: Kassette ist fest
+  `rear`, obwohl „hinten" nicht im Namen steht; nur die Laufradsätze sind `assembly`).
 - `app_maintenance/test_installed_at.py`: `BackdatedInstallTests` (rückdatiertes
   Einbaudatum zieht die Nutzungsperiode mit; ein später eingebautes Teil verkürzt sie
   nicht), `BulkInstalledAtTests` (`installed-at/` setzt alle Teile und Perioden, lässt
   sich auf eine Baugruppe begrenzen, lehnt Zukunftsdaten ab), `AssemblyAddItemTests`
   (Nachtragen von Teil bzw. Verbrauchsmaterial, Duplikat und gruppenfremdes Template
-  werden abgelehnt), `PeriodOverlapTests` (der Beginn stoppt am Ende der vorherigen
-  Periode — sonst steht die Baugruppe über der Gesamtleistung des Rads).
+  werden abgelehnt), `PeriodOverlapTests` (Rückdatieren überspringt die Zeit, in der die
+  Baugruppe im Keller lag — sonst stünde sie über der Gesamtleistung des Rads).
 - `app_maintenance/test_query_counts.py`: `QueryScalingTests` — Regressionstests gegen
   N+1. Bewusst **keine** festen Query-Zahlen (die wären bei jeder Serializer-Änderung rot),
   sondern die Invariante: dieselbe Route mit 3 und mit 15 Slots muss gleich viele Queries
@@ -724,26 +994,20 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   herausgefiltert, `assembly_km` = Summe der Nutzungszeiträume (nicht mehr der
   Einbau-km-Stand des ältesten Teils — ein einzelner Reifenwechsel darf die Laufleistung
   des Satzes nicht zurücksetzen), `worst_status` bezieht
-  überfällige Intervalle ein), `AssemblySwapTests` (alte Instanz inaktiv + Komponenten
-  ausgebaut, neue aktiv, Historie abfragbar), `AssemblyActivateTests` (Wechsel parkt die
+  überfällige Intervalle ein), `AssemblyActivateTests` (Wechsel parkt die
   andere Instanz ohne sie auszumustern, Hin- und Zurückwechseln, ausgemusterte lassen sich
-  nicht wieder aufziehen, Athleten-Scoping, Auth), `ParkedAssemblyWearTests` (**der Kernfall**:
-  geparkter Satz sammelt keine km, altert aber weiter in Tagen; seine Slots verschwinden aus
-  der Bike-Übersicht), `LegacyAssemblyWithoutPeriodsTests` (Baugruppen ohne Nutzungszeitraum
-  — Altbestand, Admin, `seed_dev_data` — bekommen beim Abziehen rückwirkend einen, sonst
-  liefe der Alt-Fallback weiter), `AssemblyReuseExistingComponentTests` ("vorhandene
+  nicht wieder aufziehen, Ausmustern schließt die Zeiträume der Teile, Athleten-Scoping,
+  Auth), `ParkedAssemblyWearTests` (geparkter Satz sammelt keine km, altert aber weiter in
+  Tagen; seine Slots verschwinden aus der Bike-Übersicht), `AssemblyOutsideTheApiTests`
+  (Baugruppen und Teile aus Admin/`seed_dev_data` öffnen ihre Zeiträume per `save()`
+  selbst und zählen ab dem Einbautag), `AssemblyReuseExistingComponentTests` ("vorhandene
   Komponente übernehmen": Slot wird umgehängt statt eine zweite Component anzulegen, der
-  Verlauf des übernommenen Teils bleibt erhalten statt durch die neue Nutzungsperiode
-  abgeschnitten zu werden, Ablehnung bei fremdem Bike/bereits gruppiertem Slot/
-  Template-Mismatch/fehlendem montierten Teil, derselbe Mechanismus funktioniert auch über
-  `swap/`), `AssemblyReuseSpareComponentTests` (verwandter Fall für bereits *ausgebaute*
-  Teile über `reuse_component_id`: Component zieht in einen frischen Slot um statt eine
-  zweite anzulegen, der vor dem Ausbau aufgelaufene Verschleiß bleibt via
-  `carried_over_wear_km` erhalten (macht bei Wiedermontage am eingefrorenen Stand weiter,
-  nicht bei 0) während die Tage-Achse seit dem ursprünglichen Einbau ohnehin weiterzählt,
-  Ablehnung bei noch montierter/fremder Bike-Component/Template-Mismatch, gegenseitiger
-  Ausschluss mit `existing_slot_id`) — Regressionstest für den Prod-Bug, bei dem ein
-  ausgemustertes Teil (Mavic-Felge) nirgends mehr als Übernahme-Vorschlag auftauchte,
+  Verlauf bleibt erhalten, Ablehnung bei fremdem Bike/bereits gruppiertem Slot/
+  Template-Mismatch/fehlendem montierten Teil), `AssemblyReuseSpareComponentTests`
+  (`reuse_component_id`: das Teil zieht in einen frischen Slot um, seine bisherigen km
+  und das Alter bleiben, Ablehnung bei noch montiertem/fremdem Teil/Template-Mismatch,
+  gegenseitiger Ausschluss mit `existing_slot_id`) — Regressionstest für den Prod-Bug, bei
+  dem ein ausgemustertes Teil (Mavic-Felge) nirgends mehr als Übernahme-Vorschlag auftauchte,
   `test_spare_components_lists_every_candidate_for_a_template` (mehrere ausgebaute Teile
   desselben Templates fallen in `spare_components` nicht auf einen Kandidaten zusammen —
   Regressionstest dafür, dass eine Datums-Heuristik dort regelmäßig danebenlag),
@@ -754,11 +1018,30 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   `as_of`-Projektion der Tage-Achse, `unknown` ohne Grenzen), `MaintenanceIntervalLogViewTests`
   (`/log/` setzt Baseline zurück + hängt `MaintenanceLog` an, explizite Werte,
   Athleten-Scoping, Ad-hoc-Intervall anlegen/löschen).
+- `app_maintenance/test_history.py`: `BikeHistoryTests` — Einbau/Prüfung/Pflege neueste
+  zuerst; **Kernfall** Laufradwechsel: der Reifen auf dem Laufrad bekommt neue Zeiträume,
+  im Verlauf steht trotzdem nur ein „eingebaut" und das Auf-/Abziehen des Satzes; am
+  selben Tag der Satz vor seinen Teilen; Ausmustern ist nicht zusätzlich „abgezogen";
+  Bereiche erzeugen kein Aufziehen; Query-Zahl wächst nicht mit den Einträgen; fremdes
+  Rad 404, Auth. Achtung beim Aufbau: eine **aktive** Baugruppe legt sich beim Speichern
+  selbst einen offenen Zeitraum an — wer Zeiträume vorgeben will, legt sie geparkt an.
+- `app_maintenance/test_year_stats.py`: `BikeYearStatsTests` — nur Fahrten des Jahres,
+  die Silvesterfahrt bleibt in ihrem Jahr, Regenaufschlag entspricht dem gekappten
+  Multiplikator und landet beim Treiber Regen, Trockenjahr ohne Aufschlag, nur Kategorien
+  montierter Teile, ungültiges/zukünftiges Jahr 400, fremdes Rad 404, Auth.
+- `app_maintenance/test_next_ride.py`: `NextRideForecastTests` (ohne genug Fahrten keine
+  Prognose, aber `ride_count`/`min_rides`; Datum/Strecke/`days_until`; ein Teil, das die
+  nächste Fahrt über die Grenze schiebt, erscheint, ein weit entferntes nicht; Intervalle
+  werden um die Strecke projiziert; Pause → `is_overdue`; fremdes Rad 404, Auth).
 - `app_maintenance/test_ride_wear_impact.py`: `RideWearBreakdownTests` (Regenfahrt kostet
   mehr als dieselbe Trockenfahrt; Historie: zum Fahrtzeitpunkt montierte Teile zählen,
   nie montierte Ersatzteile nicht), `RideMultiplierDetailTests`,
   `ActivityWearImpactViewTests` (Caching, Invalidierung bei Komponenten-Änderung, und
   vor allem: ein KI-Ausfall liefert weiterhin 200 mit den Zahlen, kein 503).
+- `app_maintenance/test_segment_wear.py`: `AttachSegmentWearTests` (Summe = `extra_km`
+  der Kategorie, Aufschlag landet im Regen, ohne Abschnittswetter nach Länge verteilt)
+  und `WearImpactSegmentProfileViewTests` (Länge passt zu `wind_segments`, Schauer am
+  Ende landet in der zweiten Hälfte).
 - `app_maintenance/test_bike_assistant.py`: `KudoCatalogGuardTests` — die eigentliche
   Sicherheitsgrenze. Erfundene `template_id`s, Templates aus einer fremden Gruppe und
   als Teil ausgegebenes Verbrauchsmaterial müssen serverseitig herausfallen; dazu
@@ -779,7 +1062,32 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   (Projektion, Ausschluss bereits heute kritischer Bikes, Dedupe via
   `predicted_unsafe_notified_for_date`), `SendWelcomeEmailTaskTests`.
   Dazu `HtmlToPlaintextTests` (Stylesheet-Inhalt und HTML-Entities dürfen nicht im
-  Plaintext-Teil landen) und `WarnLabelFilterTests` (deutsche Labels statt roher Slugs).
+  Plaintext-Teil landen). `app_notifications/test_presentation.py` (`SimpleTestCase`,
+  Stubs statt DB): `WearLineTests` (dieselbe Restwert-Regel wie das Frontend — km inkl.
+  Wetteraufschlag gegen Tage, „drüber" zählt weiter, Singular „1 Tag"),
+  `app_maintenance/test_ride_day_weather.py`: Fahrfenster statt Tageswerte, keine Abfrage
+  ohne Einwilligung bzw. jenseits des Horizonts, gerundete Koordinaten, Ausfall wird nicht
+  gecacht, Verschleiß-Satz (Regen nennt Antrieb + Kette, Plural-Verb), Mail-Wortlaut.
+  `GroupingAndSubjectTests` (je Rad, Dringendstes zuerst, Betreff nennt das Teil,
+  deutsches Datum) und `RenderedWarningMailTests` (Link aufs Rad, kein roher Slug und
+  kein „? km" im sichtbaren Text).
+- `app_auth/test_email_login.py`: Registrierung per Link (kein Passwort bei der
+  Registrierung, gleiche Antwort für bekannte/unbekannte Adresse), Login-Link einmalig und
+  15 min gültig, Konto-Link 3 Tage, manipulierte Tokens, Adress-Drossel, Passwort setzen /
+  ändern / vergessen, Bestätigung einer neuen Adresse, `email_in_use`,
+  `strava/connect/` (Rad-Abgleich per Name, 409 bei fremdem bzw. zweitem Strava-Konto).
+  `app_auth/test_without_strava.py`: ein Konto ohne Strava nutzt Räder und Fahrten,
+  Strava-Endpoints sagen `strava_not_connected`. `app_auth/test_profile_migration.py`:
+  `0011`/`0012` gegen das echte Schema (Tokens wandern mit, FKs bleiben, Altprofil ohne User
+  bekommt einen, Rückweg).
+- `app_dashboard/test_ride_import.py`: Parser (GPX, TCX, FIT über den echten Decoder mit
+  selbst geschriebenen Dateien aus `ride_file_samples.py`, Entity-Bombe, Route ohne Zeit),
+  Import (Ortszeit-Konvention, Zone aus dem Startpunkt, Idempotenz, `duplicate_ride`,
+  private Datei, Wetter nur mit Einwilligung), manuelle Fahrt, Bearbeiten und Löschen.
+  `app_dashboard/test_strava_roundtrip.py`: Upload-Schritte, „duplicate of" verknüpft,
+  Webhook vor Upload-Ende verknüpft statt zu importieren, Kopie wird entfernt,
+  Webhook-`delete`/-Widerruf, und **der Kernfall Trennen: Ampel, km, Wetter-km und
+  Intervall-km sind vorher und nachher identisch**.
 - `app_auth/tests.py`: `CurrentUserSettingsTests` (GET/PATCH `me/`, `needs_email`,
   Nachholen der Willkommens-Mail beim ersten Setzen einer Adresse — und nur dann),
   `StravaAuthCallbackWelcomeEmailTests` (Willkommens-Mail-Trigger nur bei
@@ -790,6 +1098,10 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   `AccountDeletionTests` (Bestätigung ist Pflicht, Löschen entfernt User, Profil, Bikes,
   Rides und Komponenten, Session ist danach weg, fremde Athleten bleiben unberührt).
   Keine Tests für `app_strava_webhook`.
+- `app_radcomputer/tests.py`: Upload/Routen/Token-Refresh, Einstellungen, Orte (verschlüsselt),
+  Wind; `RadcomputerLayoutSettingsTests` (Kartenstil, `data_pages` nur nach Form geprüft,
+  unbekannte Feldschlüssel erlaubt) und `ActivityCompleteTests` (Tags per PUT, sofortiger
+  Import, fremdes Rad/fremde Aktivität abgelehnt, schon importierte Fahrt wechselt das Rad).
 
 ---
 

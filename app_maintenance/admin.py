@@ -76,7 +76,7 @@ class MaintenanceIntervalAdmin(admin.ModelAdmin):
 class BikeAdmin(admin.ModelAdmin):
     list_display = ["name", "bike_type", "athlete", "retired", "total_distance_km"]
     list_filter = ["bike_type", "retired"]
-    search_fields = ["name", "strava_bike_id", "athlete__strava_athlete_id"]
+    search_fields = ["name", "strava_bike_id", "athlete__strava__athlete_id"]
     raw_id_fields = ["athlete"]
     readonly_fields = [
         "created_at",

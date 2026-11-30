@@ -5,3 +5,5 @@ __pycache__/
 debug.log
 celerybeat-schedule*
 celerybeat.pid
+ride_files/
+email_previews/

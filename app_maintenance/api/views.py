@@ -11,7 +11,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from app_auth.consent import ai_consent_required_response, has_ai_consent
-from app_auth.models import StravaProfile
+from app_auth.models import Profile
+from app_auth.profiles import profile_for
 from app_maintenance.models import (
     AssemblyStatus,
     Bike,
@@ -31,6 +32,7 @@ from app_maintenance.models import (
 from . import lifecycle
 from .ai_providers import generate_reviewed_text
 from .bike_assistant import suggest_models, suggest_setup
+from .history import bike_history
 from .serializers import (
     AssemblyActionSerializer,
     AssemblyAddItemRequestSerializer,
@@ -62,8 +64,10 @@ from .services import (
     build_bike_condition_report_prompt,
     build_check_instructions_prompt,
     build_weather_explanation_prompt,
+    next_ride_forecast,
 )
 from .usage import RideLedger, moment_for, ride_clock_now
+from .year_stats import bike_year_stats
 
 logger = logging.getLogger("my_app_debug")
 
@@ -76,10 +80,8 @@ class AthleteMixin:
 
     permission_classes = [IsAuthenticated]
 
-    def get_athlete(self) -> StravaProfile:
-        athlete_id = self.request.session.get("strava_athlete_id")
-        logging.debug(f"Getting athlete for athlete_id: {athlete_id}")
-        return get_object_or_404(StravaProfile, strava_athlete_id=athlete_id)
+    def get_athlete(self) -> Profile:
+        return profile_for(self.request)
 
 
 #: Was die Bike-Serializer lesen. `rides` gehört bewusst NICHT dazu: die
@@ -273,7 +275,7 @@ def _confirm_required(message: str, parts: int) -> Response:
 # ── Components ───────────────────────────────────────────────────────────────────
 
 
-def _component_queryset(athlete: StravaProfile):
+def _component_queryset(athlete: Profile):
     return (
         Component.objects.filter(slot__bike__athlete=athlete)
         .select_related("slot__bike", "slot__template__group", "slot__assembly__group")
@@ -624,6 +626,61 @@ class ComponentCheckInstructionsView(AthleteMixin, APIView):
         )
 
 
+class BikeNextRideView(AthleteMixin, APIView):
+    """
+    GET /api/maintenance/bikes/{pk}/next-ride/
+
+    Prognose fürs Dashboard: wann das Bike voraussichtlich wieder gefahren wird, wie
+    weit, und welche Teile/Intervalle bis dahin fällig werden (siehe
+    `services.next_ride_forecast`). Ohne genug Fahrten ist `predicted_date` null —
+    kein Fehler, sondern der Normalfall für ein neues Rad.
+    """
+
+    def get(self, request, pk: int) -> Response:
+        bike = get_object_or_404(Bike, pk=pk, athlete=self.get_athlete())
+        return Response(next_ride_forecast(bike))
+
+
+class BikeHistoryView(AthleteMixin, APIView):
+    """
+    GET /api/maintenance/bikes/{pk}/history/
+
+    Der Verlauf eines Rads, neueste zuerst: Teile eingebaut/ausgemustert, Prüfungen,
+    erledigte Pflege, Laufradsätze auf-/abgezogen (siehe `api/history.py`).
+    """
+
+    def get(self, request, pk: int) -> Response:
+        bike = get_object_or_404(Bike, pk=pk, athlete=self.get_athlete())
+        return Response({"events": bike_history(bike)})
+
+
+class BikeYearStatsView(AthleteMixin, APIView):
+    """
+    GET /api/maintenance/bikes/{pk}/stats/?year=2026
+
+    Jahresbilanz für den Showroom: km, Fahrten, nasse Fahrten und der wetterbedingte
+    Verschleiß je Kategorie (siehe `api/year_stats.py`). Ohne `year` das laufende Jahr.
+    """
+
+    def get(self, request, pk: int) -> Response:
+        bike = get_object_or_404(Bike, pk=pk, athlete=self.get_athlete())
+        this_year = timezone.localdate().year
+        raw = request.query_params.get("year")
+        if raw is None:
+            year = this_year
+        else:
+            try:
+                year = int(raw)
+            except ValueError:
+                year = None
+            if year is None or not 2000 <= year <= this_year:
+                return Response(
+                    {"error": "Ungültiges Jahr.", "code": "invalid_year"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        return Response(bike_year_stats(bike, year))
+
+
 class BikeConditionReportView(AthleteMixin, APIView):
     """
     GET /api/maintenance/bikes/{pk}/condition-report/?refresh=true
@@ -956,7 +1013,7 @@ class BikeInstalledAtView(AthleteMixin, APIView):
         )
 
 
-def _group_templates_prefetch(athlete: StravaProfile) -> Prefetch:
+def _group_templates_prefetch(athlete: Profile) -> Prefetch:
     """Der Katalog zeigt jedem nur die gemeinsamen und die eigenen Vorlagen."""
     return Prefetch(
         "templates",
@@ -989,7 +1046,7 @@ class ComponentGroupListView(AthleteMixin, generics.ListAPIView):
         return qs
 
 
-def _assembly_prefetch(athlete: StravaProfile) -> tuple:
+def _assembly_prefetch(athlete: Profile) -> tuple:
     return (
         Prefetch("group__templates", queryset=_visible_templates(athlete)),
         "slots__template__group",
@@ -1002,7 +1059,7 @@ def _assembly_prefetch(athlete: StravaProfile) -> tuple:
     )
 
 
-def _visible_templates(athlete: StravaProfile):
+def _visible_templates(athlete: Profile):
     return ComponentTemplate.objects.visible_to(athlete).select_related("group")
 
 

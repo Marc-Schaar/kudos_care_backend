@@ -327,7 +327,10 @@ def backfill(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("app_dashboard", "__latest__"),
+        # War "__latest__" — ein beweglicher Verweis, der mit jeder neuen
+        # Dashboard-Migration, die von app_maintenance abhängt, einen Zyklus bildet.
+        # 0009 war beim Schreiben die neueste.
+        ("app_dashboard", "0009_ride_wear_impact_generated_at_and_more"),
         ("app_maintenance", "0024_usage_periods_schema"),
     ]
 

@@ -1,38 +1,45 @@
 """
-Radcomputer: Fahrten zu Strava hochladen und gespeicherte Strava-Routen holen.
+Radcomputer: gespeicherte Strava-Routen holen, Einstellungen, Orte und Wind.
 
-Nutzt den Strava-Zugang aus app_auth (Session-Login, Token-Refresh). Hochladen braucht
-das Recht activity:write. Der Kudos-Login fragt es mit an; Strava lässt Nutzer einzelne
-Rechte aber abwählen. Fehlt es, antworten die Endpunkte mit 403 und code=scope_missing,
-und das Frontend bietet das Nachholen an.
+Aufgezeichnete Fahrten laufen nicht mehr hier durch: der Radcomputer schickt sie an
+`POST /api/activities/import/` (app_dashboard), das sie in Kudos Care speichert und —
+wenn gewünscht — im Hintergrund zu Strava hochlädt (`api/strava_upload.py`).
 
-Dazu Einstellungen und gespeicherte Orte des Radcomputers (Orte nur verschlüsselt).
-
-Eine hochgeladene Fahrt landet über den Strava-Webhook automatisch auch in Kudos Care.
+Routen nutzen den Strava-Zugang aus app_auth (Token-Refresh); ohne Verbindung antworten
+sie mit 403 `strava_not_connected`. Orte stehen nur verschlüsselt in der Datenbank, der
+Wind kommt von Open-Meteo, nur mit Wetter-Einwilligung.
 """
 
 import logging
 
 import requests
+from django.core.cache import cache
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
-from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from app_auth.api.utils import strava_request
-from app_auth.models import StravaProfile
+from app_auth.api.utils import StravaNotConnected, strava_request
+from app_auth.consent import has_weather_consent
+from app_auth.models import Profile, StravaConnection
+from app_auth.profiles import (
+    StravaNotConnectedError,
+    profile_for,
+    strava_connection_for,
+)
 
 from .crypto import InvalidToken
 from .models import RadcomputerSettings, SavedPlace
-from .serializers import RadcomputerSettingsSerializer, SavedPlaceSerializer
+from .serializers import (
+    RadcomputerSettingsSerializer,
+    SavedPlaceSerializer,
+)
 
 logger = logging.getLogger("my_app_debug")
 
 STRAVA_API = "https://www.strava.com/api/v3"
-UPLOAD_TYPES = {"tcx", "tcx.gz", "gpx", "gpx.gz", "fit", "fit.gz"}
 
 
 def _error(message: str, http_status: int, **extra) -> Response:
@@ -42,16 +49,19 @@ def _error(message: str, http_status: int, **extra) -> Response:
 class RadcomputerView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def get_athlete(self) -> StravaProfile:
-        return get_object_or_404(
-            StravaProfile,
-            strava_athlete_id=self.request.session.get("strava_athlete_id"),
-        )
+    def get_athlete(self) -> Profile:
+        return profile_for(self.request)
+
+    def get_strava(self) -> StravaConnection:
+        """Die Strava-Verbindung, sonst 403 `strava_not_connected`."""
+        return strava_connection_for(self.request)
 
     def strava(self, profile, method: str, path: str, **kwargs):
         """Aufruf mit Klartext-Fehlern statt Exceptions."""
         try:
             res = strava_request(profile, method, f"{STRAVA_API}{path}", **kwargs)
+        except StravaNotConnected:
+            raise StravaNotConnectedError()
         except requests.HTTPError:
             # Refresh abgelehnt: Zugriff in Strava widerrufen.
             return None, _error(
@@ -68,96 +78,6 @@ class RadcomputerView(APIView):
         return res, None
 
 
-def _scope_missing() -> Response:
-    return _error(
-        "Für den Upload fehlt die Strava-Erlaubnis „Aktivitäten hochladen“.",
-        status.HTTP_403_FORBIDDEN,
-        code="scope_missing",
-    )
-
-
-class UploadView(RadcomputerView):
-    """
-    POST /api/radcomputer/upload/   multipart: file, data_type, name, commute, external_id
-
-    Strava verarbeitet die Datei danach im Hintergrund; den Ausgang liefert
-    GET /api/radcomputer/upload/<id>/.
-    """
-
-    parser_classes = [MultiPartParser]
-
-    def post(self, request):
-        profile = self.get_athlete()
-        if not profile.has_scope("activity:write"):
-            return _scope_missing()
-        ride_file = request.FILES.get("file")
-        if ride_file is None:
-            return _error("Datei fehlt.", 400)
-        data_type = str(request.data.get("data_type", "tcx")).lower()
-        if data_type not in UPLOAD_TYPES:
-            return _error(f"Unbekanntes Format: {data_type}", 400)
-
-        res, err = self.strava(
-            profile,
-            "POST",
-            "/uploads",
-            data={
-                "data_type": data_type,
-                "name": str(request.data.get("name", "")).strip()[:255] or "Radfahrt",
-                "commute": (
-                    "1"
-                    if str(request.data.get("commute", "0")) in ("1", "true")
-                    else "0"
-                ),
-                "external_id": str(request.data.get("external_id", ride_file.name))[
-                    :255
-                ],
-            },
-            # Als Bytes, damit der zweite Versuch nach einem Token-Refresh dieselben Daten schickt.
-            files={
-                "file": (ride_file.name, ride_file.read(), "application/octet-stream")
-            },
-            timeout=60,
-        )
-        return err or _upload_response(res)
-
-
-class UploadStatusView(RadcomputerView):
-    """GET /api/radcomputer/upload/<id>/ — Stand der Verarbeitung bei Strava."""
-
-    def get(self, request, upload_id: int):
-        profile = self.get_athlete()
-        if not profile.has_scope("activity:write"):
-            return _scope_missing()
-        res, err = self.strava(profile, "GET", f"/uploads/{upload_id}")
-        return err or _upload_response(res)
-
-
-def _upload_response(res) -> Response:
-    try:
-        body = res.json()
-    except ValueError:
-        body = {}
-    if res.status_code >= 400:
-        message = (
-            body.get("error")
-            or body.get("message")
-            or f"Strava antwortet mit HTTP {res.status_code}."
-        )
-        return _error(str(message), res.status_code if res.status_code < 500 else 502)
-    return Response(
-        {
-            "id": body.get("id"),
-            "status": body.get("status", ""),
-            "error": body.get("error"),
-            "activity_id": body.get("activity_id"),
-        },
-        status=(
-            status.HTTP_201_CREATED if res.status_code == 201 else status.HTTP_200_OK
-        ),
-    )
-
-
 class RouteListView(RadcomputerView):
     """GET /api/radcomputer/routes/?page=1 — gespeicherte Routen, Radrouten zuerst."""
 
@@ -170,7 +90,7 @@ class RouteListView(RadcomputerView):
         res, err = self.strava(
             profile,
             "GET",
-            f"/athletes/{profile.strava_athlete_id}/routes",
+            f"/athletes/{self.get_strava().athlete_id}/routes",
             params={"page": page, "per_page": 50},
         )
         if err:
@@ -187,6 +107,8 @@ class RouteListView(RadcomputerView):
                 "ride": r.get("type") == 1,
                 "private": bool(r.get("private")),
                 "updated_at": r.get("updated_at"),
+                # Grobe Form der Strecke (Google-Polyline) für den Umriss in der Liste
+                "polyline": (r.get("map") or {}).get("summary_polyline") or "",
             }
             for r in res.json()
         ]
@@ -301,3 +223,114 @@ class SavedPlaceDetailView(RadcomputerView):
         place = get_object_or_404(SavedPlace, id=place_id, profile=self.get_athlete())
         place.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# --- Aktueller Wind ---------------------------------------------------------------------
+
+OPEN_METEO_FORECAST = "https://api.open-meteo.com/v1/forecast"
+# Zwei Nachkommastellen ≈ 1 km: reicht für ein Wettermodell mit km-Raster, und Open-Meteo
+# erfährt nicht die genaue Position. Gleichzeitig der Cache-Schlüssel.
+WIND_COORD_DIGITS = 2
+# Open-Meteo rechnet die aktuellen Werte im 15-Minuten-Takt neu.
+WIND_CACHE_SECONDS = 10 * 60
+WIND_TIMEOUT_SECONDS = 8
+
+
+def _coordinate(raw: str | None, limit: float) -> float | None:
+    try:
+        value = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if value != value or abs(value) > limit:  # NaN oder außerhalb
+        return None
+    return round(value, WIND_COORD_DIGITS)
+
+
+class WindView(RadcomputerView):
+    """
+    GET /api/radcomputer/wind/?lat=..&lon=..  — aktueller Wind am Standort.
+
+    Antwort: {speed_kmh, gusts_kmh, direction_deg, temperature_c, precipitation_mm,
+    observed_at, lat, lon}. `precipitation_mm` ist die Summe der letzten 15 Minuten. `direction_deg`
+    ist meteorologisch, also die Richtung, AUS der der Wind kommt (0 = Nord), wie in
+    `app_dashboard/api/wind.py`. `lat`/`lon` sind die gerundeten Koordinaten, für die
+    der Wert gilt.
+
+    Live-Koordinaten gehen an einen Dritten, deshalb nur mit Wetter-Einwilligung (403
+    `weather_consent_required`). Koordinaten werden nicht geloggt.
+    """
+
+    def get(self, request):
+        profile = self.get_athlete()
+        if not has_weather_consent(profile):
+            return _error(
+                "Für Winddaten fehlt die Einwilligung in die Wetterdaten.",
+                status.HTTP_403_FORBIDDEN,
+                code="weather_consent_required",
+            )
+        lat = _coordinate(request.query_params.get("lat"), 90)
+        lon = _coordinate(request.query_params.get("lon"), 180)
+        if lat is None or lon is None:
+            return _error("lat und lon fehlen oder sind ungültig.", 400)
+
+        key = f"rc-wind:{lat:.{WIND_COORD_DIGITS}f}:{lon:.{WIND_COORD_DIGITS}f}"
+        payload = cache.get(key)
+        if payload is None:
+            payload = _fetch_wind(lat, lon)
+            if payload is None:
+                return _error("Winddaten sind gerade nicht verfügbar.", 502)
+            cache.set(key, payload, WIND_CACHE_SECONDS)
+        return Response(payload)
+
+
+def _fetch_wind(lat: float, lon: float) -> dict | None:
+    try:
+        res = requests.get(
+            OPEN_METEO_FORECAST,
+            params={
+                "latitude": lat,
+                "longitude": lon,
+                # Temperatur und Niederschlag kommen im selben Abruf mit: Die
+                # Datenfelder „Temperatur" und „Regen jetzt" kosten so keinen
+                # zweiten Weg zu Open-Meteo.
+                "current": (
+                    "wind_speed_10m,wind_direction_10m,wind_gusts_10m,"
+                    "temperature_2m,precipitation"
+                ),
+                "wind_speed_unit": "kmh",
+                "timezone": "GMT",
+            },
+            timeout=WIND_TIMEOUT_SECONDS,
+        )
+        res.raise_for_status()
+        current = res.json().get("current") or {}
+    except (requests.RequestException, ValueError, AttributeError) as exc:
+        logger.warning(
+            "Open-Meteo (aktueller Wind) fehlgeschlagen: %s", type(exc).__name__
+        )
+        return None
+
+    speed = current.get("wind_speed_10m")
+    direction = current.get("wind_direction_10m")
+    if not isinstance(speed, (int, float)) or not isinstance(direction, (int, float)):
+        logger.warning("Open-Meteo lieferte keinen aktuellen Wind")
+        return None
+    gusts = current.get("wind_gusts_10m")
+    temperature = current.get("temperature_2m")
+    precipitation = current.get("precipitation")
+    observed = current.get("time")
+    return {
+        "speed_kmh": float(speed),
+        "gusts_kmh": float(gusts) if isinstance(gusts, (int, float)) else None,
+        "temperature_c": (
+            float(temperature) if isinstance(temperature, (int, float)) else None
+        ),
+        "precipitation_mm": (
+            float(precipitation) if isinstance(precipitation, (int, float)) else None
+        ),
+        "direction_deg": float(direction) % 360,
+        # timezone=GMT: Open-Meteo liefert die Zeit ohne Zonenangabe.
+        "observed_at": f"{observed}Z" if isinstance(observed, str) else None,
+        "lat": lat,
+        "lon": lon,
+    }

@@ -14,7 +14,7 @@ from datetime import timedelta
 from django.contrib.auth import get_user_model
 from rest_framework import status
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_maintenance.api.usage import start_of_day
 from app_maintenance.models import (
     AssemblyUsagePeriod,
@@ -217,7 +217,7 @@ class BulkInstalledAtTests(_InstallBase):
 
     def test_foreign_bike_is_404(self):
         other_user = get_user_model().objects.create_user(username="other")
-        other_profile = StravaProfile.objects.create(
+        other_profile = make_profile(
             user=other_user,
             strava_athlete_id=8888,
             access_token="t",

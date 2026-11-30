@@ -4,36 +4,24 @@ from django.contrib.auth.models import User
 from django.db import models
 
 
-class StravaProfile(models.Model):
-    SYNC_STATUS_CHOICES = [
-        ("idle", "idle"),
-        ("running", "running"),
-        ("success", "success"),
-        ("error", "error"),
-        ("cancelled", "cancelled"),
-    ]
+class Profile(models.Model):
+    """
+    Das Nutzerprofil von Kudos Care, unabhängig davon, ob Strava verbunden ist.
 
-    user = models.OneToOneField(User, on_delete=models.CASCADE, null=True, blank=True)
+    Bis Migration `0011` hieß das Model `StravaProfile` und trug die Strava-Zugangsdaten
+    selbst; ohne Strava gab es kein Konto. Die Zugangsdaten liegen seither in der
+    optionalen `StravaConnection`. Bikes, Fahrten und alles Weitere hängen am Profil
+    (FK-Name `athlete` aus historischen Gründen), das Profil hängt am Django-`User`.
+    """
 
-    strava_athlete_id = models.IntegerField(unique=True)
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="profile")
 
-    access_token = models.CharField(max_length=255)
-    refresh_token = models.CharField(max_length=255)
-    expires_at = models.IntegerField()
-    # Von Strava erteilte Rechte der letzten Anmeldung, kommagetrennt. Leer bei Profilen
-    # von vor diesem Feld: dann ist nur der Kudos-Standard (activity:read_all) sicher.
-    scope = models.CharField(max_length=255, blank=True, default="")
-
-    sync_status = models.CharField(
-        max_length=10, choices=SYNC_STATUS_CHOICES, default="idle"
-    )
-    sync_started_at = models.DateTimeField(null=True, blank=True)
-    sync_finished_at = models.DateTimeField(null=True, blank=True)
-    sync_error = models.CharField(max_length=255, blank=True, default="")
-    last_sync_count = models.IntegerField(null=True, blank=True)
-    sync_task_id = models.CharField(max_length=255, blank=True, default="")
-    sync_progress_current = models.IntegerField(null=True, blank=True)
-    sync_progress_total = models.IntegerField(null=True, blank=True)
+    # Die bestätigte Login-Adresse, kleingeschrieben. Getrennt von `User.email` (an die
+    # gehen die Benachrichtigungen), weil die erst nach einem Klick auf den
+    # Bestätigungslink zur Anmeldung taugt — sonst trüge jemand eine fremde Adresse
+    # ein und bekäme deren Magic Link. Eindeutig, damit eine Adresse genau ein Konto
+    # öffnet. NULL = noch keine bestätigte Adresse (z. B. Strava-Konten von vorher).
+    verified_email = models.EmailField(null=True, blank=True, unique=True)
 
     # Benachrichtigungen (siehe app_notifications) — Kill-Switch fuer alle automatischen
     # E-Mails. Vom Nutzer selbst ueber das Usermenue schaltbar
@@ -59,17 +47,88 @@ class StravaProfile(models.Model):
         blank=True,
         help_text="Einwilligung: Startkoordinaten und Datum von Fahrten an Open-Meteo.",
     )
+    route_weather_consent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Einwilligung: gerundete Streckenpunkte von Fahrten an Open-Meteo.",
+    )
     ai_consent_at = models.DateTimeField(
         null=True,
         blank=True,
         help_text="Einwilligung: Fahrt-, Rad- und Teileangaben an Gemini oder Groq.",
     )
 
+    # In der App erfasste Fahrten automatisch zu Strava hochladen, sobald Strava
+    # verbunden ist. Je Fahrt abwählbar (`upload_to_strava` beim Import).
+    auto_upload_to_strava = models.BooleanField(default=True)
+
     if TYPE_CHECKING:
         id: int
+        strava: "StravaConnection"
+
+    @property
+    def strava_connection(self) -> "StravaConnection | None":
+        """Die Strava-Verbindung oder `None` — ohne Exception wie beim Reverse-1:1."""
+        try:
+            return self.strava
+        except StravaConnection.DoesNotExist:
+            return None
+
+    @property
+    def has_strava(self) -> bool:
+        return self.strava_connection is not None
+
+    def __str__(self):
+        return f"Profil {self.pk}"
+
+
+class StravaConnection(models.Model):
+    """
+    Optionale Verbindung eines Profils zu Strava: Zugangsdaten und Stand des Imports.
+
+    Fehlt sie, funktioniert die App trotzdem; Fahrten kommen dann aus dem Radcomputer,
+    aus Dateien oder werden von Hand eingetragen. Ein Strava-Konto gehört höchstens einem
+    Profil (`athlete_id` ist eindeutig).
+    """
+
+    SYNC_STATUS_CHOICES = [
+        ("idle", "idle"),
+        ("running", "running"),
+        ("success", "success"),
+        ("error", "error"),
+        ("cancelled", "cancelled"),
+    ]
+
+    profile = models.OneToOneField(
+        Profile, on_delete=models.CASCADE, related_name="strava"
+    )
+    athlete_id = models.BigIntegerField(unique=True)
+    connected_at = models.DateTimeField(auto_now_add=True)
+
+    access_token = models.CharField(max_length=255)
+    refresh_token = models.CharField(max_length=255)
+    expires_at = models.IntegerField()
+    # Von Strava erteilte Rechte der letzten Anmeldung, kommagetrennt. Leer bei Profilen
+    # von vor diesem Feld: dann ist nur der Kudos-Standard (activity:read_all) sicher.
+    scope = models.CharField(max_length=255, blank=True, default="")
+
+    sync_status = models.CharField(
+        max_length=10, choices=SYNC_STATUS_CHOICES, default="idle"
+    )
+    sync_started_at = models.DateTimeField(null=True, blank=True)
+    sync_finished_at = models.DateTimeField(null=True, blank=True)
+    sync_error = models.CharField(max_length=255, blank=True, default="")
+    last_sync_count = models.IntegerField(null=True, blank=True)
+    sync_task_id = models.CharField(max_length=255, blank=True, default="")
+    sync_progress_current = models.IntegerField(null=True, blank=True)
+    sync_progress_total = models.IntegerField(null=True, blank=True)
+
+    if TYPE_CHECKING:
+        id: int
+        profile_id: int
 
     def has_scope(self, name: str) -> bool:
         return name in {s.strip() for s in self.scope.split(",")}
 
     def __str__(self):
-        return f"Strava ID: {self.strava_athlete_id}"
+        return f"Strava ID: {self.athlete_id}"

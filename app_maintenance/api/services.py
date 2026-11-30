@@ -1,14 +1,20 @@
 import logging
+from collections.abc import Iterable
+from datetime import date
 
 from django.db.models import Max, Q
 from django.utils import timezone
 
-from app_auth.models import StravaProfile
+from app_auth.models import Profile
+from app_dashboard.api.ride_rain import ride_precipitation
+from app_dashboard.api.road_wetness import rain_tier, ride_wetness
 from app_maintenance.models import (
     Bike,
     Component,
+    ComponentCategory,
     ComponentCheck,
     ComponentSlot,
+    MaintenanceInterval,
     WeatherSensitivityCoefficient,
 )
 
@@ -22,8 +28,8 @@ logger = logging.getLogger("my_app_debug")
 # Siehe Implementierungsplan "KI-gestützte Wetter-Verschleiß-Schätzung für
 # Komponenten", Abschnitt 1. Dies sind Formel-Parameter (Referenzwerte/Caps),
 # keine Kategorie-Gewichtungen — letztere liegen in WeatherSensitivityCoefficient.
-RAIN_REF_MM_H = 2.5
-RAIN_FACTOR_CAP = 3.0
+# Regen: Stufen und Straßennässe statt linearer Menge, siehe
+# app_dashboard/api/road_wetness.py (rain_factor 0 … 2).
 HEAT_THRESHOLD_C = 28.0
 HEAT_REF_DELTA_C = 10.0
 HEAT_FACTOR_CAP = 2.0
@@ -33,7 +39,9 @@ COLD_FACTOR_CAP = 2.0
 WIND_THRESHOLD_KMH = 20.0
 WIND_REF_DELTA_KMH = 20.0
 WIND_FACTOR_CAP = 1.0
-MAX_MULTIPLIER = 2.0
+# Eine Kette im nassen Winterbetrieb hält etwa ein Drittel so lange wie im Trockenen;
+# mit 2.0 war die Regenfahrt nach oben abgeschnitten, bevor sie diesen Wert erreichte.
+MAX_MULTIPLIER = 3.0
 
 
 def _clamp(value: float, lo: float, hi: float) -> float:
@@ -57,7 +65,10 @@ class WeatherWearCalculator:
 
     @staticmethod
     def ride_multiplier_detail(
-        weather_data: dict | None, coeff: WeatherSensitivityCoefficient
+        weather_data: dict | None,
+        coeff: WeatherSensitivityCoefficient,
+        start_date=None,
+        elapsed_time: int | None = None,
     ) -> dict:
         """
         Wie `ride_multiplier()`, gibt zusätzlich die Einzelbeiträge zurück — Basis für
@@ -67,12 +78,39 @@ class WeatherWearCalculator:
         `contributions` sind die Beiträge VOR dem Cap: greift `MAX_MULTIPLIER`, ist ihre
         Summe größer als `multiplier - 1`. Sie taugen daher zur Frage "welche Bedingung
         hat dominiert", nicht als exakte Zerlegung des Endergebnisses.
+
+        Mit `start_date`/`elapsed_time` zählt nur die Zeit der Fahrt: Regen in Stufen und
+        die nasse Straße davor/danach (`road_wetness.ride_wetness`), gewichtet mit dem
+        Anteil der Fahrt, der nass war.
         """
         weather_data = weather_data or {}
-        precip = _mean(weather_data.get("precipitation"))
-        temp = _mean(weather_data.get("temperature_2m"))
-        wind = _mean(weather_data.get("wind_speed_10m"))
+        wetness = ride_wetness(weather_data, start_date, elapsed_time)
+        detail = WeatherWearCalculator.conditions_multiplier_detail(
+            ride_precipitation(weather_data, start_date, elapsed_time),
+            _mean(weather_data.get("temperature_2m")),
+            _mean(weather_data.get("wind_speed_10m")),
+            coeff,
+            rain_factor=wetness["rain_factor"] if wetness else None,
+        )
+        detail["conditions"]["wet_share"] = wetness["wet_share"] if wetness else None
+        return detail
 
+    @staticmethod
+    def conditions_multiplier_detail(
+        precip: float | None,
+        temp: float | None,
+        wind: float | None,
+        coeff: WeatherSensitivityCoefficient,
+        rain_factor: float | None = None,
+    ) -> dict:
+        """
+        Dieselbe Formel für einzelne Werte statt Stundenreihen. Gebraucht für die
+        Verteilung des Fahrt-Aufschlags auf die Abschnitte (`attach_segment_wear`), wo
+        jeder Abschnitt sein eigenes interpoliertes Wetter hat.
+
+        `rain_factor` kommt für ganze Fahrten aus `ride_wetness()` (Stufen, nasser
+        Anteil, Straßennässe). Ohne ihn zählt nur die Regenstufe von `precip`.
+        """
         neutral = {
             "multiplier": 1.0,
             "contributions": {"rain": 0.0, "heat": 0.0, "cold": 0.0, "wind": 0.0},
@@ -87,7 +125,8 @@ class WeatherWearCalculator:
         if precip is None or temp is None or wind is None:
             return neutral
 
-        rain_factor = _clamp(precip / RAIN_REF_MM_H, 0.0, RAIN_FACTOR_CAP)
+        if rain_factor is None:
+            rain_factor = rain_tier(precip)
         heat_factor = (
             _clamp((temp - HEAT_THRESHOLD_C) / HEAT_REF_DELTA_C, 0.0, HEAT_FACTOR_CAP)
             if temp > HEAT_THRESHOLD_C
@@ -129,7 +168,10 @@ class WeatherWearCalculator:
 
     @staticmethod
     def ride_multiplier(
-        weather_data: dict | None, coeff: WeatherSensitivityCoefficient
+        weather_data: dict | None,
+        coeff: WeatherSensitivityCoefficient,
+        start_date=None,
+        elapsed_time: int | None = None,
     ) -> float:
         """
         Multiplikator auf die gefahrene Distanz einer einzelnen Fahrt, basierend
@@ -137,9 +179,9 @@ class WeatherWearCalculator:
         Fehlen/leeren eines der drei Arrays -> neutral (1.0x), kein Teilergebnis
         aus nur einem Teil der Daten.
         """
-        return WeatherWearCalculator.ride_multiplier_detail(weather_data, coeff)[
-            "multiplier"
-        ]
+        return WeatherWearCalculator.ride_multiplier_detail(
+            weather_data, coeff, start_date, elapsed_time
+        )["multiplier"]
 
 
 class WeatherWearService:
@@ -186,14 +228,16 @@ class WeatherWearService:
             window_filter,
             bike_id=component.slot.bike_id,
             distance__isnull=False,
-        ).only("distance", "weather_data")
+        ).only("distance", "weather_data", "start_date", "elapsed_time")
 
         total_km = 0.0
         ride_count = 0
         for ride in rides:
             distance_km = ride.distance / 1000
             multiplier = (
-                WeatherWearCalculator.ride_multiplier(ride.weather_data, coeff)
+                WeatherWearCalculator.ride_multiplier(
+                    ride.weather_data, coeff, ride.start_date, ride.elapsed_time
+                )
                 if ride.weather_data
                 else 1.0
             )
@@ -296,7 +340,6 @@ def ride_wear_breakdown(ride) -> dict:
     }
 
     grouped: dict[str, dict] = {}
-    total_extra_km = 0.0
     component_count = 0
 
     for component in components:
@@ -305,7 +348,9 @@ def ride_wear_breakdown(ride) -> dict:
         if coeff is None:
             continue
 
-        detail = WeatherWearCalculator.ride_multiplier_detail(ride.weather_data, coeff)
+        detail = WeatherWearCalculator.ride_multiplier_detail(
+            ride.weather_data, coeff, ride.start_date, ride.elapsed_time
+        )
         multiplier = detail["multiplier"]
         effective_km = distance_km * multiplier
         extra_km = effective_km - distance_km
@@ -318,7 +363,10 @@ def ride_wear_breakdown(ride) -> dict:
                 "category_display": template.get_category_display(),
                 "multiplier": round(multiplier, 3),
                 "extra_pct": round((multiplier - 1) * 100),
-                "extra_km": 0.0,
+                # Je Kategorie, nicht je Teil aufsummiert: der Aufschlag hängt am
+                # Multiplikator der Kategorie, und den zahlt jedes ihrer Teile gleich.
+                # Summiert stünde bei zwei Bremsteilen der doppelte Aufschlag da.
+                "extra_km": round(extra_km, 2),
                 "dominant_driver": detail["dominant_driver"],
                 "dominant_driver_display": DRIVER_LABELS.get(detail["dominant_driver"]),
                 "components": [],
@@ -340,8 +388,6 @@ def ride_wear_breakdown(ride) -> dict:
                 ),
             }
         )
-        entry["extra_km"] = round(entry["extra_km"] + extra_km, 2)
-        total_extra_km += extra_km
         component_count += 1
 
     categories = sorted(
@@ -352,7 +398,9 @@ def ride_wear_breakdown(ride) -> dict:
         "distance_km": round(distance_km, 1),
         "conditions": {
             "precipitation": _round(
-                _mean((ride.weather_data or {}).get("precipitation"))
+                ride_precipitation(
+                    ride.weather_data, ride.start_date, ride.elapsed_time
+                )
             ),
             "temperature": _round(
                 _mean((ride.weather_data or {}).get("temperature_2m"))
@@ -362,13 +410,69 @@ def ride_wear_breakdown(ride) -> dict:
             ),
         },
         "categories": categories,
-        "total_extra_km": round(total_extra_km, 2),
         "component_count": component_count,
     }
 
 
 def _round(value, digits: int = 1):
     return None if value is None else round(value, digits)
+
+
+def attach_segment_wear(breakdown: dict, segments: list[dict]) -> dict:
+    """
+    Verteilt den Aufschlag jeder Kategorie auf die Windabschnitte der Fahrt
+    (`app_dashboard/api/wind.py::compute_ride_wind`) und hängt ihn als
+    `segment_extra_km` an: eine Liste in Abschnittsreihenfolge, gleicher Index wie
+    `wind_segments.features[].properties.index`.
+
+    **Die Summe ist der `extra_km` der Kategorie, nicht eine eigene Rechnung.** Die App
+    rechnet den Verschleiß je Fahrt aus dem gemittelten Stundenwetter; dieselbe Formel
+    je Abschnitt angewandt ergäbe wegen der Schwellen und Caps eine andere Summe, und
+    die Seite nennte dann zwei Zahlen für dieselbe Fahrt. Das Abschnittswetter
+    entscheidet deshalb nur, **wo** der Aufschlag entsteht: Gewicht je Abschnitt ist
+    `Länge × (Abschnitts-Multiplikator − 1)`. Ist dieses Gewicht überall 0 (kein
+    Abschnittswetter, oder das Mittel liegt über einer Schwelle, die kein Abschnitt
+    einzeln reißt), wird nach Länge verteilt.
+    """
+    if not segments:
+        for entry in breakdown.get("categories", []):
+            entry["segment_extra_km"] = []
+        return breakdown
+
+    lengths = [max(0.0, s.get("distance_km") or 0.0) for s in segments]
+    total_length = sum(lengths)
+    coefficients = {
+        coeff.category: coeff
+        for coeff in WeatherSensitivityCoefficient.objects.filter(
+            category__in=[e["category"] for e in breakdown.get("categories", [])]
+        )
+    }
+
+    for entry in breakdown.get("categories", []):
+        extra = entry.get("extra_km") or 0.0
+        coeff = coefficients.get(entry["category"])
+        if extra <= 0 or coeff is None or total_length <= 0:
+            entry["segment_extra_km"] = [0.0] * len(segments)
+            continue
+
+        weights = []
+        for segment, length in zip(segments, lengths):
+            multiplier = WeatherWearCalculator.conditions_multiplier_detail(
+                segment.get("precipitation"),
+                segment.get("temperature"),
+                segment.get("wind_speed"),
+                coeff,
+            )["multiplier"]
+            weights.append(length * (multiplier - 1.0))
+
+        total_weight = sum(weights)
+        if total_weight <= 0:
+            weights, total_weight = lengths, total_length
+
+        entry["segment_extra_km"] = [
+            round(extra * weight / total_weight, 4) for weight in weights
+        ]
+    return breakdown
 
 
 def build_ride_wear_impact_prompt(ride, breakdown: dict) -> tuple[str, str]:
@@ -397,7 +501,6 @@ def build_ride_wear_impact_prompt(ride, breakdown: dict) -> tuple[str, str]:
         f"Durchschnittlicher Niederschlag: {conditions.get('precipitation')} mm/h",
         f"Durchschnittstemperatur: {conditions.get('temperature')} °C",
         f"Durchschnittliche Windgeschwindigkeit: {conditions.get('wind_speed')} km/h",
-        f"Wetterbedingter Mehrverschleiß gesamt: {breakdown.get('total_extra_km')} km",
         "Betroffene Komponenten-Kategorien:",
     ]
     for category in breakdown.get("categories", []):
@@ -584,7 +687,7 @@ def build_bike_condition_report_prompt(
 
 
 def get_new_component_warnings(
-    profile: StravaProfile, bike: Bike | None = None
+    profile: Profile, bike: Bike | None = None
 ) -> list[dict]:
     """
     Ermittelt montierte Komponenten des Profils (optional auf ein einzelnes Bike
@@ -621,16 +724,19 @@ def get_new_component_warnings(
     return results
 
 
-def get_predicted_unsafe_bikes(profile: StravaProfile) -> list[dict]:
+def get_predicted_unsafe_bikes(profile: Profile) -> list[dict]:
     """
     Ermittelt Bikes des Profils, die HEUTE noch nicht kritisch sind, aber laut Fahrt-Vorhersage
-    (predict_next_ride_date) bis zur naechsten voraussichtlichen Fahrt voraussichtlich
-    kritisch werden (Tage-Achse auf das vorhergesagte Datum projiziert, siehe
-    compute_wear(..., as_of=...)). Bikes die bereits heute kritisch sind werden ausgeschlossen
-    — das deckt bereits get_new_component_warnings() ab, keine Doppel-Meldung.
+    (predict_next_ride_date/predict_next_ride_km) mit der naechsten voraussichtlichen
+    Fahrt kritisch werden: Tage-Achse auf das vorhergesagte Datum projiziert, km- und
+    Wetter-Achse um die geschaetzte Strecke dieser Fahrt erhoeht (siehe
+    compute_wear(..., as_of=..., extra_km=...)). Bikes die bereits heute kritisch sind
+    werden ausgeschlossen — das deckt bereits get_new_component_warnings() ab, keine
+    Doppel-Meldung.
     """
     from app_dashboard.api.services import (  # inline: Cross-App, siehe Architektur-Notiz
         predict_next_ride_date,
+        predict_next_ride_km,
     )
 
     results = []
@@ -641,6 +747,7 @@ def get_predicted_unsafe_bikes(profile: StravaProfile) -> list[dict]:
             continue
         if bike.predicted_unsafe_notified_for_date == predicted_date:
             continue
+        predicted_km = predict_next_ride_km(bike) or 0.0
 
         slots = (
             ComponentSlot.objects.on_bike(bike)
@@ -659,7 +766,9 @@ def get_predicted_unsafe_bikes(profile: StravaProfile) -> list[dict]:
             today_wear = compute_wear(comp, ledger)
             if today_wear["warn_status_overall"] == WarnLevel.CRITICAL:
                 today_worst = WarnLevel.CRITICAL
-            projected_wear = compute_wear(comp, ledger, as_of=predicted_date)
+            projected_wear = compute_wear(
+                comp, ledger, as_of=predicted_date, extra_km=predicted_km
+            )
             if projected_wear["warn_status_overall"] == WarnLevel.CRITICAL:
                 projected_components.append(
                     {"slot": slot, "component": comp, "wear": projected_wear}
@@ -674,7 +783,208 @@ def get_predicted_unsafe_bikes(profile: StravaProfile) -> list[dict]:
             {
                 "bike": bike,
                 "predicted_date": predicted_date,
+                "predicted_km": predicted_km,
                 "components": projected_components,
+                "weather": ride_day_weather(bike, predicted_date)["report"],
             }
         )
     return results
+
+
+# --- Wetter am Fahrtag ------------------------------------------------------------------
+
+#: Unter dieser Schwelle lohnt kein Satz über Wetterverschleiß.
+WEATHER_NOTE_MIN_PCT = 5
+
+# Mit Artikel und Verbform, weil der Satz sonst "Bremsen verschleißt" sagt.
+_CATEGORY_PHRASES: dict[str, tuple[str, bool]] = {
+    ComponentCategory.DRIVETRAIN: ("der Antrieb", False),
+    ComponentCategory.BRAKES: ("die Bremsen", True),
+    ComponentCategory.WHEELS: ("die Laufräder", True),
+    ComponentCategory.SUSPENSION: ("die Federung", False),
+    ComponentCategory.COCKPIT: ("das Cockpit", False),
+    ComponentCategory.FRAME: ("Rahmen und Lager", True),
+    ComponentCategory.ELECTRIC: ("der E-Antrieb", False),
+    ComponentCategory.LIGHTING: ("die Beleuchtung", False),
+    ComponentCategory.ACCESSORIES: ("das Zubehör", False),
+}
+_DRIVER_PHRASES = {
+    "rain": "Bei Nässe",
+    "heat": "Bei der Hitze",
+    "cold": "Bei der Kälte",
+    "wind": "Bei dem Wind",
+}
+
+
+def weather_wear_note(weather_hourly: dict, categories: Iterable[str]) -> dict:
+    """
+    Was das vorhergesagte Wetter fürs Rad bedeutet: dieselbe Formel wie für vergangene
+    Fahrten (`WeatherWearCalculator`), angewendet auf die Stundenwerte des Fahrfensters.
+    Genannt wird die am stärksten betroffene Kategorie unter den montierten Teilen.
+    """
+    coeffs = {
+        c.category: c
+        for c in WeatherSensitivityCoefficient.objects.filter(
+            category__in=set(categories)
+        )
+    }
+    best: tuple[float, str, str | None] | None = None
+    for category, coeff in coeffs.items():
+        detail = WeatherWearCalculator.ride_multiplier_detail(weather_hourly, coeff)
+        extra = (detail["multiplier"] - 1.0) * 100
+        if best is None or extra > best[0]:
+            best = (extra, category, detail["dominant_driver"])
+
+    if best is None or best[0] < WEATHER_NOTE_MIN_PCT or best[2] is None:
+        return {
+            "extra_pct": round(best[0]) if best else 0,
+            "category": best[1] if best else None,
+            "driver": None,
+            "text": "Kein Wetteraufschlag: das Rad verschleißt normal.",
+        }
+
+    extra, category, driver = best
+    subject, plural = _CATEGORY_PHRASES.get(category, ("das Rad", False))
+    verb = "verschleißen" if plural else "verschleißt"
+    text = (
+        f"{_DRIVER_PHRASES[driver]} {verb} {subject} etwa {round(extra)} % schneller."
+    )
+    if driver == "rain" and ComponentCategory.DRIVETRAIN in coeffs:
+        text += " Die Kette danach reinigen und ölen."
+    return {
+        "extra_pct": round(extra),
+        "category": category,
+        "driver": driver,
+        "text": text,
+    }
+
+
+def ride_day_weather(bike: Bike, day: date) -> dict:
+    """
+    Kurzer Wetterbericht für den voraussichtlichen Fahrtag: `{"status": ..., "report": ...}`.
+
+    `status` sagt, warum es keinen Bericht gibt, damit die App nur den Fall erklärt, in
+    dem der Nutzer etwas tun kann: `consent_required` (ohne Wetter-Einwilligung gehen keine
+    Koordinaten an Open-Meteo), `out_of_range` (weiter als der Vorhersagehorizont),
+    `no_location` (keine Fahrt mit Startpunkt), `unavailable` (Open-Meteo-Ausfall).
+    Ort ist der Start der letzten Fahrt des Rads — ein Wohnort ist nirgends gespeichert,
+    und gefahren wird meist von dort, wo die letzte Fahrt begann.
+    """
+    from app_auth.consent import has_weather_consent
+    from app_dashboard.api.forecast_weather import fetch_day_forecast, in_horizon
+    from app_dashboard.models import Ride
+
+    if not has_weather_consent(bike.athlete):
+        return {"status": "consent_required", "report": None}
+    if not in_horizon(day):
+        return {"status": "out_of_range", "report": None}
+
+    start = (
+        Ride.objects.filter(bike=bike, start_latlng__isnull=False)
+        .order_by("-start_date")
+        .values_list("start_latlng", flat=True)
+        .first()
+    )
+    if start is None:
+        return {"status": "no_location", "report": None}
+
+    forecast = fetch_day_forecast(start.y, start.x, day)
+    if forecast is None:
+        return {"status": "unavailable", "report": None}
+
+    categories = (
+        ComponentSlot.objects.on_bike(bike)
+        .values_list("template__category", flat=True)
+        .distinct()
+    )
+    report = {k: v for k, v in forecast.items() if k != "hourly"}
+    report["wear"] = weather_wear_note(forecast["hourly"], categories)
+    return {"status": "ok", "report": report}
+
+
+#: Was die Prognose überhaupt meldet: alles, was am Fahrtag mindestens "bald fällig"
+#: ist. Ob das neu ist oder schon heute so steht, entscheidet der Client über
+#: `status_today` — dort steht "schon fällig" bereits unter "Als Nächstes dran".
+_FORECAST_LEVELS = (WarnLevel.WARN, WarnLevel.CRITICAL)
+
+
+def next_ride_forecast(bike: Bike) -> dict:
+    """
+    Die Prognose fürs Dashboard: wann dieses Bike voraussichtlich wieder gefahren
+    wird, wie weit, und was bis dahin fällig wird. Dieselbe Projektion wie die
+    Vorhersage-Mail (`get_predicted_unsafe_bikes`: Tage-Achse auf den Fahrtag, km- und
+    Wetter-Achse um die geschätzte Strecke), aber für **jeden** Abstand und ab "bald
+    fällig" statt erst ab kritisch — die Mail ist der Alarm, das hier die Vorschau.
+
+    Liefert die Posten nur als Schlüssel + Status, nicht als eigene Darstellung: der
+    Client hat Titel, Baugruppe und Restwert schon aus `assemblies/` und darf sie nicht
+    ein zweites Mal anders beschriften.
+    """
+    from app_dashboard.api.services import (  # inline: Cross-App, siehe Architektur-Notiz
+        MIN_RIDES_FOR_PREDICTION,
+        ride_rhythm,
+    )
+    from app_dashboard.models import Ride
+
+    rhythm = ride_rhythm(bike)
+    base = {
+        "min_rides": MIN_RIDES_FOR_PREDICTION,
+        "ride_count": Ride.objects.filter(bike=bike, start_date__isnull=False).count(),
+    }
+    if rhythm is None:
+        return {**base, "predicted_date": None, "items": []}
+
+    predicted_date = rhythm.next_ride
+    extra_km = rhythm.median_km or 0.0
+    ledger = RideLedger.for_bike(bike.pk)
+    items: list[dict] = []
+
+    slots = (
+        ComponentSlot.objects.on_bike(bike)
+        .select_related("template")
+        .prefetch_related("components__periods", "components__checks")
+    )
+    for slot in slots:
+        comp = slot.mounted_component
+        if comp is None:
+            continue
+        then = compute_wear(comp, ledger, as_of=predicted_date, extra_km=extra_km)
+        if then["warn_status_overall"] not in _FORECAST_LEVELS:
+            continue
+        items.append(
+            {
+                "kind": "part",
+                "id": comp.pk,
+                "status_today": compute_wear(comp, ledger)["warn_status_overall"],
+                "status_then": then["warn_status_overall"],
+            }
+        )
+
+    intervals = MaintenanceInterval.objects.filter(bike=bike).select_related("assembly")
+    for interval in intervals:
+        if not interval.is_on_bike:
+            continue
+        status_then = interval.status(ledger, as_of=predicted_date, extra_km=extra_km)
+        if status_then not in _FORECAST_LEVELS:
+            continue
+        items.append(
+            {
+                "kind": "interval",
+                "id": interval.pk,
+                "status_today": interval.status(ledger),
+                "status_then": status_then,
+            }
+        )
+
+    return {
+        **base,
+        "predicted_date": predicted_date,
+        "days_until": (predicted_date - date.today()).days,
+        "is_overdue": rhythm.is_overdue,
+        "predicted_km": rhythm.median_km,
+        "median_gap_days": rhythm.median_gap_days,
+        "rides_considered": rhythm.rides_considered,
+        "last_ride": rhythm.last_ride,
+        "items": items,
+        "weather": ride_day_weather(bike, predicted_date),
+    }

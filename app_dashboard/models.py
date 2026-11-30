@@ -1,13 +1,86 @@
+import os
 from typing import TYPE_CHECKING
 
+from django.conf import settings
 from django.contrib.gis.db import models
+from django.core.files.storage import FileSystemStorage
+from django.utils.deconstruct import deconstructible
 
-from app_auth.models import StravaProfile
+from app_auth.models import Profile
 from app_maintenance.models import Bike
 
 
+@deconstructible
+class RideFileStorage(FileSystemStorage):
+    """
+    Eigener Speicher ohne URL: die Dateien werden nie ausgeliefert. Liest
+    `RIDE_FILES_ROOT` bei jedem Zugriff, damit Tests es überschreiben können.
+    """
+
+    def __init__(self):
+        super().__init__(base_url=None)
+
+    @property
+    def base_location(self):
+        return settings.RIDE_FILES_ROOT
+
+    @property
+    def location(self):
+        return os.path.abspath(self.base_location)
+
+    def url(self, name):
+        raise ValueError("Fahrt-Dateien haben bewusst keine URL.")
+
+
+ride_file_storage = RideFileStorage()
+
+
+def ride_file_path(ride: "Ride", filename: str) -> str:
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "bin"
+    name = ride.external_id.hex if ride.external_id else "datei"
+    return f"{ride.athlete_id}/{name}.{ext}"
+
+
+class RideSource(models.TextChoices):
+    """
+    Woher eine Fahrt stammt. Entscheidet, was beim Trennen von Strava passiert: Stravas
+    API Policy verlangt, über die API bezogene Daten dann zu löschen (`strava`); alles
+    andere hat der Nutzer selbst erfasst und bleibt.
+    """
+
+    STRAVA = "strava", "Strava-Import"
+    RECORDER = "recorder", "Radcomputer"
+    FILE = "file", "Datei-Import"
+    MANUAL = "manual", "Manuell"
+
+
 class Ride(models.Model):
-    strava_id = models.BigIntegerField(unique=True)
+    # NULL = nicht (oder noch nicht) auf Strava. Postgres behandelt NULLs in einem
+    # Unique-Index als verschieden, beliebig viele lokale Fahrten sind also erlaubt.
+    strava_id = models.BigIntegerField(unique=True, null=True, blank=True)
+    # Default bewusst `manual`, nicht `strava`: eine fälschlich als `strava`
+    # markierte Fahrt würde beim Trennen gelöscht, eine fälschlich lokale nur behalten.
+    source = models.CharField(
+        max_length=10, choices=RideSource.choices, default=RideSource.MANUAL
+    )
+    # Vom Client beim Aufzeichnen bzw. Import vergeben. Dient als Idempotenzschlüssel
+    # (ein erneut gesendeter Upload legt keine zweite Fahrt an) und geht als
+    # `external_id` mit zu Strava, damit der Webhook die Fahrt wiedererkennt.
+    external_id = models.UUIDField(null=True, blank=True)
+    # Startzeit in echter UTC. `start_date` ist Stravas `start_date_local`, also
+    # Ortszeit mit `Z` — für den Abgleich mit einer Datei (UTC) taugt das nicht.
+    # NULL bei Fahrten von vor diesem Feld; die haben ihre strava_id schon.
+    start_date_utc = models.DateTimeField(null=True, blank=True)
+    # Die hochgeladene Datei (Radcomputer oder Import), unverändert. Grundlage für den
+    # Upload zu Strava, einen späteren Datenexport (Art. 20 DSGVO) und eine
+    # Neuberechnung aus Rohdaten. Gelöscht mit der Fahrt (signals.py).
+    source_file = models.FileField(
+        storage=ride_file_storage,
+        upload_to=ride_file_path,
+        max_length=255,
+        null=True,
+        blank=True,
+    )
     name = models.CharField(max_length=255)
     track = models.LineStringField(srid=4326, null=True, blank=True)
     start_latlng = models.PointField(srid=4326, null=True, blank=True)
@@ -38,7 +111,7 @@ class Ride(models.Model):
         help_text="Zeitpunkt der letzten Generierung von wear_impact_summary.",
     )
     athlete = models.ForeignKey(
-        StravaProfile,
+        Profile,
         on_delete=models.CASCADE,
         null=True,
         blank=True,
@@ -52,6 +125,20 @@ class Ride(models.Model):
         blank=True,
         related_name="rides",
     )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["athlete", "external_id"],
+                condition=models.Q(external_id__isnull=False),
+                name="uniq_ride_external_id_per_athlete",
+            )
+        ]
+        indexes = [
+            models.Index(
+                fields=["athlete", "start_date_utc"], name="ride_athlete_start_utc"
+            )
+        ]
 
     if TYPE_CHECKING:
         id: int
@@ -72,3 +159,43 @@ class RideStream(models.Model):
 
     if TYPE_CHECKING:
         id: int
+
+
+class StravaUploadStatus(models.TextChoices):
+    PENDING = "pending", "Wartet"
+    PROCESSING = "processing", "Strava verarbeitet"
+    DONE = "done", "Auf Strava"
+    FAILED = "failed", "Fehlgeschlagen"
+
+
+class StravaUpload(models.Model):
+    """
+    Der Weg einer selbst erfassten Fahrt zu Strava (`api/strava_upload.py`).
+
+    Die Fahrt steht schon in Kudos Care, bevor der Upload beginnt; scheitert er, bleibt
+    sie trotzdem. `upload_id` ist Stravas Upload-Vorgang, die Aktivitäts-Id landet am
+    Ende in `Ride.strava_id`. Strava-Felder, die es beim Upload nicht gibt (Radtyp,
+    Feed), stehen in `options` und gehen danach per `PUT /activities/{id}` raus.
+    """
+
+    ride = models.OneToOneField(
+        Ride, on_delete=models.CASCADE, related_name="strava_upload"
+    )
+    status = models.CharField(
+        max_length=10,
+        choices=StravaUploadStatus.choices,
+        default=StravaUploadStatus.PENDING,
+    )
+    upload_id = models.BigIntegerField(null=True, blank=True)
+    error = models.CharField(max_length=255, blank=True, default="")
+    options = models.JSONField(default=dict, blank=True)
+    attempts = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    if TYPE_CHECKING:
+        id: int
+        ride_id: int
+
+    def __str__(self):
+        return f"Upload {self.ride_id}: {self.status}"

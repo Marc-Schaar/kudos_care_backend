@@ -1,0 +1,35 @@
+{% extends "emails/base_email.html" %}
+
+{% block title %}{% if new_account %}Konto bei Kudos Care anlegen{% else %}Adresse bestätigen{% endif %}{% endblock %}
+
+{% block content %}
+{% if new_account %}
+<h1>Konto anlegen</h1>
+<p class="lede">
+  Ein Klick, und dein Konto bei Kudos Care steht. Ein Passwort brauchst du nicht:
+  angemeldet wirst du jedes Mal mit einem Link wie diesem. Wer lieber ein Passwort
+  hat, legt es danach im Konto fest.
+</p>
+{% else %}
+<h1>Adresse bestätigen</h1>
+<p class="lede">
+  Bestätige diese Adresse, dann kannst du dich mit ihr bei Kudos Care anmelden, auch
+  ohne Strava.
+</p>
+{% endif %}
+
+<table role="presentation" class="actions" cellpadding="0" cellspacing="0">
+  <tr><td class="cta-cell" bgcolor="#c8f060"><a class="cta" href="{{ link_url }}">{% if new_account %}Konto anlegen{% else %}Adresse bestätigen{% endif %}</a></td></tr>
+</table>
+
+<p class="hint">
+  Der Link gilt drei Tage und nur einmal. Falls der Knopf nicht funktioniert, kopiere
+  diese Adresse in den Browser:<br>
+  <a href="{{ link_url }}">{{ link_url }}</a>
+</p>
+{% endblock %}
+
+{% block footer %}
+Du bekommst diese Mail, weil jemand diese Adresse bei Kudos Care eingetragen hat. Warst
+du das nicht, ignoriere sie einfach: ohne Klick wird kein Konto angelegt.
+{% endblock %}
