@@ -18,7 +18,7 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_dashboard.api.services import StravaImportService, WeatherService
 from app_dashboard.models import Ride
 
@@ -52,7 +52,7 @@ class WeatherServiceTimezoneTests(TestCase):
 class RideWeatherWindowTests(TestCase):
     def setUp(self):
         user = get_user_model().objects.create_user(username="wetter", password="pw")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=user,
             strava_athlete_id=777,
             access_token="t",
@@ -97,7 +97,7 @@ class RecomputeWindWithoutStreamTests(TestCase):
         user = get_user_model().objects.create_user(
             username="ohne-stream", password="pw"
         )
-        profile = StravaProfile.objects.create(
+        profile = make_profile(
             user=user,
             strava_athlete_id=778,
             access_token="t",

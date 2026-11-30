@@ -17,7 +17,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_dashboard.models import Ride
 from app_maintenance.api import lifecycle
 from app_maintenance.api.services import (
@@ -51,7 +51,7 @@ RAINY = {
 class RideWearBreakdownTests(APITestCase):
     def setUp(self):
         user = get_user_model().objects.create_user(username="wear-impact")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=user,
             strava_athlete_id=778899,
             access_token="t",
@@ -230,7 +230,6 @@ class ActivityWearImpactViewTests(RideWearBreakdownTests):
         self.profile.save(update_fields=["ai_consent_at"])
         self.client.force_login(self.profile.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
     def _gemini_response(self, text):

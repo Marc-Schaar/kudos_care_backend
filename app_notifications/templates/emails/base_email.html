@@ -122,9 +122,11 @@
         </tr>
         <tr>
           <td class="footer">
+            {% block footer %}
             Kudos Care schickt diese Mail, weil du Benachrichtigungen eingeschaltet hast.
             Abschalten oder die Adresse ändern kannst du in der App unter „Konto“:
             <a href="{{ frontend_url }}/app/dashboard">Kudos Care öffnen</a>.
+            {% endblock %}
           </td>
         </tr>
       </table>

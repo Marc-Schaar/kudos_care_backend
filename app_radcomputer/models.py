@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING, TypedDict
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
-from app_auth.models import StravaProfile
+from app_auth.models import Profile
 
 from .crypto import decrypt_json, encrypt_json
 
@@ -40,7 +40,7 @@ class RadcomputerSettings(models.Model):
         TOPO = "topo"
 
     profile = models.OneToOneField(
-        StravaProfile, on_delete=models.CASCADE, related_name="radcomputer_settings"
+        Profile, on_delete=models.CASCADE, related_name="radcomputer_settings"
     )
     theme = models.CharField(max_length=10, choices=Theme.choices, default=Theme.NIGHT)
     auto_pause = models.BooleanField(default=True)
@@ -102,7 +102,7 @@ class SavedPlace(models.Model):
     """
 
     profile = models.ForeignKey(
-        StravaProfile, on_delete=models.CASCADE, related_name="saved_places"
+        Profile, on_delete=models.CASCADE, related_name="saved_places"
     )
     ciphertext = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)

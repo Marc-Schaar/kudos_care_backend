@@ -116,7 +116,19 @@ def _sample_context() -> dict:
     warning_groups = group_warnings(warnings)
     prediction_groups = group_predictions(predictions)
     return {
-        "welcome.html": ("Willkommen bei Kudos Care", {}),
+        "welcome.html": ("Willkommen bei Kudos Care", {"strava_connected": False}),
+        "verify_email.html": (
+            "Konto bei Kudos Care anlegen",
+            {"new_account": True, "link_url": "https://example.com/login/link?token=x"},
+        ),
+        "strava_disconnected.html": (
+            "Strava ist von Kudos Care getrennt",
+            {"deleted_rides": 214, "kept_rides": 3},
+        ),
+        "login_link.html": (
+            "Dein Anmeldelink für Kudos Care",
+            {"reset": False, "link_url": "https://example.com/login/link?token=x"},
+        ),
         "component_warnings.html": (
             warning_subject(warning_groups),
             {

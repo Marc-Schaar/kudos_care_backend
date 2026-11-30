@@ -2,65 +2,37 @@ from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import User
 
-from .models import StravaProfile
+from .models import Profile, StravaConnection
 
 
-@admin.register(StravaProfile)
-class StravaProfileAdmin(admin.ModelAdmin):
-    list_display = [
-        "strava_athlete_id",
-        "user",
-        "email_notifications_enabled",
-        "welcome_email_sent_at",
+def _mask(value: str) -> str:
+    if not value:
+        return "—"
+    return f"…{value[-6:]}"
+
+
+class StravaConnectionInline(admin.StackedInline):
+    model = StravaConnection
+    can_delete = False
+    extra = 0
+    fields = [
+        "athlete_id",
+        "connected_at",
+        "scope",
+        "access_token_preview",
+        "refresh_token_preview",
+        "expires_at",
         "sync_status",
+        "sync_started_at",
         "sync_finished_at",
+        "sync_error",
         "last_sync_count",
-    ]
-    list_filter = ["email_notifications_enabled", "sync_status"]
-    # Bewusst NICHT nach user__email suchbar: eine Suche verrät die Adresse
-    # auch dann, wenn sie nirgends angezeigt wird (Treffer = Adresse existiert).
-    search_fields = ["strava_athlete_id", "user__username"]
-    autocomplete_fields = ["user"]
-    actions = ["send_welcome_email"]
-
-    fieldsets = [
-        (
-            None,
-            {"fields": ["user", "strava_athlete_id"]},
-        ),
-        (
-            "Benachrichtigungen",
-            {"fields": ["email_notifications_enabled", "welcome_email_sent_at"]},
-        ),
-        (
-            "Tokens",
-            {
-                "fields": [
-                    "access_token_preview",
-                    "refresh_token_preview",
-                    "expires_at",
-                ],
-                "description": "Volle Token-Werte werden aus Sicherheitsgründen nicht angezeigt.",
-            },
-        ),
-        (
-            "Sync-Status",
-            {
-                "fields": [
-                    "sync_status",
-                    "sync_started_at",
-                    "sync_finished_at",
-                    "sync_error",
-                    "last_sync_count",
-                    "sync_task_id",
-                    "sync_progress_current",
-                    "sync_progress_total",
-                ]
-            },
-        ),
+        "sync_task_id",
+        "sync_progress_current",
+        "sync_progress_total",
     ]
     readonly_fields = [
-        "welcome_email_sent_at",
+        "connected_at",
         "access_token_preview",
         "refresh_token_preview",
         "sync_started_at",
@@ -69,6 +41,64 @@ class StravaProfileAdmin(admin.ModelAdmin):
         "sync_progress_current",
         "sync_progress_total",
     ]
+    description = "Volle Token-Werte werden aus Sicherheitsgründen nicht angezeigt."
+
+    @admin.display(description="Access Token")
+    def access_token_preview(self, obj):
+        return _mask(obj.access_token)
+
+    @admin.display(description="Refresh Token")
+    def refresh_token_preview(self, obj):
+        return _mask(obj.refresh_token)
+
+
+@admin.register(Profile)
+class ProfileAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "user",
+        "strava_athlete",
+        "email_notifications_enabled",
+        "welcome_email_sent_at",
+        "sync_status",
+    ]
+    list_filter = ["email_notifications_enabled", "strava__sync_status"]
+    list_select_related = ["user", "strava"]
+    # Bewusst NICHT nach user__email suchbar: eine Suche verrät die Adresse
+    # auch dann, wenn sie nirgends angezeigt wird (Treffer = Adresse existiert).
+    search_fields = ["strava__athlete_id", "user__username"]
+    autocomplete_fields = ["user"]
+    actions = ["send_welcome_email"]
+    inlines = [StravaConnectionInline]
+
+    fieldsets = [
+        (None, {"fields": ["user"]}),
+        (
+            "Benachrichtigungen",
+            {"fields": ["email_notifications_enabled", "welcome_email_sent_at"]},
+        ),
+        (
+            "Einwilligungen",
+            {
+                "fields": [
+                    "weather_consent_at",
+                    "route_weather_consent_at",
+                    "ai_consent_at",
+                ]
+            },
+        ),
+    ]
+    readonly_fields = ["welcome_email_sent_at"]
+
+    @admin.display(description="Strava-Athlet", ordering="strava__athlete_id")
+    def strava_athlete(self, obj):
+        connection = obj.strava_connection
+        return connection.athlete_id if connection else "—"
+
+    @admin.display(description="Sync", ordering="strava__sync_status")
+    def sync_status(self, obj):
+        connection = obj.strava_connection
+        return connection.sync_status if connection else "—"
 
     @admin.action(description="Willkommens-E-Mail senden")
     def send_welcome_email(self, request, queryset):
@@ -86,20 +116,6 @@ class StravaProfileAdmin(admin.ModelAdmin):
                 f" {skipped} Profil(e) übersprungen (keine E-Mail-Adresse hinterlegt)."
             )
         self.message_user(request, message)
-
-    @admin.display(description="Access Token")
-    def access_token_preview(self, obj):
-        return self._mask(obj.access_token)
-
-    @admin.display(description="Refresh Token")
-    def refresh_token_preview(self, obj):
-        return self._mask(obj.refresh_token)
-
-    @staticmethod
-    def _mask(value: str) -> str:
-        if not value:
-            return "—"
-        return f"…{value[-6:]}"
 
 
 # ── Django-User: Adresse aus dem Admin nehmen ────────────────────────────────

@@ -19,15 +19,15 @@ def send_welcome_email_task(profile_id: int):
     """
     Verschickt die Willkommens-E-Mail. Wird sowohl automatisch bei Erstanmeldung
     ausgeloest (siehe app_auth/api/views.py::StravaAuthCallbackView) als auch manuell
-    ueber die Admin-Action "Willkommens-E-Mail senden" auf StravaProfile.
+    ueber die Admin-Action "Willkommens-E-Mail senden" auf Profile.
     """
     from django.utils import timezone
 
-    from app_auth.models import StravaProfile
+    from app_auth.models import Profile
 
     try:
-        profile = StravaProfile.objects.select_related("user").get(pk=profile_id)
-    except StravaProfile.DoesNotExist:
+        profile = Profile.objects.select_related("user", "strava").get(pk=profile_id)
+    except Profile.DoesNotExist:
         logger.warning(
             "send_welcome_email_task: Profil %s existiert nicht mehr.", profile_id
         )
@@ -37,7 +37,7 @@ def send_welcome_email_task(profile_id: int):
         profile,
         subject="Willkommen bei Kudos Care",
         template_name="emails/welcome.html",
-        context={},
+        context={"strava_connected": profile.has_strava},
     )
     if sent:
         profile.welcome_email_sent_at = timezone.now()
@@ -108,12 +108,10 @@ def check_component_warnings():
     event-getriggerte Check nicht abdecken). Iteriert alle Profile mit aktivierten
     Benachrichtigungen und hinterlegter E-Mail-Adresse.
     """
-    from app_auth.models import StravaProfile
+    from app_auth.models import Profile
 
     profiles = (
-        StravaProfile.objects.filter(
-            email_notifications_enabled=True, user__isnull=False
-        )
+        Profile.objects.filter(email_notifications_enabled=True, user__isnull=False)
         .exclude(user__email="")
         .select_related("user")
     )
@@ -132,13 +130,11 @@ def check_bike_unsafe_predictions():
     Fahrt-Vorhersage bis zur naechsten voraussichtlichen Fahrt kritisch werden, obwohl sie
     heute noch nicht kritisch sind (siehe app_maintenance.api.services.get_predicted_unsafe_bikes).
     """
-    from app_auth.models import StravaProfile
+    from app_auth.models import Profile
     from app_maintenance.api.services import get_predicted_unsafe_bikes
 
     profiles = (
-        StravaProfile.objects.filter(
-            email_notifications_enabled=True, user__isnull=False
-        )
+        Profile.objects.filter(email_notifications_enabled=True, user__isnull=False)
         .exclude(user__email="")
         .select_related("user")
     )

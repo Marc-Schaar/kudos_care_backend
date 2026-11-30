@@ -1007,7 +1007,7 @@ class CrudTests(WheelScenario):
         }
         with patch("app_dashboard.api.services.strava_get") as strava_get:
             strava_get.return_value.json.return_value = athlete
-            StravaSyncService.sync_bikes(self.profile)
+            StravaSyncService.sync_bikes(self.profile.strava)
 
         bike.refresh_from_db()
         self.assertEqual(bike.name, "Mein Rad")

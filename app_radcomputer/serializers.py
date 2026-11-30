@@ -89,14 +89,3 @@ RIDE_SPORT_TYPES = [
     "EMountainBikeRide",
     "VirtualRide",
 ]
-
-
-class ActivityCompleteSerializer(serializers.Serializer):
-    """
-    Was sich beim Upload nicht mitgeben lässt und deshalb nachträglich per
-    `PUT /activities/{id}` an Strava geht. Alles optional.
-    """
-
-    sport_type = serializers.ChoiceField(choices=RIDE_SPORT_TYPES, required=False)
-    gear_id = serializers.CharField(max_length=50, required=False)
-    hide_from_home = serializers.BooleanField(required=False)

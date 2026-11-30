@@ -1,10 +1,32 @@
 from django.conf import settings
 from django.urls import path
 
-from .views import CurrentUserView, LogoutView, StravaAuthCallbackView
+from .account_views import (
+    EmailLinkConfirmView,
+    EmailLinkView,
+    PasswordLoginView,
+    PasswordView,
+    VerifyEmailView,
+)
+from .views import (
+    CurrentUserView,
+    LogoutView,
+    StravaAuthCallbackView,
+    StravaConnectView,
+)
 
 urlpatterns = [
+    path("auth/email-link/", EmailLinkView.as_view(), name="auth-email-link"),
+    path(
+        "auth/email-link/confirm/",
+        EmailLinkConfirmView.as_view(),
+        name="auth-email-link-confirm",
+    ),
+    path("auth/login/", PasswordLoginView.as_view(), name="auth-login"),
+    path("auth/password/", PasswordView.as_view(), name="auth-password"),
+    path("auth/verify-email/", VerifyEmailView.as_view(), name="auth-verify-email"),
     path("strava/auth/", StravaAuthCallbackView.as_view(), name="strava-auth"),
+    path("strava/connect/", StravaConnectView.as_view(), name="strava-connect"),
     path("strava/me/", CurrentUserView.as_view(), name="strava-me"),
     path("strava/logout/", LogoutView.as_view(), name="logout"),
 ]

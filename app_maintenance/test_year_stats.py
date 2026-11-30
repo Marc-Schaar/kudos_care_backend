@@ -13,7 +13,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_dashboard.models import Ride
 from app_maintenance.api.year_stats import bike_year_stats
 from app_maintenance.models import (
@@ -50,7 +50,7 @@ class BikeYearStatsTests(APITestCase):
         self.user = get_user_model().objects.create_user(
             username="stats", password="pw"
         )
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=self.user,
             strava_athlete_id=83001,
             access_token="t",
@@ -65,7 +65,6 @@ class BikeYearStatsTests(APITestCase):
         )
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
         for category, rain in (
@@ -178,7 +177,7 @@ class BikeYearStatsTests(APITestCase):
 
     def test_foreign_bike_is_404(self):
         other_user = get_user_model().objects.create_user(username="other")
-        other = StravaProfile.objects.create(
+        other = make_profile(
             user=other_user,
             strava_athlete_id=83002,
             access_token="t",

@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
-from app_auth.models import StravaProfile
+from app_auth.models import Profile
 
 from .api.usage import (
     RideLedger,
@@ -122,7 +122,7 @@ class BikeQuerySet(models.QuerySet):
 
 class Bike(models.Model):
     athlete = models.ForeignKey(
-        StravaProfile,
+        Profile,
         on_delete=models.CASCADE,
         related_name="bikes",
     )
@@ -315,7 +315,7 @@ class ComponentGroup(models.Model):
 
 
 class ComponentTemplateQuerySet(models.QuerySet):
-    def visible_to(self, athlete: StravaProfile) -> "ComponentTemplateQuerySet":
+    def visible_to(self, athlete: Profile) -> "ComponentTemplateQuerySet":
         """Der gemeinsame Katalog plus die eigenen Vorlagen dieses Nutzers."""
         return self.filter(
             models.Q(owner__isnull=True, is_system=True) | models.Q(owner=athlete)
@@ -335,7 +335,7 @@ class ComponentTemplate(models.Model):
 
     name = models.CharField(max_length=100)
     owner = models.ForeignKey(
-        StravaProfile,
+        Profile,
         on_delete=models.CASCADE,
         null=True,
         blank=True,
@@ -1159,6 +1159,11 @@ class ComponentCheck(models.Model):
         blank=True,
         help_text="Erneut warnen nach X weiteren Tagen ab checked_at",
     )
+    # km nach dieser Prüfung, deren Fahrten es nicht mehr gibt — beim Trennen von
+    # Strava müssen die Strava-Fahrten gelöscht werden (API Policy), die Ampel soll
+    # trotzdem stehen bleiben. Gehört zu genau dieser Prüfung: eine neue setzt die
+    # Baseline neu und zählt ohne Übertrag.
+    carried_km = models.FloatField(default=0.0)
     note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -1230,6 +1235,11 @@ class MaintenanceInterval(models.Model):
             "Leer = ab dem Morgen von last_done_at."
         ),
     )
+    # km seit der letzten Erledigung, deren Fahrten es nicht mehr gibt (Strava
+    # getrennt, siehe ComponentCheck.carried_km). Gilt nur, solange die Baseline
+    # dieselbe ist (`carried_km_baseline`): nach „Erledigt" zählt das Intervall neu.
+    carried_km = models.FloatField(default=0.0)
+    carried_km_baseline = models.DateTimeField(null=True, blank=True)
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -1258,6 +1268,12 @@ class MaintenanceInterval(models.Model):
         if self.km_baseline_at is not None:
             return self.km_baseline_at
         return start_of_day(self.last_done_at) if self.last_done_at else None
+
+    def carried_km_now(self) -> float:
+        """Der Übertrag, solange er zur aktuellen Baseline gehört."""
+        if not self.carried_km or self.carried_km_baseline != self.km_baseline():
+            return 0.0
+        return self.carried_km
 
     def km_since_done(self, ledger: RideLedger | None = None) -> float:
         return interval_km_since_done(self, ledger or RideLedger.for_bike(self.bike_id))

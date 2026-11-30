@@ -8,7 +8,7 @@ from django.test import SimpleTestCase
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_dashboard.api.services import predict_next_ride_date, predict_next_ride_km
 from app_dashboard.models import Ride
 from app_maintenance.models import (
@@ -29,7 +29,7 @@ from app_notifications.tasks import (
 
 
 def _make_profile(user, strava_athlete_id=80001, email_enabled=True):
-    return StravaProfile.objects.create(
+    return make_profile(
         user=user,
         strava_athlete_id=strava_athlete_id,
         access_token="token",

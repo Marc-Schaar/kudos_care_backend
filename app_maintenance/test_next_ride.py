@@ -11,7 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_dashboard.models import Ride
 
 from .models import (
@@ -28,7 +28,7 @@ from .models import (
 class NextRideForecastTests(APITestCase):
     def setUp(self) -> None:
         self.user = get_user_model().objects.create_user(username="nr", password="pw")
-        self.profile = StravaProfile.objects.create(
+        self.profile = make_profile(
             user=self.user,
             strava_athlete_id=81001,
             access_token="t",
@@ -44,7 +44,6 @@ class NextRideForecastTests(APITestCase):
         self._ids = itertools.count(95000)
         self.client.force_login(self.user)
         session = self.client.session
-        session["strava_athlete_id"] = self.profile.strava_athlete_id
         session.save()
 
     def _rides(self, count: int = 5, gap_days: int = 7, last_days_ago: int = 6) -> None:
@@ -128,7 +127,7 @@ class NextRideForecastTests(APITestCase):
 
     def test_foreign_bike_is_404(self) -> None:
         other_user = get_user_model().objects.create_user(username="o", password="pw")
-        other = StravaProfile.objects.create(
+        other = make_profile(
             user=other_user,
             strava_athlete_id=81002,
             access_token="t",

@@ -29,7 +29,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from app_auth.models import StravaProfile
+from app_auth.testing import make_profile
 from app_dashboard.models import Ride
 from app_maintenance.models import (
     Bike,
@@ -55,7 +55,7 @@ class QueryScalingTests(APITestCase):
         user = get_user_model().objects.create_user(
             username=f"qc{suffix}", password="pw"
         )
-        profile = StravaProfile.objects.create(
+        profile = make_profile(
             user=user,
             strava_athlete_id=90000 + int(suffix),
             access_token="t",
@@ -120,7 +120,6 @@ class QueryScalingTests(APITestCase):
     def _login_as(self, bike: Bike) -> None:
         self.client.force_login(bike.athlete.user)
         session = self.client.session
-        session["strava_athlete_id"] = bike.athlete.strava_athlete_id
         session.save()
 
     def _queries_for(self, bike: Bike, url_template: str) -> int:

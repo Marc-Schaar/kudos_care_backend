@@ -17,7 +17,7 @@ gecachte Antwort überträgt nichts neu und bleibt deshalb auch ohne Einwilligun
 from rest_framework import status
 from rest_framework.response import Response
 
-from app_auth.models import StravaProfile
+from app_auth.models import Profile
 
 AI_CONSENT_REQUIRED_CODE = "ai_consent_required"
 
@@ -32,15 +32,15 @@ def ai_consent_required_response() -> Response:
     )
 
 
-def has_ai_consent(profile: StravaProfile) -> bool:
+def has_ai_consent(profile: Profile) -> bool:
     return profile.ai_consent_at is not None
 
 
-def has_weather_consent(profile: StravaProfile) -> bool:
+def has_weather_consent(profile: Profile) -> bool:
     return profile.weather_consent_at is not None
 
 
-def has_route_weather_consent(profile: StravaProfile) -> bool:
+def has_route_weather_consent(profile: Profile) -> bool:
     return has_weather_consent(profile) and (
         profile.route_weather_consent_at is not None
     )
