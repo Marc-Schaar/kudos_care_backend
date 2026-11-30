@@ -13,7 +13,7 @@ from django.contrib.gis.geos import Point
 from django.db.models import F
 from shapely.geometry import LineString as ShapelyLineString
 
-from app_auth.api.utils import strava_get
+from app_auth.api.utils import strava_get, sync_bikes_from_strava
 from app_auth.consent import has_route_weather_consent, has_weather_consent
 from app_auth.models import StravaConnection
 from app_maintenance.api.tasks import recompute_weather_wear_for_bike
@@ -60,17 +60,10 @@ class StravaSyncService:
             resp.raise_for_status()
             data = resp.json()
 
-            for bike_info in data.get("bikes", []):
-                # Der Name wird nur beim ersten Mal übernommen: sonst setzt jeder Sync
-                # zurück, was der Nutzer in der App umbenannt hat.
-                Bike.objects.update_or_create(
-                    strava_bike_id=bike_info["id"],
-                    defaults={"athlete": profile},
-                    create_defaults={
-                        "athlete": profile,
-                        "name": bike_info.get("name") or "Unbenanntes Rad",
-                    },
-                )
+            # Der Name wird nur beim ersten Mal übernommen (sonst setzte jeder Sync
+            # zurück, was der Nutzer in der App umbenannt hat), und ein gleichnamiges
+            # Rad ohne Strava-Id wird verknüpft statt verdoppelt.
+            sync_bikes_from_strava(data, profile)
             logger.info("Bikes für Athlet %s synchronisiert.", connection.athlete_id)
         except Exception as e:
             logger.error("Fehler beim Bike-Sync für %s: %s", connection.athlete_id, e)

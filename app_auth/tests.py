@@ -29,7 +29,7 @@ class StravaAuthCallbackWelcomeEmailTests(APITestCase):
 
     @patch("app_auth.api.views.send_welcome_email_task.delay")
     @patch("app_auth.api.views.sync_bikes_from_strava")
-    @patch("app_auth.api.views.requests.post")
+    @patch("app_auth.strava_oauth.requests.post")
     def test_sends_welcome_email_for_newly_created_profile(
         self, mock_post, mock_sync_bikes, mock_delay
     ):
@@ -43,7 +43,7 @@ class StravaAuthCallbackWelcomeEmailTests(APITestCase):
         mock_delay.assert_called_once_with(profile.id)
 
     @patch("app_auth.api.views.send_welcome_email_task.delay")
-    @patch("app_auth.api.views.requests.post")
+    @patch("app_auth.strava_oauth.requests.post")
     def test_does_not_send_welcome_email_on_relogin(self, mock_post, mock_delay):
         user = get_user_model().objects.create_user(
             username="strava_70002", password="pw"

@@ -76,3 +76,32 @@ def send_templated_email(
             template_name,
         )
         return False
+
+
+def send_account_email(
+    profile: Profile, to: str, subject: str, template_name: str, context: dict
+) -> bool:
+    """
+    Konto-Mail (Anmelde- oder Bestätigungslink) an `to`.
+
+    Anders als `send_templated_email` ohne Opt-out: wer Benachrichtigungen abschaltet,
+    will sich trotzdem anmelden können. Die Adresse kommt explizit, weil ein
+    Bestätigungslink an die neue Adresse geht, nicht an die bisherige. Geloggt wird
+    wie dort nur die Profil-Id.
+    """
+    full_context = {**context, "frontend_url": settings.FRONTEND_URL}
+    try:
+        html_body = render_to_string(template_name, full_context)
+        message = EmailMultiAlternatives(
+            subject=subject, body=html_to_plaintext(html_body), to=[to]
+        )
+        message.attach_alternative(html_body, "text/html")
+        message.send()
+        return True
+    except Exception:
+        logger.exception(
+            "Konto-Mail an Profil %s (Template %s) fehlgeschlagen.",
+            profile.pk,
+            template_name,
+        )
+        return False

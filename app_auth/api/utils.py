@@ -8,14 +8,35 @@ from app_maintenance.models import Bike, BikeType
 
 
 def sync_bikes_from_strava(athlete_data, profile):
+    """
+    Übernimmt die Räder aus Stravas Athletenprofil.
+
+    Ein bekanntes Strava-Rad bleibt unverändert (auch sein in der App geänderter Name).
+    Ein von Hand angelegtes Rad gleichen Namens ohne Strava-Id wird verknüpft statt
+    verdoppelt — der Normalfall, wenn jemand erst ohne Strava loslegt und es später
+    verbindet.
+    """
     for bike_data in athlete_data.get("bikes", []):
-        Bike.objects.update_or_create(
-            strava_bike_id=bike_data["id"],
-            defaults={
-                "athlete": profile,
-                "name": bike_data.get("name", "Unbekanntes Rad"),
-                "bike_type": BikeType.OTHER,
-            },
+        strava_bike_id = bike_data["id"]
+        name = bike_data.get("name") or "Unbekanntes Rad"
+        if Bike.objects.filter(strava_bike_id=strava_bike_id).exists():
+            continue
+        same_name = (
+            Bike.objects.filter(
+                athlete=profile, strava_bike_id__isnull=True, name__iexact=name
+            )
+            .order_by("pk")
+            .first()
+        )
+        if same_name is not None:
+            same_name.strava_bike_id = strava_bike_id
+            same_name.save(update_fields=["strava_bike_id"])
+            continue
+        Bike.objects.create(
+            strava_bike_id=strava_bike_id,
+            athlete=profile,
+            name=name,
+            bike_type=BikeType.OTHER,
         )
 
 

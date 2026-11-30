@@ -55,6 +55,9 @@ EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True") == "True"
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER)
+# Konto-Mails (Anmeldelink) gehen synchron im Request raus. Ohne Timeout blockierte ein
+# hängender SMTP-Server den Login unbegrenzt.
+EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT", 10))
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -256,6 +259,13 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.SessionAuthentication",
     ],
+    # Nur die Anmelde-Endpoints drosseln (ScopedRateThrottle je View, siehe
+    # app_auth/api/account_views.py): Passwort-Raten und Mail-Bombing über
+    # „Link schicken". Der Zähler liegt im Default-Cache.
+    "DEFAULT_THROTTLE_RATES": {
+        "auth_login": os.getenv("THROTTLE_AUTH_LOGIN", "10/min"),
+        "auth_email": os.getenv("THROTTLE_AUTH_EMAIL", "5/min"),
+    },
 }
 
 

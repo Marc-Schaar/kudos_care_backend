@@ -14,8 +14,17 @@
   <tr class="line">
     <td class="line-cell" width="40" valign="top"><span class="remaining status-ok">&#10003;</span></td>
     <td class="line-cell">
+      {% if strava_connected %}
       <span class="line-name">Mit Strava verbunden</span><br>
       <span class="hint">Deine Fahrten kommen von dort. Das ist mit der Anmeldung erledigt.</span>
+      {% else %}
+      <span class="line-name">Konto angelegt</span><br>
+      <span class="hint">
+        Fahrten zeichnest du mit dem Radcomputer in der App auf, lädst sie als Datei hoch
+        (GPX, FIT, TCX) oder trägst sie von Hand ein. Strava kannst du jederzeit dazu
+        verbinden.
+      </span>
+      {% endif %}
     </td>
   </tr>
   <tr class="line">

@@ -120,7 +120,7 @@ class ConsentAtLoginTests(APITestCase):
             "athlete": {"id": 777, "firstname": "A", "lastname": "B"},
         }
         with (
-            patch("app_auth.api.views.requests.post") as post,
+            patch("app_auth.strava_oauth.requests.post") as post,
             patch("app_auth.api.views.sync_bikes_from_strava"),
             patch("app_auth.api.views.send_welcome_email_task"),
         ):

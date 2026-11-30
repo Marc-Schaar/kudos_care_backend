@@ -1,0 +1,33 @@
+{% extends "emails/base_email.html" %}
+
+{% block title %}{% if reset %}Neues Passwort festlegen{% else %}Anmelden bei Kudos Care{% endif %}{% endblock %}
+
+{% block content %}
+{% if reset %}
+<h1>Neues Passwort festlegen</h1>
+<p class="lede">
+  Mit diesem Link meldest du dich an und kannst gleich danach ein neues Passwort
+  festlegen. Das alte brauchst du dafür nicht.
+</p>
+{% else %}
+<h1>Anmelden</h1>
+<p class="lede">
+  Mit diesem Link meldest du dich bei Kudos Care an.
+</p>
+{% endif %}
+
+<table role="presentation" class="actions" cellpadding="0" cellspacing="0">
+  <tr><td class="cta-cell" bgcolor="#c8f060"><a class="cta" href="{{ link_url }}">{% if reset %}Anmelden und Passwort festlegen{% else %}Anmelden{% endif %}</a></td></tr>
+</table>
+
+<p class="hint">
+  Der Link gilt 15 Minuten und nur einmal. Falls der Knopf nicht funktioniert, kopiere
+  diese Adresse in den Browser:<br>
+  <a href="{{ link_url }}">{{ link_url }}</a>
+</p>
+{% endblock %}
+
+{% block footer %}
+Du bekommst diese Mail, weil jemand mit dieser Adresse einen Anmeldelink für Kudos Care
+angefordert hat. Warst du das nicht, ignoriere sie einfach: ohne Klick passiert nichts.
+{% endblock %}

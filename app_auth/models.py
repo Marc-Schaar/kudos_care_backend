@@ -16,6 +16,13 @@ class Profile(models.Model):
 
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="profile")
 
+    # Die bestätigte Login-Adresse, kleingeschrieben. Getrennt von `User.email` (an die
+    # gehen die Benachrichtigungen), weil die erst nach einem Klick auf den
+    # Bestätigungslink zur Anmeldung taugt — sonst trüge jemand eine fremde Adresse
+    # ein und bekäme deren Magic Link. Eindeutig, damit eine Adresse genau ein Konto
+    # öffnet. NULL = noch keine bestätigte Adresse (z. B. Strava-Konten von vorher).
+    verified_email = models.EmailField(null=True, blank=True, unique=True)
+
     # Benachrichtigungen (siehe app_notifications) — Kill-Switch fuer alle automatischen
     # E-Mails. Vom Nutzer selbst ueber das Usermenue schaltbar
     # (PATCH /api/strava/me/, app_auth/api/views.py::CurrentUserView) und zusaetzlich

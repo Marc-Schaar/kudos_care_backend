@@ -26,7 +26,7 @@ def send_welcome_email_task(profile_id: int):
     from app_auth.models import Profile
 
     try:
-        profile = Profile.objects.select_related("user").get(pk=profile_id)
+        profile = Profile.objects.select_related("user", "strava").get(pk=profile_id)
     except Profile.DoesNotExist:
         logger.warning(
             "send_welcome_email_task: Profil %s existiert nicht mehr.", profile_id
@@ -37,7 +37,7 @@ def send_welcome_email_task(profile_id: int):
         profile,
         subject="Willkommen bei Kudos Care",
         template_name="emails/welcome.html",
-        context={},
+        context={"strava_connected": profile.has_strava},
     )
     if sent:
         profile.welcome_email_sent_at = timezone.now()

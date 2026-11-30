@@ -1,64 +1,61 @@
 import logging
 
-import requests
-from django.conf import settings
-from django.contrib.auth import get_user_model, login, logout
+from django.contrib.auth import login, logout
 from django.db import transaction
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from app_auth.account import normalize_email, request_verification
 from app_auth.consent import (
     has_ai_consent,
     has_route_weather_consent,
     has_weather_consent,
 )
 from app_auth.mixins import CsrfExemptSessionAuthentication
-from app_auth.models import Profile, StravaConnection
-from app_auth.profiles import profile_or_none
+from app_auth.models import Profile
+from app_auth.profiles import profile_for, profile_or_none
+from app_auth.strava_oauth import (
+    StravaAccountInUse,
+    StravaAlreadyConnected,
+    StravaOAuthError,
+    exchange_code,
+    link_strava,
+    login_with_strava,
+)
 from app_notifications.tasks import send_welcome_email_task
 
+from .account_views import deliver_link
 from .serializers import StravaAuthSerializer, UserSettingsSerializer
 from .utils import sync_bikes_from_strava
 
 logger = logging.getLogger("my_app_debug")
 
 
-def connect_strava_login(athlete_id: int, tokens: dict) -> tuple[Profile, bool]:
-    """
-    Strava-Login: das Profil zu diesem Strava-Konto, bei Bedarf neu angelegt.
-
-    Gibt `(profile, created)` zurück. Die Tokens der Verbindung werden bei jedem
-    Login ersetzt.
-    """
-    with transaction.atomic():
-        connection = (
-            StravaConnection.objects.select_for_update()
-            .select_related("profile__user")
-            .filter(athlete_id=athlete_id)
-            .first()
-        )
-        if connection is not None:
-            for field, value in tokens.items():
-                setattr(connection, field, value)
-            connection.save(update_fields=list(tokens))
-            return connection.profile, False
-
-        user, _ = get_user_model().objects.get_or_create(
-            username=f"strava_{athlete_id}"
-        )
-        profile, _ = Profile.objects.get_or_create(user=user)
-        StravaConnection.objects.create(
-            profile=profile, athlete_id=athlete_id, **tokens
-        )
-        return profile, True
+def strava_oauth_error_response(exc: StravaOAuthError) -> Response:
+    body = {"error": exc.message, "code": exc.code}
+    if exc.details is not None:
+        body["details"] = exc.details
+    http_status = (
+        status.HTTP_502_BAD_GATEWAY
+        if exc.code == "strava_unreachable"
+        else status.HTTP_400_BAD_REQUEST
+    )
+    return Response(body, status=http_status)
 
 
 class StravaAuthCallbackView(APIView):
+    """
+    POST /api/strava/auth/ {code, scope, weather_consent} — Anmelden mit Strava.
+
+    Findet das Konto über die Strava-Athleten-Id oder legt eins an. Strava an ein
+    bestehendes Konto hängen macht `StravaConnectView`.
+    """
+
     permission_classes = [AllowAny]
     authentication_classes = [CsrfExemptSessionAuthentication]
 
@@ -67,91 +64,104 @@ class StravaAuthCallbackView(APIView):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        code = serializer.validated_data["code"]
-        scope = serializer.validated_data.get("scope", "")
-        granted_scopes = {s.strip() for s in scope.split(",") if s.strip()}
-
-        if scope and "activity:read_all" not in granted_scopes:
-            return Response(
-                {
-                    "error": "scope_insufficient",
-                    "message": "Zugriff auf private Aktivitäten wurde nicht erlaubt.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
+        try:
+            grant = exchange_code(
+                serializer.validated_data["code"],
+                serializer.validated_data.get("scope", ""),
             )
+        except StravaOAuthError as exc:
+            return strava_oauth_error_response(exc)
 
-        strava_url = "https://www.strava.com/oauth/token"
-        payload = {
-            "client_id": settings.STRAVA_CLIENT_ID,
-            "client_secret": settings.STRAVA_CLIENT_SECRET,
-            "code": code,
-            "grant_type": "authorization_code",
-        }
+        profile, created = login_with_strava(grant)
+        if created:
+            sync_bikes_from_strava(grant.athlete_data, profile)
+            send_welcome_email_task.delay(profile.id)
+
+        # Nur setzen, nie zurücknehmen: wer sich erneut anmeldet und das Kästchen nicht
+        # ankreuzt, widerruft damit nichts. Das geht im Benutzermenü.
+        if (
+            serializer.validated_data["weather_consent"]
+            and not profile.weather_consent_at
+        ):
+            profile.weather_consent_at = timezone.now()
+            profile.save(update_fields=["weather_consent_at"])
+
+        login(request, profile.user)
+
+        return Response(
+            {
+                "status": "success",
+                "message": "Erfolgreich mit Strava verbunden!",
+                "athlete": {
+                    "id": grant.athlete_id,
+                    "firstname": grant.athlete_data.get("firstname", ""),
+                    "lastname": grant.athlete_data.get("lastname", ""),
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class StravaConnectView(APIView):
+    """
+    POST /api/strava/connect/ {code, scope} — Strava mit dem eingeloggten Konto verbinden.
+
+    409 `strava_account_in_use`, wenn dieses Strava-Konto schon zu einem anderen
+    Kudos-Konto gehört; 409 `strava_already_connected`, wenn dieses Konto bereits ein
+    anderes Strava-Konto hat (erst trennen). Dasselbe Strava-Konto erneut zu verbinden
+    erneuert nur die Rechte.
+
+    Die Räder bei Strava werden übernommen; ein gleichnamiges, von Hand angelegtes Rad
+    wird dabei verknüpft statt verdoppelt. Die Fahrten holt danach der Sync
+    (`POST /api/strava/sync/`), dessen Abgleich lokale Fahrten wiedererkennt.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        profile = profile_for(request)
+        serializer = StravaAuthSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            grant = exchange_code(
+                serializer.validated_data["code"],
+                serializer.validated_data.get("scope", ""),
+            )
+        except StravaOAuthError as exc:
+            return strava_oauth_error_response(exc)
 
         try:
-            response = requests.post(strava_url, data=payload)
-            response_data = response.json()
-
-            if response.status_code != 200:
-                return Response(
-                    {
-                        "error": "Strava-Token-Austausch fehlgeschlagen",
-                        "details": response_data,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            athlete_data = response_data.get("athlete", {})
-            athlete_id = athlete_data.get("id")
-            if not athlete_id:
-                return Response(
-                    {"error": "Strava hat keinen Athleten mitgeliefert."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            tokens = {
-                "access_token": response_data.get("access_token"),
-                "refresh_token": response_data.get("refresh_token"),
-                "expires_at": response_data.get("expires_at"),
-                # Ein neuer Token traegt genau die Rechte dieser Anmeldung, auch wenn
-                # vorher mehr erteilt waren (z.B. activity:write fuer den Radcomputer).
-                "scope": ",".join(sorted(granted_scopes)),
-            }
-            profile, created = connect_strava_login(athlete_id, tokens)
-
-            if created:
-                sync_bikes_from_strava(athlete_data, profile)
-                send_welcome_email_task.delay(profile.id)
-
-            # Nur setzen, nie zurücknehmen: wer sich erneut anmeldet und das Kästchen nicht
-            # ankreuzt, widerruft damit nichts. Das geht im Benutzermenü.
-            if (
-                serializer.validated_data["weather_consent"]
-                and not profile.weather_consent_at
-            ):
-                profile.weather_consent_at = timezone.now()
-                profile.save(update_fields=["weather_consent_at"])
-
-            login(request, profile.user)
-
+            connection, created = link_strava(profile, grant)
+        except StravaAccountInUse:
             return Response(
                 {
-                    "status": "success",
-                    "message": "Erfolgreich mit Strava verbunden!",
-                    "athlete": {
-                        "id": athlete_id,
-                        "firstname": athlete_data.get("firstname", ""),
-                        "lastname": athlete_data.get("lastname", ""),
-                    },
+                    "error": "Dieses Strava-Konto ist schon mit einem anderen "
+                    "Kudos-Care-Konto verbunden.",
+                    "code": "strava_account_in_use",
                 },
-                status=status.HTTP_200_OK,
+                status=status.HTTP_409_CONFLICT,
+            )
+        except StravaAlreadyConnected:
+            return Response(
+                {
+                    "error": "Dein Konto ist schon mit einem anderen Strava-Konto "
+                    "verbunden. Trenne es zuerst.",
+                    "code": "strava_already_connected",
+                },
+                status=status.HTTP_409_CONFLICT,
             )
 
-        except requests.exceptions.RequestException as e:
-            return Response(
-                {"error": "Verbindungsfehler zur Strava API", "details": str(e)},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        if created:
+            sync_bikes_from_strava(grant.athlete_data, profile)
+        profile.refresh_from_db()
+        return Response(
+            {
+                "status": "connected",
+                "created": created,
+                "athlete_id": connection.athlete_id,
+            },
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
 
 
 class LogoutView(APIView):
@@ -186,6 +196,11 @@ class CurrentUserView(APIView):
             "athlete_id": strava.athlete_id if strava else None,
             "strava_connected": strava is not None,
             "email": email,
+            # Mit dieser Adresse kann man sich anmelden (Link oder Passwort).
+            "login_email": profile.verified_email or "",
+            "email_verified": bool(email)
+            and normalize_email(email) == profile.verified_email,
+            "has_password": profile.user.has_usable_password(),
             "email_notifications_enabled": profile.email_notifications_enabled,
             "needs_email": not email,
             "weather_consent": has_weather_consent(profile),
@@ -233,7 +248,8 @@ class CurrentUserView(APIView):
         user = profile.user
         had_email = bool(user and user.email)
 
-        if "email" in data and user is not None:
+        email_changed = "email" in data and data["email"] != user.email
+        if "email" in data:
             user.email = data["email"]
             user.save(update_fields=["email"])
 
@@ -265,6 +281,14 @@ class CurrentUserView(APIView):
             and profile.welcome_email_sent_at is None
         ):
             send_welcome_email_task.delay(profile.id)
+
+        # Eine neue Adresse taugt erst nach dem Klick auf den Link zur Anmeldung. Ein
+        # Versandfehler lässt die Änderung trotzdem stehen; der Client bietet
+        # „Link erneut schicken" (POST auth/verify-email/).
+        if email_changed and user.email:
+            verification = request_verification(profile)
+            if verification is not None:
+                deliver_link(verification)
 
         profile.refresh_from_db()
         return Response(self._payload(profile))
