@@ -6,6 +6,7 @@ from django.core.serializers import serialize
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -13,7 +14,7 @@ from rest_framework.views import APIView
 from app_auth.consent import ai_consent_required_response, has_ai_consent
 from app_auth.mixins import CsrfExemptSessionAuthentication
 from app_auth.models import StravaConnection
-from app_auth.profiles import strava_connection_for
+from app_auth.profiles import profile_for, strava_connection_for
 from app_maintenance.api.ai_providers import generate_reviewed_text, get_ai_provider
 from app_maintenance.api.services import (
     attach_segment_wear,
@@ -21,10 +22,19 @@ from app_maintenance.api.services import (
     ride_wear_breakdown,
     ride_wear_impact_is_stale,
 )
+from app_maintenance.api.tasks import recompute_weather_wear_for_bike
 
-from ..models import Ride
+from ..models import Ride, RideSource
+from .ingest import DuplicateRide, IngestResult, ingest_file, ingest_manual
+from .ride_files import RideFileError, parse_ride_file
 from .ride_rain import ride_precipitation
-from .serializers import RideSerializer, StravaSyncStatusSerializer
+from .serializers import (
+    ManualRideSerializer,
+    RideImportSerializer,
+    RideSerializer,
+    RideUpdateSerializer,
+    StravaSyncStatusSerializer,
+)
 from .services import build_ride_summary_prompt
 from .tasks import run_strava_sync
 from .wind import (
@@ -103,13 +113,158 @@ class ActivityListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        rides = Ride.objects.filter(athlete__user=request.user)
+        rides = Ride.objects.filter(athlete__user=request.user).defer(
+            "source_file", "ai_summary", "wear_impact_summary"
+        )
         serializer = RideSerializer(rides, many=True)
         return Response(serializer.data)
 
 
-class ActivityDetailView(APIView):
+def _ride_created_response(result: IngestResult) -> Response:
+    ride = result.ride
+    return Response(
+        {
+            "id": ride.pk,
+            "created": result.created,
+            "name": ride.name,
+            "source": ride.source,
+            "strava_id": ride.strava_id,
+        },
+        status=status.HTTP_201_CREATED if result.created else status.HTTP_200_OK,
+    )
+
+
+class ActivityImportView(APIView):
+    """
+    POST /api/activities/import/  multipart: file, source?, external_id?, bike?, name?,
+                                  timezone?
+
+    Eine Fahrt aus dem Radcomputer (`source=recorder`) oder als GPX/TCX/FIT-Datei
+    (`source=file`). 201 mit der neuen Fahrt; 200 mit der vorhandenen, wenn diese
+    `external_id` schon importiert ist; 409 `duplicate_ride`, wenn dieselbe Fahrt
+    schon da ist (etwa von Strava, weil das Gerät sie selbst hochgeladen hat).
+    """
+
+    parser_classes = [MultiPartParser]
     permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        profile = profile_for(request)
+        serializer = RideImportSerializer(
+            data=request.data, context={"profile": profile}
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        upload = data["file"]
+        content = upload.read()
+        try:
+            parsed = parse_ride_file(content, upload.name or "")
+        except RideFileError as exc:
+            return Response(
+                {"error": exc.message, "code": exc.code},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            result = ingest_file(
+                profile,
+                parsed,
+                content=content,
+                filename=upload.name or "",
+                source=data["source"],
+                external_id=data.get("external_id"),
+                bike=data.get("bike"),
+                name=data.get("name", ""),
+                client_zone=data.get("timezone") or None,
+            )
+        except DuplicateRide as exc:
+            return Response(
+                {
+                    "error": "Diese Fahrt ist schon da.",
+                    "code": "duplicate_ride",
+                    "ride_id": exc.ride.pk,
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        return _ride_created_response(result)
+
+
+class ActivityManualView(APIView):
+    """POST /api/activities/manual/ — eine Fahrt ohne Datei (Pendeln, vergessene Aufzeichnung)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        profile = profile_for(request)
+        serializer = ManualRideSerializer(
+            data=request.data, context={"profile": profile}
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        result = ingest_manual(
+            profile,
+            name=data.get("name", ""),
+            start_local=data["start_date"],
+            elapsed_s=data["elapsed_time"],
+            distance_m=data["distance_km"] * 1000,
+            bike=data.get("bike"),
+            external_id=data.get("external_id"),
+            client_zone=data.get("timezone") or None,
+        )
+        return _ride_created_response(result)
+
+
+class ActivityDetailView(APIView):
+    """
+    GET    /api/activities/<id>/
+    PATCH  /api/activities/<id>/  {name?, bike?} — ein Radwechsel rechnet beide Räder neu.
+    DELETE /api/activities/<id>/  — nur Fahrten, die nicht von Strava stammen.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, id):
+        profile = profile_for(request)
+        ride = get_object_or_404(Ride, id=id, athlete=profile)
+        serializer = RideUpdateSerializer(
+            data=request.data, context={"profile": profile}
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        fields = []
+        if "name" in data:
+            ride.name = data["name"]
+            fields.append("name")
+        previous_bike = ride.bike_id
+        if "bike" in data:
+            ride.bike = data["bike"]
+            fields.append("bike")
+        ride.save(update_fields=fields)
+
+        # Die km der Teile zählen live; gespeichert ist nur der Wetter-Verschleiß.
+        if "bike" in data:
+            for bike_id in {previous_bike, ride.bike_id} - {None}:
+                recompute_weather_wear_for_bike.delay(bike_id)
+        return Response({"id": ride.pk, "name": ride.name, "bike": ride.bike_id})
+
+    def delete(self, request, id):
+        profile = profile_for(request)
+        ride = get_object_or_404(Ride, id=id, athlete=profile)
+        if ride.source == RideSource.STRAVA:
+            return Response(
+                {
+                    "error": "Diese Fahrt kommt von Strava. Lösche sie dort, sonst "
+                    "käme sie beim nächsten Abgleich zurück.",
+                    "code": "strava_ride",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        bike_id = ride.bike_id
+        still_on_strava = ride.strava_id is not None
+        ride.delete()
+        if bike_id:
+            recompute_weather_wear_for_bike.delay(bike_id)
+        return Response({"deleted": True, "still_on_strava": still_on_strava})
 
     def get(self, request, id):
         ride = get_object_or_404(Ride, id=id, athlete__user=request.user)
@@ -131,6 +286,9 @@ class ActivityDetailView(APIView):
                 "elapsed_time": ride.elapsed_time,
                 "start_date": ride.start_date,
                 "bike_name": ride.bike.name if ride.bike else None,
+                "bike": ride.bike_id,
+                "source": ride.source,
+                "strava_id": ride.strava_id,
                 "geo_json_full": geo_json,
                 "weather_timeline": ride.weather_data or {},
                 "ride_precipitation": ride_precipitation(

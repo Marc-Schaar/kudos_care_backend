@@ -1,8 +1,12 @@
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from rest_framework import serializers
 
 from app_auth.models import StravaConnection
+from app_maintenance.models import Bike
 
-from ..models import Ride
+from ..models import Ride, RideSource
 
 
 class StravaAuthSerializer(serializers.Serializer):
@@ -24,6 +28,92 @@ class StravaSyncStatusSerializer(serializers.ModelSerializer[StravaConnection]):
 
 
 class RideSerializer(serializers.ModelSerializer[Ride]):
+    """
+    Die Fahrtenliste. Felder ausdrücklich: `source_file` hat bewusst keine URL und
+    darf nie in eine Antwort, und die KI-Cache-Texte braucht die Liste nicht.
+    """
+
     class Meta:
         model = Ride
-        fields = "__all__"
+        fields = [
+            "id",
+            "strava_id",
+            "source",
+            "name",
+            "distance",
+            "start_date",
+            "elapsed_time",
+            "bike",
+            "track",
+            "start_latlng",
+            "weather_data",
+            "created_at",
+        ]
+
+
+class _BikeField(serializers.PrimaryKeyRelatedField):
+    """Ein Rad des eingeloggten Nutzers; fremde Räder gelten als nicht vorhanden."""
+
+    def get_queryset(self):
+        return Bike.objects.filter(athlete=self.context["profile"])
+
+
+def _validate_zone(value: str) -> str:
+    if not value:
+        return ""
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise serializers.ValidationError("Unbekannte Zeitzone.")
+    return value
+
+
+class RideImportSerializer(serializers.Serializer):
+    """`POST activities/import/` — eine Datei aus dem Radcomputer oder vom Gerät."""
+
+    file = serializers.FileField()
+    source = serializers.ChoiceField(
+        choices=[RideSource.RECORDER, RideSource.FILE], default=RideSource.FILE
+    )
+    external_id = serializers.UUIDField(required=False, allow_null=True)
+    bike = _BikeField(required=False, allow_null=True)
+    name = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    timezone = serializers.CharField(required=False, allow_blank=True, max_length=64)
+
+    def validate_timezone(self, value):
+        return _validate_zone(value)
+
+
+class ManualRideSerializer(serializers.Serializer):
+    """`POST activities/manual/` — eine Fahrt ohne Datei."""
+
+    name = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    start_date = serializers.DateTimeField()
+    elapsed_time = serializers.IntegerField(min_value=60, max_value=7 * 24 * 3600)
+    distance_km = serializers.FloatField(min_value=0.1, max_value=2000)
+    bike = _BikeField(required=False, allow_null=True)
+    external_id = serializers.UUIDField(required=False, allow_null=True)
+    timezone = serializers.CharField(required=False, allow_blank=True, max_length=64)
+
+    def validate_timezone(self, value):
+        return _validate_zone(value)
+
+    def validate_start_date(self, value):
+        # Wanduhrzeit, wie eingegeben. Liegt sie (großzügig) in der Zukunft, ist es
+        # ein Tippfehler im Datum.
+        naive = value.replace(tzinfo=None)
+        if naive > datetime.now() + timedelta(days=1):
+            raise serializers.ValidationError("Die Fahrt liegt in der Zukunft.")
+        return naive
+
+
+class RideUpdateSerializer(serializers.Serializer):
+    """`PATCH activities/<id>/` — Name und Rad. Alles andere kommt aus der Aufzeichnung."""
+
+    name = serializers.CharField(required=False, max_length=255)
+    bike = _BikeField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Nichts zu ändern.")
+        return attrs

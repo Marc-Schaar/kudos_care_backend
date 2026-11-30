@@ -1,9 +1,44 @@
+import os
 from typing import TYPE_CHECKING
 
+from django.conf import settings
 from django.contrib.gis.db import models
+from django.core.files.storage import FileSystemStorage
+from django.utils.deconstruct import deconstructible
 
 from app_auth.models import Profile
 from app_maintenance.models import Bike
+
+
+@deconstructible
+class RideFileStorage(FileSystemStorage):
+    """
+    Eigener Speicher ohne URL: die Dateien werden nie ausgeliefert. Liest
+    `RIDE_FILES_ROOT` bei jedem Zugriff, damit Tests es überschreiben können.
+    """
+
+    def __init__(self):
+        super().__init__(base_url=None)
+
+    @property
+    def base_location(self):
+        return settings.RIDE_FILES_ROOT
+
+    @property
+    def location(self):
+        return os.path.abspath(self.base_location)
+
+    def url(self, name):
+        raise ValueError("Fahrt-Dateien haben bewusst keine URL.")
+
+
+ride_file_storage = RideFileStorage()
+
+
+def ride_file_path(ride: "Ride", filename: str) -> str:
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "bin"
+    name = ride.external_id.hex if ride.external_id else "datei"
+    return f"{ride.athlete_id}/{name}.{ext}"
 
 
 class RideSource(models.TextChoices):
@@ -36,6 +71,16 @@ class Ride(models.Model):
     # Ortszeit mit `Z` — für den Abgleich mit einer Datei (UTC) taugt das nicht.
     # NULL bei Fahrten von vor diesem Feld; die haben ihre strava_id schon.
     start_date_utc = models.DateTimeField(null=True, blank=True)
+    # Die hochgeladene Datei (Radcomputer oder Import), unverändert. Grundlage für den
+    # Upload zu Strava, einen späteren Datenexport (Art. 20 DSGVO) und eine
+    # Neuberechnung aus Rohdaten. Gelöscht mit der Fahrt (signals.py).
+    source_file = models.FileField(
+        storage=ride_file_storage,
+        upload_to=ride_file_path,
+        max_length=255,
+        null=True,
+        blank=True,
+    )
     name = models.CharField(max_length=255)
     track = models.LineStringField(srid=4326, null=True, blank=True)
     start_latlng = models.PointField(srid=4326, null=True, blank=True)

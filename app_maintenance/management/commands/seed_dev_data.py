@@ -1,6 +1,7 @@
 import logging
 import math
 import random
+import uuid
 from datetime import timedelta
 
 from django.conf import settings
@@ -37,7 +38,9 @@ logger = logging.getLogger("my_app_debug")
 
 DEV_BIKE_STRAVA_ID = "dev-bike-1"
 # Weit ausserhalb des Bereichs echter Strava-Activity-IDs, damit es nie kollidiert.
-RIDE_STRAVA_ID_BASE = 900_000_000_000
+# Feste Namensraum-UUID: dieselbe Fahrt-Nummer ergibt bei jedem Lauf dieselbe
+# external_id, ein erneuter Seed aktualisiert also statt zu verdoppeln.
+DEV_RIDE_NAMESPACE = uuid.UUID("6f1c2a8e-0d4b-4c1e-9a77-6b0e2f3d5a10")
 # Grober Startpunkt (München) fuer die Fake-Tracks, geografisch nicht weiter relevant.
 BASE_LAT, BASE_LNG = 48.137, 11.575
 
@@ -122,7 +125,7 @@ class Command(BaseCommand):
                 "seed_dev_data läuft nur mit DEBUG=True — nicht für Produktion gedacht."
             )
 
-        from app_dashboard.models import Ride, RideStream
+        from app_dashboard.models import Ride, RideSource, RideStream
 
         reset = options["reset"]
         ride_count = options["rides"]
@@ -231,7 +234,7 @@ class Command(BaseCommand):
         # ── Fake-Rides mit Wetterdaten ─────────────────────────────────────────
         now = timezone.now()
         for i in range(ride_count):
-            strava_id = RIDE_STRAVA_ID_BASE + i
+            external_id = uuid.uuid5(DEV_RIDE_NAMESPACE, str(i))
             days_ago = (ride_count - i) * 4 + rng.randint(0, 2)
             start_date = now - timedelta(days=days_ago)
             distance_m = rng.uniform(15_000, 90_000)
@@ -309,9 +312,14 @@ class Command(BaseCommand):
             avg_headwind = average_headwind(segments)
             weather_data["avg_headwind"] = avg_headwind
 
+            # Der Dev-Nutzer hat kein Strava: seine Fahrten kommen wie bei jedem
+            # Konto ohne Strava aus dem Radcomputer.
             ride, _ = Ride.objects.update_or_create(
-                strava_id=strava_id,
+                athlete=profile,
+                external_id=external_id,
                 defaults={
+                    "source": RideSource.RECORDER,
+                    "start_date_utc": start_date,
                     "name": f"Dev Ride #{i + 1}",
                     "track": track,
                     "start_latlng": start_point,

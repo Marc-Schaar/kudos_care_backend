@@ -255,6 +255,11 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = os.path.join(BASE_DIR, "static")
 
+# Originaldateien selbst erfasster Fahrten (GPX/TCX/FIT, siehe app_dashboard.models
+# `Ride.source_file`). Bewusst kein MEDIA_ROOT: das Verzeichnis darf nie öffentlich
+# ausgeliefert werden, die Dateien enthalten den vollen GPS-Track. Gehört ins Backup.
+RIDE_FILES_ROOT = os.getenv("RIDE_FILES_ROOT", os.path.join(BASE_DIR, "ride_files"))
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.SessionAuthentication",

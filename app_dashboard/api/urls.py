@@ -2,7 +2,9 @@ from django.urls import path
 
 from .views import (
     ActivityDetailView,
+    ActivityImportView,
     ActivityListView,
+    ActivityManualView,
     ActivitySummaryView,
     ActivityWearImpactView,
     StravaSyncCancelView,
@@ -15,6 +17,8 @@ urlpatterns = [
     path("strava/sync/cancel/", StravaSyncCancelView.as_view()),
     path("strava/sync-status/", StravaSyncStatusView.as_view()),
     path("activities/", ActivityListView.as_view(), name="activity-list"),
+    path("activities/import/", ActivityImportView.as_view(), name="activity-import"),
+    path("activities/manual/", ActivityManualView.as_view(), name="activity-manual"),
     path("activities/<int:id>/", ActivityDetailView.as_view(), name="activity-detail"),
     path(
         "activities/<int:id>/summary/",

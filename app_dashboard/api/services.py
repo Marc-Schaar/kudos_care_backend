@@ -19,7 +19,7 @@ from app_auth.models import StravaConnection
 from app_maintenance.api.tasks import recompute_weather_wear_for_bike
 from app_maintenance.models import Bike
 
-from ..models import Ride, RideStream
+from ..models import Ride, RideSource, RideStream
 from .ride_rain import (
     SOURCE_ROUTE,
     build_ride_rain,
@@ -181,12 +181,9 @@ class StravaImportService:
             return None
 
         polyline_str = activity_data.get("map", {}).get("summary_polyline")
-        start_date_local = activity_data.get("start_date_local") or ""
-        start_date = start_date_local.split("T")[0] if start_date_local else None
         start_latlng = activity_data.get("start_latlng")
 
         track = None
-        weather_info = None
         point = None
 
         if polyline_str:
@@ -212,9 +209,11 @@ class StravaImportService:
                 "start_latlng": point,
                 "distance": activity_data.get("distance"),
                 "start_date": activity_data.get("start_date_local"),
+                "start_date_utc": activity_data.get("start_date"),
                 "elapsed_time": activity_data.get("elapsed_time"),
                 "athlete": profile,
                 "bike": bike,
+                "source": RideSource.STRAVA,
             },
         )
 
@@ -228,45 +227,68 @@ class StravaImportService:
             )
             stream_data = None
 
-        avg_headwind = None
-        if start_latlng and start_date and has_weather_consent(profile):
-            weather_info = WeatherService.get_historical_weather(
-                start_latlng[0], start_latlng[1], start_date
-            )
-            # Ein einziger Segment-Durchlauf speist beides: den Stunden-Zeitverlauf
-            # fuers Chart und den Durchschnitt fuer die Kopfzeile. Dadurch koennen
-            # Text, Chart und Karte gar nicht mehr auseinanderlaufen.
-            segments, _wind_source = compute_ride_wind(
-                ride, (weather_info or {}).get("hourly") or {}, stream_data
-            )
-            avg_headwind = average_headwind(segments)
-            ride.weather_data = {
-                **get_filtered_weather(ride, weather_info, segments),
-                "avg_headwind": avg_headwind,
-            }
-            ride_rain = WeatherService.get_ride_rain(
-                ride, start_latlng[0], start_latlng[1], stream_data
-            )
-            if ride_rain:
-                ride.weather_data["ride_rain"] = ride_rain
-            ride.save()
-
-        # Auch ohne Wetterdaten (Rolle, kein GPS): die Fahrt zählt für die Teile, und
-        # auch für welche, die inzwischen im Regal liegen.
-        if ride.bike_id:
-            recompute_weather_wear_for_bike.delay(ride.bike_id)
-
-        if stream_data:
-            RideStream.objects.update_or_create(
-                ride=ride,
-                defaults={
-                    "latlngs": stream_data.get("latlng", {}).get("data"),
-                    "time_series": stream_data.get("time", {}).get("data"),
-                    "avg_headwind": avg_headwind,
-                },
-            )
-
+        enrich_ride(ride, profile, stream_data)
         return ride
+
+
+def enrich_ride(ride: Ride, profile, stream_data: dict | None) -> None:
+    """
+    Alles, was nach dem Anlegen einer Fahrt kommt, egal woher sie stammt: Wetter, Wind
+    und Regen (nur mit Einwilligung), der GPS-Stream und der Wetter-Verschleiß des
+    Rads. `stream_data` hat die Form von Stravas Streams; Dateien bringen ihre Punkte
+    in dieselbe Form (`ride_files.ParsedRide.stream_data()`).
+    """
+    start_latlng = (
+        [ride.start_latlng.y, ride.start_latlng.x] if ride.start_latlng else None
+    )
+    start_date = _local_date_string(ride.start_date)
+
+    avg_headwind = None
+    if start_latlng and start_date and has_weather_consent(profile):
+        weather_info = WeatherService.get_historical_weather(
+            start_latlng[0], start_latlng[1], start_date
+        )
+        # Ein einziger Segment-Durchlauf speist beides: den Stunden-Zeitverlauf
+        # fuers Chart und den Durchschnitt fuer die Kopfzeile. Dadurch koennen
+        # Text, Chart und Karte gar nicht mehr auseinanderlaufen.
+        segments, _wind_source = compute_ride_wind(
+            ride, (weather_info or {}).get("hourly") or {}, stream_data
+        )
+        avg_headwind = average_headwind(segments)
+        ride.weather_data = {
+            **get_filtered_weather(ride, weather_info, segments),
+            "avg_headwind": avg_headwind,
+        }
+        ride_rain = WeatherService.get_ride_rain(
+            ride, start_latlng[0], start_latlng[1], stream_data
+        )
+        if ride_rain:
+            ride.weather_data["ride_rain"] = ride_rain
+        ride.save()
+
+    # Auch ohne Wetterdaten (Rolle, kein GPS): die Fahrt zählt für die Teile, und
+    # auch für welche, die inzwischen im Regal liegen.
+    if ride.bike_id:
+        recompute_weather_wear_for_bike.delay(ride.bike_id)
+
+    if stream_data:
+        RideStream.objects.update_or_create(
+            ride=ride,
+            defaults={
+                "latlngs": stream_data.get("latlng", {}).get("data"),
+                "time_series": stream_data.get("time", {}).get("data"),
+                "avg_headwind": avg_headwind,
+            },
+        )
+
+
+def _local_date_string(value) -> str | None:
+    """`YYYY-MM-DD` der Ortszeit — `start_date` ist Ortszeit, als UTC beschriftet."""
+    if not value:
+        return None
+    if isinstance(value, str):
+        return value.split("T")[0]
+    return value.date().isoformat()
 
 
 class StravaStreamService:
