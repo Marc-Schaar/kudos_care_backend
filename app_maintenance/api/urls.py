@@ -16,6 +16,7 @@ from .views import (
     BikeInstalledAtView,
     BikeListView,
     BikeNextRideView,
+    BikeYearStatsView,
     ComponentCheckInstructionsView,
     ComponentCheckView,
     ComponentDetailView,
@@ -115,6 +116,11 @@ urlpatterns = [
         "maintenance/bikes/<int:pk>/history/",
         BikeHistoryView.as_view(),
         name="bike-history",
+    ),
+    path(
+        "maintenance/bikes/<int:pk>/stats/",
+        BikeYearStatsView.as_view(),
+        name="bike-year-stats",
     ),
     path(
         "maintenance/bikes/<int:pk>/condition-report/",

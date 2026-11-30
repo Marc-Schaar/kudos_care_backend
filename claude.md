@@ -517,9 +517,19 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   passiert sind. Das Ende einer Periode am Ausmusterungstag steht nur als „ausgemustert".
   Die Einträge sind Daten (`kind`, `title`, `where`, `condition_pct`, `note`), keine Sätze;
   formuliert wird im Client (`shared/utils/history.ts`).
+  **`api/year_stats.py`** liefert die Jahresbilanz für den Showroom
+  (`GET bikes/<id>/stats/?year=`, ohne `year` das laufende, Zukunft/Unsinn → 400
+  `invalid_year`): km, Fahrten, nasse Fahrten (`WET_MM_PER_HOUR`, Kopie des Frontend-Werts
+  in `ride-insights.ts`) und je `ComponentCategory` der **heute montierten** Teile der
+  Wetteraufschlag des Jahres, aufgeteilt auf Regen/Kälte/Hitze/Wind. Dieselbe Formel wie
+  `WeatherWearService`; die Treiber verteilen den gekappten Aufschlag im Verhältnis der
+  ungekappten Beiträge, ihre Summe ist also genau `extra_km`. Bewusst **keine Summe über
+  Kategorien** — jede zahlt ihren eigenen Multiplikator, die Summe hätte kein Teil je
+  gesehen. Jahresgrenzen als „UTC" gelesen, weil `start_date` Ortszeit mit `Z` ist.
+  Drei Queries, unabhängig von der Zahl der Fahrten.
   Endpoints unter `/api/maintenance/`: `assistant/models/`,
   `bikes/<id>/assistant/setup/`, `bikes/`, `bikes/<id>/condition-report/`,
-  `bikes/<id>/next-ride/`, `bikes/<id>/history/`,
+  `bikes/<id>/next-ride/`, `bikes/<id>/history/`, `bikes/<id>/stats/`,
   `groups/`, `bikes/<id>/assemblies/` (GET/POST), `assemblies/<id>/` (PATCH/DELETE),
   `assemblies/<id>/activate/`, `assemblies/<id>/retire/`,
   `assemblies/<id>/swap/`, `bikes/<id>/intervals/`, `intervals/<id>/` (PATCH/DELETE),
@@ -855,6 +865,10 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   Bereiche erzeugen kein Aufziehen; Query-Zahl wächst nicht mit den Einträgen; fremdes
   Rad 404, Auth. Achtung beim Aufbau: eine **aktive** Baugruppe legt sich beim Speichern
   selbst einen offenen Zeitraum an — wer Zeiträume vorgeben will, legt sie geparkt an.
+- `app_maintenance/test_year_stats.py`: `BikeYearStatsTests` — nur Fahrten des Jahres,
+  die Silvesterfahrt bleibt in ihrem Jahr, Regenaufschlag entspricht dem gekappten
+  Multiplikator und landet beim Treiber Regen, Trockenjahr ohne Aufschlag, nur Kategorien
+  montierter Teile, ungültiges/zukünftiges Jahr 400, fremdes Rad 404, Auth.
 - `app_maintenance/test_next_ride.py`: `NextRideForecastTests` (ohne genug Fahrten keine
   Prognose, aber `ride_count`/`min_rides`; Datum/Strecke/`days_until`; ein Teil, das die
   nächste Fahrt über die Grenze schiebt, erscheint, ein weit entferntes nicht; Intervalle

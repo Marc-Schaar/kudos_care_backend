@@ -66,6 +66,7 @@ from .services import (
     next_ride_forecast,
 )
 from .usage import RideLedger, moment_for, ride_clock_now
+from .year_stats import bike_year_stats
 
 logger = logging.getLogger("my_app_debug")
 
@@ -652,6 +653,33 @@ class BikeHistoryView(AthleteMixin, APIView):
     def get(self, request, pk: int) -> Response:
         bike = get_object_or_404(Bike, pk=pk, athlete=self.get_athlete())
         return Response({"events": bike_history(bike)})
+
+
+class BikeYearStatsView(AthleteMixin, APIView):
+    """
+    GET /api/maintenance/bikes/{pk}/stats/?year=2026
+
+    Jahresbilanz für den Showroom: km, Fahrten, nasse Fahrten und der wetterbedingte
+    Verschleiß je Kategorie (siehe `api/year_stats.py`). Ohne `year` das laufende Jahr.
+    """
+
+    def get(self, request, pk: int) -> Response:
+        bike = get_object_or_404(Bike, pk=pk, athlete=self.get_athlete())
+        this_year = timezone.localdate().year
+        raw = request.query_params.get("year")
+        if raw is None:
+            year = this_year
+        else:
+            try:
+                year = int(raw)
+            except ValueError:
+                year = None
+            if year is None or not 2000 <= year <= this_year:
+                return Response(
+                    {"error": "Ungültiges Jahr.", "code": "invalid_year"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        return Response(bike_year_stats(bike, year))
 
 
 class BikeConditionReportView(AthleteMixin, APIView):
