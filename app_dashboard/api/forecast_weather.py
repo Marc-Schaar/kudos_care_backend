@@ -22,6 +22,8 @@ from datetime import date, timedelta
 import requests
 from django.core.cache import cache
 
+from .road_wetness import BEFORE_FIELDS, DRYING_FIELDS
+
 logger = logging.getLogger(__name__)
 
 OPEN_METEO_FORECAST = "https://api.open-meteo.com/v1/forecast"
@@ -41,6 +43,9 @@ HOURLY_FIELDS = (
     "wind_gusts_10m",
     "wind_direction_10m",
     "weather_code",
+    # Für das Abtrocknen der Straße (road_wetness.py).
+    "shortwave_radiation",
+    "relative_humidity_2m",
 )
 
 # WMO-Wettercodes, gröber zusammengefasst. Höhere Codes sind (grob) das schlimmere
@@ -103,6 +108,12 @@ def _circular_mean(degrees: list[float]) -> float | None:
     return math.degrees(math.atan2(y, x)) % 360
 
 
+def _column_at(hourly: dict, name: str, indices: list[int]) -> list:
+    """Werte an den Indizes; fehlende bleiben None, damit die Stunden zusammenpassen."""
+    values = hourly.get(name) or []
+    return [values[i] if i < len(values) else None for i in indices]
+
+
 def summarize_hours(hourly: dict, day: date) -> dict | None:
     """
     Reduziert die Open-Meteo-Stundenwerte auf das Fahrfenster des Tages. Reine Funktion,
@@ -120,6 +131,14 @@ def summarize_hours(hourly: dict, day: date) -> dict | None:
     ]
     if not picked:
         return None
+    # Die Nachtstunden davor: ob die Straße zu Beginn des Fahrfensters noch nass ist.
+    earlier = [
+        i
+        for i, stamp in enumerate(times)
+        if isinstance(stamp, str)
+        and stamp.startswith(prefix)
+        and int(stamp[11:13]) < start
+    ]
 
     def column(name: str) -> list[float]:
         values = hourly.get(name) or []
@@ -153,6 +172,12 @@ def summarize_hours(hourly: dict, day: date) -> dict | None:
             "temperature_2m": temps,
             "precipitation": precip,
             "wind_speed_10m": wind,
+            **{field: _column_at(hourly, field, picked) for field in DRYING_FIELDS},
+            "before": {
+                field: _column_at(hourly, field, earlier)
+                for field in BEFORE_FIELDS
+                if field != "time"
+            },
         },
     }
 

@@ -78,7 +78,7 @@ class RidePrecipitationTests(SimpleTestCase):
     def test_no_data_stays_unknown(self):
         self.assertIsNone(ride_precipitation({}, self.EARLY, 6258))
 
-    def test_wear_uses_the_rain_of_the_ride(self):
+    def test_wear_counts_the_time_ridden_in_rain(self):
         coeff = SimpleNamespace(
             rain_sensitivity=1.0,
             heat_sensitivity=0.0,
@@ -93,7 +93,9 @@ class RidePrecipitationTests(SimpleTestCase):
         multiplier = WeatherWearCalculator.ride_multiplier(
             weather, coeff, self.EARLY, 6258
         )
-        self.assertAlmostEqual(multiplier, 1 + 0.387 / 2.5, places=3)
+        # Beide gefahrenen Stunden regnet es (0,7 und 0,1 mm/h): die ganze Fahrt ist
+        # nass, Stufe 1.0 -> 1 + 1.0 × 1.0. Die Menge allein ergäbe nur +15 %.
+        self.assertAlmostEqual(multiplier, 2.0, places=3)
 
 
 class ApplyRideRainTests(SimpleTestCase):

@@ -1,7 +1,9 @@
 import logging
 import statistics
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
+from datetime import date as dt_date
+from datetime import timedelta
 
 import polyline
 import requests
@@ -26,6 +28,7 @@ from .ride_rain import (
     route_rain_locations,
     to_aware,
 )
+from .road_wetness import DRYING_FIELDS
 from .wind import (
     average_headwind,
     compute_ride_wind,
@@ -439,14 +442,26 @@ class WeatherService:
         Schauer während der Fahrt fiel so regelmäßig aus dem Fenster. Mit `auto`
         liefert Open-Meteo die Stunden in Ortszeit ohne Zonenangabe, `_to_aware()`
         liest sie wie `start_date` als „UTC" — beide Seiten zählen dieselbe Uhr.
+
+        Ab dem Vortag, damit `road_wetness.LOOKBACK_HOURS` vor einer Morgenfahrt
+        abgedeckt sind; Sonne und Luftfeuchte braucht das Abtrocknen der Straße.
         """
         url = "https://archive-api.open-meteo.com/v1/archive"
+        day = dt_date.fromisoformat(str(date)[:10])
         params = {
             "latitude": lat,
             "longitude": lon,
-            "start_date": date,
-            "end_date": date,
-            "hourly": "temperature_2m,precipitation,wind_speed_10m,wind_direction_10m",
+            "start_date": (day - timedelta(days=1)).isoformat(),
+            "end_date": day.isoformat(),
+            "hourly": ",".join(
+                (
+                    "temperature_2m",
+                    "precipitation",
+                    "wind_speed_10m",
+                    "wind_direction_10m",
+                    *DRYING_FIELDS,
+                )
+            ),
             "timezone": "auto",
         }
         try:

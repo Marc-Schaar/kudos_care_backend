@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 
 from .ride_rain import apply_ride_rain
 from .ride_rain import to_aware as _to_aware
+from .road_wetness import BEFORE_FIELDS, DRYING_FIELDS, LOOKBACK_HOURS
 
 EARTH_RADIUS_KM = 6371.0
 
@@ -515,7 +516,26 @@ def get_filtered_weather(ride, weather_data=None, segments=None) -> dict:
         "wind_speed_10m": _column("wind_speed_10m"),
         "wind_direction_10m": _column("wind_direction_10m"),
         "precipitation": _column("precipitation"),
+        **{field: _column(field) for field in DRYING_FIELDS},
     }
+
+    # Die Stunden davor: ob die Straße beim Losfahren noch nass war
+    # (app_dashboard/api/road_wetness.py). Nur Wetterwerte, keine Koordinaten.
+    lookback_from = start_hour - timedelta(hours=LOOKBACK_HOURS)
+    before_indices = []
+    for i, time_str in enumerate(hourly.get("time") or []):
+        weather_time = _to_aware(time_str)
+        if weather_time is not None and lookback_from < weather_time < start_hour:
+            before_indices.append(i)
+    if before_indices:
+        filtered["before"] = {
+            field: [
+                (hourly.get(field) or [])[i]
+                for i in before_indices
+                if i < len(hourly.get(field) or [])
+            ]
+            for field in BEFORE_FIELDS
+        }
     filtered["headwind"] = hourly_headwind(segments or [], filtered, start_time)
     return filtered
 

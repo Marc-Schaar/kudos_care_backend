@@ -124,6 +124,20 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `WeatherService.get_ride_rain()` direkt vor dem Aufruf. Gespeichert werden nur Regenwerte.
   Altfahrten bekommen `ride_rain` durch `recompute_wind` (für den Backfill mit `--pause`, wegen
   der Limits von Open-Meteo), danach `recompute_weather_wear`.
+  **Für den Verschleiß zählt aber nicht die Regenmenge, sondern ob die Straße nass war:
+  `api/road_wetness.py::ride_wetness()` ist die einzige Quelle für den Regenfaktor.** Je
+  Viertelstunde der Fahrt eine Stufe (trocken 0, Niesel/leicht 1.0, mäßig ab 1 mm/h 1.5,
+  stark ab 4 mm/h 2.0), dazwischen nasse Straße ohne Regen (bis 0.5). Die Straße ist ein
+  Wasserfilm, den Regen füllt und eine vereinfachte Penman-Verdunstung aus Sonne
+  (`shortwave_radiation`), Temperatur, Luftfeuchte (`relative_humidity_2m`) und Wind
+  leert — ein Sommerschauer ist nach einer Stunde weg, eine graue Novemberstraße bleibt
+  den Tag über nass. Der Regenfaktor ist der zeitgewichtete Mittelwert, die Dauer steckt
+  also im nassen Anteil der Fahrt. Damit ein Guss vor dem Losfahren zählt, holt
+  `get_historical_weather` ab dem Vortag, und `weather_data["before"]` speichert
+  `LOOKBACK_HOURS` Stunden vor dem Start (nur Wetterwerte). Altfahrten ohne diesen Block
+  rechnen mit trockener Straße beim Start, bis `recompute_wind` und danach
+  `recompute_weather_wear` gelaufen sind — beides gehört zum Deploy dieser Änderung. Die
+  Konstanten sind Startwerte wie die Sensitivitäten, nicht gemessen.
   Mit `auto` liefert
   Open-Meteo Ortszeit ohne Zone, `_to_aware()` liest beide Seiten als „UTC“. Altfahrten
   korrigiert erst `recompute_wind`, danach `recompute_weather_wear` (der Wetter-Verschleiß
@@ -152,13 +166,14 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `assembly` = physische Einheit, die man am Stück ab- und aufzieht (nur die beiden
   Laufradsätze); `area` = Teile am selben Ort, die unabhängig verschleißen (Bremsbeläge
   3.000 km neben Bremsscheibe 15.000 km neben Bremsflüssigkeit 730 Tage; Kette 2.000 km
-  neben Kurbel 30.000 km). **Nur `swap/`** (alle Teile erneuern) wird für `area`
-  serverseitig mit 400 `not_an_assembly` abgelehnt und im Client nicht angeboten — dort
-  wird pro Zeile einzeln getauscht. `activate/` hängt bewusst **nicht** an `kind`:
-  Wechseln ist nicht destruktiv und hat reale Fälle außerhalb der Laufräder — in den
-  Produktivdaten hat ein Rad zwei „Bremse hinten"-Instanzen (Carbon-Beläge geparkt,
-  Alu-Beläge aufgezogen), weil die Belagsmischung zum Laufradsatz passen muss. Eine
-  `kind`-Prüfung dort hätte genau diesen Wechsel blockiert. Niemand hat ein zweites komplettes „Cockpit" im Keller.
+  neben Kurbel 30.000 km). **Ein Bereich hat je Rad genau eine (nicht ausgemusterte)
+  Instanz**: ein zweiter `POST assemblies/` → 400 `area_exists` (mit `assembly_id` der
+  vorhandenen), `restore/` neben einer vorhandenen ebenso, `activate/` zwischen zwei
+  Bereichen → 400 `not_an_assembly`, und `available_groups` bietet einen belegten Bereich
+  gar nicht erst an. Zwei Belag-Sätze sind **zwei Teile im selben Platz**, nicht zwei
+  „Bremse hinten" — früher der einzige Weg, sie abzubilden; Migration `0025` hat solche
+  Zwillinge zusammengelegt, `0027` die ungruppierten Reste (`test_merge_area_twins.py`).
+  Welcher Belag zu welchem Laufrad gehört, regeln die **Kopplungen** (siehe unten).
   **`MountPosition`** (`ComponentGroup.position`/`ComponentTemplate.position`) macht
   vorne/hinten zu einem Feld. Vorher stand die Seite nur im Freitext-Namen und wurde im
   Frontend-Diagramm per `display_name.includes('vorne')` wieder herausgelesen: ein
@@ -169,11 +184,12 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Ausnahmen (Kassette, Freilaufkörper, Schaltwerk, Umwerfer, ...) in Migration `0023`;
   das Diagramm liest jetzt `template_detail.position`.
   `BikeAssembly` (per-Bike-Instanz einer `ComponentGroup`: eigener `name`, `installed_at`,
-  `status` — **mehrere Instanzen je `(bike, group)` sind erlaubt** (Sommer-/Winter-LRS),
-  aber max. eine *aktive*. Der Zustand steckt in **einem** Feld
+  `status` — **mehrere Instanzen je `(bike, group)` sind erlaubt** (Sommer-/Winter-LRS,
+  nur bei `kind=assembly`), aber max. eine *aktive*. Der Zustand steckt in **einem** Feld
   (`AssemblyStatus`: `active` = am Rad; `parked` = abgezogen, aber nicht entsorgt —
-  Komponenten bleiben `is_mounted=True`, weil sie ja weiter auf dem Laufradsatz sitzen;
-  `retired` = ausgemustert, Komponenten ausgebaut, `retired_at` hält das Datum). Bis
+  Komponenten bleiben `status=mounted`, weil sie ja weiter auf dem Laufradsatz sitzen,
+  sammeln aber keine km; `retired` = ausgemustert, die montierten Teile werden mit
+  ausgemustert, `retired_at` hält das Datum). Bis
   Migration `0022` war das eine Kodierung über zwei Felder (`is_active` + `retired_at`),
   die jede Lesestelle kennen musste. `is_active`/`is_parked`/`is_retired` sind seither
   abgeleitete Properties — im API-Response bleiben `is_active`/`is_parked` erhalten, weil
@@ -182,39 +198,66 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `clean()` liefert nur noch die verständlichere Meldung, garantiert aber nichts — es lief
   nie gegen eine Race zwischen zwei Requests. `status`/`retired_at` sind über
   `PATCH assemblies/<id>/` bewusst **read-only**: ein Wechsel muss über
-  `activate`/`retire`/`swap` laufen, sonst bliebe die `AssemblyUsagePeriod` offen und der
-  abgezogene Satz sammelte weiter km. `BikeAssembly.objects.active()`/`.parked()` als
-  Queryset-Helfer; `compute_km()`/
-  `worst_status()`/`is_parked`/`open_period()`/`ensure_open_period()` als Fat-Model-Methoden),
+  `activate`/`retire`/`restore` laufen, sonst stimmten die Nutzungszeiträume nicht mehr.
+  `BikeAssembly.objects.active()`/`.parked()`/`.retired()` als Queryset-Helfer;
+  `compute_km()`/`worst_status()`/`open_period()`/`sync_usage_period()`/
+  `pull_first_period_back()` als Fat-Model-Methoden. **Kopplungen:**
+  `linked_assemblies` (symmetrisch, Vorder- + Hinterrad eines Satzes) und
+  `linked_components` (einzelne Teile aus Bereichen, z.B. die Carbon-Beläge zum
+  Carbon-Laufrad) legen fest, was beim Aufziehen mitwechselt — gesetzt über
+  `PUT assemblies/<id>/links/`, geprüft in `lifecycle.set_links()` (nie zwei Laufräder
+  derselben Seite, auch nicht über Ketten von Kopplungen; je Slot nur ein Teil; Teile
+  auf einem Laufrad wechseln ohnehin mit und sind nicht koppelbar)),
   `AssemblyUsagePeriod` (Zeitraum, in dem eine Baugruppe tatsächlich am Rad war:
-  `started_at`/`started_distance_km` + `ended_at`/`ended_distance_km`, offene Periode =
-  aktuell montiert, max. eine je Baugruppe. **Ohne dieses Model würde ein abgezogener
-  Laufradsatz im Keller weiter km sammeln**, da `wear_km` am Bike-Odometer hängt.
-  Angelegt/geschlossen von den `_mount_assembly`/`_park_assembly`/`_retire_assembly`-Helfern
-  in `api/views.py`; `ensure_open_period()` zieht sie für Altbestände nach, die außerhalb der
-  API entstanden sind — Schema in Migration `0018`, Backfill in `0019`),
+  `started_at`/`ended_at` auf der Uhr der Fahrten, offene Periode = aktuell montiert,
+  max. eine je Baugruppe und nur bei `status=active`. Grundlage für `assembly_km` und
+  dafür, dass ein Teil nicht in eine Zeit zurückdatiert werden kann, in der die
+  Baugruppe im Keller lag),
+  `ComponentUsagePeriod` (dasselbe je Teil: **daran hängen die km jeder Komponente**.
+  Beim Parken einer Baugruppe enden die Zeiträume ihrer Teile, beim Aufziehen beginnen
+  neue — ein Teil kann so auch auf ein anderes Laufrad umziehen, ohne seine
+  Vergangenheit zu verlieren). Beide Zeitraum-Arten hält `save(usage_at=...)` selbst
+  konsistent (`sync_usage_period()`: offener Zeitraum genau dann, wenn das Ding gerade
+  km sammelt) — auch für Objekte aus Admin oder `seed_dev_data`. Die alten
+  Tacho-Schnappschüsse (`distance_at_install`/`distance_at_retire`,
+  `started_distance_km`, `carried_over_*`, `last_done_distance_km`) sind mit den
+  Migrationen `0024`–`0026` entfallen; `0025` hat den Bestand so übertragen, dass sich
+  keine angezeigten km verschoben, außer wo sie vorher falsch waren,
   `ComponentTemplate` (Katalog, Fixture `fixtures/component_templates.json`,
   optionales FK `group`; `maintenance_kind` `part`|`consumable` — `consumable` wird als
   `MaintenanceInterval` statt als `Component` instanziiert; `default_in_group` = Vorauswahl
   im Baugruppen-Dialog), `ComponentSlot`
   (Position innerhalb einer `BikeAssembly`, FK `assembly` null=alt/ungruppiert;
   bedingte Unique-Constraints `(assembly, template)` bzw. `(bike, template)` statt des
-  früheren `unique_together`), `Component` (physisches Teil,
-  `is_mounted` via `clean()`/`save()`-Override erzwungen: nur 1 montiertes Teil je Slot;
-  `distance_at_retire` = km-Stand beim Ausbau, damit ein mitten in einer Nutzungsperiode
-  getauschtes Teil sauber abgeschnitten wird;
-  zusätzlich `weather_wear_km`/`weather_wear_ride_count`/`weather_wear_computed_at` — async
-  von `WeatherWearService` befüllt, nie live berechnet),
+  früheren `unique_together`), `Component` (physisches Teil; Zustand in **einem** Feld
+  `status` = `ComponentStatus` `mounted` | `spare` (abgenommen, liegt im Regal) |
+  `retired` (verschlissen/entsorgt, `retired_at` gesetzt) — analog zu `AssemblyStatus`.
+  Vorher gab es nur „montiert ja/nein", ein abgenommener guter Reifen und ein
+  weggeworfener waren nicht zu unterscheiden. `is_mounted`/`is_spare`/`is_retired` sind
+  abgeleitete Properties, also **nicht** filterbar — in Querysets
+  `Component.objects.mounted()`/`.spare()`/`.retired()` bzw. `status=ComponentStatus.MOUNTED`
+  nehmen. Höchstens ein montiertes Teil je Slot garantiert der partielle
+  Unique-Constraint `uniq_mounted_component_per_slot`, `clean()` liefert nur die Meldung.
+  `installed_at` = Tag des **ersten** Einbaus (bleibt bei späteren Wechseln stehen, daran
+  hängt die Tage-Achse); `prior_km`/`prior_weather_km` = was das Teil schon hatte, bevor
+  es erfasst wurde (gebraucht gekauft), wird auf beide Achsen addiert;
+  `weather_wear_km`/`weather_wear_ride_count`/`weather_wear_computed_at` — von
+  `WeatherWearService` befüllt, nie live berechnet),
   `MaintenanceInterval` (Verbrauchsmaterial/Pflege: `interval_km`/`interval_days` +
-  `last_done_at`/`last_done_distance_km`; `status(bike_total, as_of=None)` spiegelt
-  `compute_wear`; "Erledigt" = neuer `MaintenanceLog` + Baseline-Reset, kein Zustand-%),
+  `last_done_at`/`km_baseline_at` — ab diesem Zeitpunkt zählen die km, leer = ab dem
+  Morgen von `last_done_at`; hängt das Intervall an einer Baugruppe, zählen nur deren
+  Zeiten am Rad. `status(ledger, as_of=None)` spiegelt `compute_wear`; "Erledigt" = neuer
+  `MaintenanceLog` + Baseline-Reset, kein Zustand-%; ein nachgetragener älterer Termin
+  setzt nichts zurück, `DELETE intervals/<id>/log/` nimmt den letzten exakt zurück),
   `MaintenanceLog` (Historie der Erledigungen), `WeatherSensitivityCoefficient`
   (Regen/Hitze/Kälte/Wind-Gewichtung je `ComponentCategory`, geseedet in Migration `0006`
   bzw. für neu hinzugekommene Kategorien in Folgemigrationen wie `0011`,
   Basis für eine spätere Kalibrierung aus `ComponentCheck.condition_pct`-Verlauf; die
   Landing-Page rechnet ohne Anmeldung und hält eine Kopie von Formel und Startwerten in
   `kudos_care_frontend/.../app-landing/models/wear-formula.ts`, Änderungen dort nachziehen),
-  `ComponentCheck` (Log eines Checks/Release, optional `condition_pct` + Snooze).
+  `ComponentCheck` (Log eines Checks/Release, optional `condition_pct` + Snooze;
+  `baseline_moment()` = ab hier zählen die km für den Warn-Status neu;
+  `DELETE components/<id>/check/` nimmt die letzte Prüfung zurück).
   `AthleteMixin` (`api/views.py`) scoped alle Querysets auf
   `request.session["strava_athlete_id"]`.
   **Query-Konventionen** (abgesichert durch `test_query_counts.py`, siehe Testing): die
@@ -227,8 +270,11 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `prefetch_related("rides")` auf `Bike` ist **falsch** — es lädt je Fahrt
   LineString-Track und `weather_data`-JSON, die kein Serializer anfasst; die Distanz
   kommt aus der Annotation. (3) `ComponentSlot.mounted_component` iteriert bewusst
-  `components.all()` statt `.filter(is_mounted=True)`, weil ein `.filter()` auf einem
-  prefetchten Related-Manager den Prefetch-Cache umgeht. Prefetch-Ketten brauchen
+  `components.all()` statt `.mounted()`, weil ein `.filter()` auf einem
+  prefetchten Related-Manager den Prefetch-Cache umgeht. Die km aller Teile kommen aus
+  **einem** `RideLedger` je Request und Bike (`serializers.ride_ledger(context, bike_id)`,
+  kumulierte km je Fahrt, Abfrage per Bisektion), nie aus einer Query je Teil.
+  Prefetch-Ketten brauchen
   entsprechend `slots__template__group` (für `ComponentTemplateSerializer.group_name`)
   und `slots__components__checks`; Baugruppen-Ketten zusätzlich `slots__bike`, da Django
   bei diesem Pfad nur `slot.assembly` zurückcacht.
@@ -240,29 +286,40 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `api/serializers.py` hatte mit `WarnStatus` zusätzlich einen zweiten Namen für dieselben
   vier Konstanten. In der Prioritätsordnung steht `unknown` bewusst hinter `ok`: ein Teil
   ohne Datenbasis soll die Bike-Ampel nicht schönen, aber auch keine Warnung erfinden.
-  `compute_wear()` kombiniert km-/Tage-/Wetter-Achse zum schlechtesten Einzelwert; optionaler
-  `as_of`-Parameter (Default: heute) projiziert nur die Tage-Achse auf ein zukünftiges Datum —
-  genutzt von `app_notifications` für die Fahrt-Vorhersage-Warnung, km-/Wetter-Achse bleiben
-  auf dem aktuellen Stand, da zukünftige Distanz unbekannt ist.
-  **`api/usage.py` ist die einzige Quelle dafür, wann ein Teil tatsächlich am Rad war**
-  (analog zu `app_dashboard/api/wind.py` für alles Windbezogene): `component_km_windows()`
-  schneidet die `AssemblyUsagePeriod`s gegen die Einbau-/Ausbau-Spanne der Komponente,
-  `component_active_km(..., since_km=...)` summiert daraus die km (auch für die
-  `ComponentCheck`-Baseline nach einer Freigabe), `component_date_windows()` liefert das
-  Datums-Pendant für den Ride-Filter. Die **Tage-Achse bleibt bewusst außen vor** — Gummi
-  und Dichtmilch altern auch im Keller, `wear_days` läuft über Parkzeiten hinweg weiter.
-  Ohne Baugruppe (ungruppierte Alt-Slots) oder ohne Perioden greift ein Fallback auf genau
-  ein Fenster ab Einbau, also das Verhalten von vor der Umstellung.
+  `compute_wear(component, ledger, as_of=None, extra_km=0.0)` kombiniert
+  km-/Tage-/Wetter-Achse zum schlechtesten Einzelwert. `as_of` (Default: heute) projiziert
+  die Tage-Achse auf ein zukünftiges Datum, `extra_km` (geschätzte Strecke der nächsten
+  Fahrt) zählt auf km- und Wetter-Achse mit Faktor 1 — beides für Fahrt-Vorhersage-Mail
+  und Prognose. Ohne `extra_km` sah die Vorhersage km-begrenzte Teile nie kommen.
+  **`api/usage.py` ist die einzige Quelle dafür, wann ein Teil am Rad war und wie viele
+  km darauf fallen** (analog zu `app_dashboard/api/wind.py`). Die Regel ist ein Satz:
+  **eine Fahrt gehört den Teilen, die zu ihrem Startzeitpunkt am Rad waren.** km werden
+  nie gespeichert, sondern aus den Fahrten in den Nutzungszeiträumen live gezählt
+  (`RideLedger.km_in()`, `component_km()`, `assembly_km()`, `interval_km_since_done()`;
+  `clip_windows()` für die Baseline nach Prüfung/Erledigung). km- und Wetter-Achse zählen
+  dadurch **dieselben** Fahrten; eine nachimportierte oder gelöschte Fahrt stimmt
+  automatisch — vorher landete eine erst nach dem Reifentausch synchronisierte Fahrt beim
+  neuen Reifen. Fenster sind halboffen (`start <= Fahrt < ende`), beim Tausch A → B gehört
+  jede Fahrt genau einem Teil. **Die Uhr:** `Ride.start_date` ist Ortszeit mit `Z`, also
+  liegen alle Zeiträume auf derselben Uhr (`ride_clock_now()`, Europe/Berlin als „UTC"
+  beschriftet) — mit dem echten `timezone.now()` zählte die 10-Uhr-Fahrt, nach der man um
+  11 Uhr den Reifen wechselt, zum neuen Reifen. `moment_for(day)`: heute = jetzt (die
+  heutige Fahrt gehört noch zum alten Teil), ein vergangener Tag = ab dessen Morgen. Die
+  **Tage-Achse bleibt bewusst außen vor** — Gummi und Dichtmilch altern auch im Keller,
+  `wear_days` läuft über Parkzeiten hinweg weiter und bleibt erst beim Ausmustern stehen.
   `ComponentSlot.objects.on_bike(bike)` (bzw. `serializers.slots_on_bike()` für bereits
   geprefetchte Querysets) hält geparkte Baugruppen aus Bike-Ampel, Diagramm,
   Zustandsbericht und Warn-E-Mails heraus — sonst zählte ein Satz im Keller doppelt mit.
   `api/services.py`: `WeatherWearCalculator` (reine Formel: Wetter → Verschleiß-Multiplikator
-  pro Ride; `ride_multiplier_detail()` gibt zusätzlich die Einzelbeiträge zurück,
+  pro Ride, gedeckelt bei `MAX_MULTIPLIER` = 3; den Regenfaktor liefert
+  `app_dashboard/api/road_wetness.py`; `ride_multiplier_detail()` gibt zusätzlich die Einzelbeiträge zurück,
   `ride_multiplier()` ist der dünne Wrapper darauf) + `WeatherWearService` (voller Recompute
-  über die Ride-Historie seit Einbau, nur aktuell montierte Komponenten — der Ride-Filter
-  läuft über `usage.component_date_windows()`, Fahrten aus einer Parkphase fallen also
-  heraus; `recompute_bike(include_parked=False)` überspringt geparkte Sätze, deren Endwert
-  einmalig beim Abziehen final berechnet wird); außerdem `get_new_component_warnings()`/
+  über die Fahrten in den Nutzungszeiträumen des Teils (`usage.component_windows()`),
+  Fahrten aus einer Parkphase fallen also heraus; `recompute_bike()` rechnet **jedes je
+  gefahrene** Teil neu, nicht nur die montierten — eine nachimportierte oder gelöschte
+  Fahrt kann auch einen Reifen im Regal betreffen; ohne neue Zahlen bleibt der
+  Zeitstempel stehen, daran hängt die Staleness der KI-Erklärung); außerdem
+  `get_new_component_warnings()`/
   `get_predicted_unsafe_bikes()` als fachliche Grundlage für `app_notifications` (siehe dort).
   Celery-Task `recompute_weather_wear_for_bike` in
   `api/tasks.py`, getriggert nach jedem Ride-Import (Hook in
@@ -273,7 +330,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   und je Komponente `share_of_life_pct` (Anteil an der empfohlenen Lebensdauer). Die
   Rechnung war immer schon fahrtbezogen — persistiert wurde nur die Summe. Anders als
   `WeatherWearService` rekonstruiert das die **Historie**: berücksichtigt werden die zum
-  Fahrtzeitpunkt montierten Teile (`installed_at`/`retired_at`), nicht die heute
+  Fahrtzeitpunkt am Rad waren (über ihre `ComponentUsagePeriod`s), nicht die heute
   montierten. KI-Erzähltext via `build_ride_wear_impact_prompt()` + Cache-Felder
   `Ride.wear_impact_summary`/`wear_impact_generated_at`, Staleness über
   `ride_wear_impact_is_stale()` (Komponenten seither geändert?).
@@ -392,120 +449,102 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   (kein Zahlen-Vergleich nötig) — ungültig sobald sich `warn_status_overall` seit der letzten
   Generierung geändert hat (typischerweise nach einer Freigabe via `ComponentCheckView`).
   Management-Command `recompute_weather_wear.py` (Backfill, `--dry-run`).
-  **Baugruppen-Flow** (`api/views.py`): `GET groups/?bike_type=` liefert den
+  **`api/lifecycle.py` ist die einzige Stelle für Zustandswechsel** von Teilen und
+  Baugruppen: aufziehen, abnehmen, ausmustern, wiederherstellen, umziehen, Laufrad
+  wechseln. Die Views rufen nur diese Funktionen auf; sie halten die Nutzungszeiträume
+  richtig und rechnen danach den Wetter-Verschleiß der betroffenen Teile nach (ein
+  Fehler dabei lässt den Wechsel nie scheitern). Alle nehmen optional ein Datum
+  (`on`): Zukunft → 400 `future_date`, eine Geschichte, die nicht aufgeht (Tausch vor
+  dem Einbau, Wechsel vor dem letzten Einsatz), → 400 `date_before_mount` statt stiller
+  Korrektur.
+  *Einzelne Teile* (`components/<id>/mount|unmount|retire|restore|move/`):
+  `mount_component()` zieht ein Teil auf und legt das bisherige ins Regal — ab da zählen
+  die km für das neue, das alte bleibt bei seiner Zahl stehen, und beim
+  Hin-und-Herwechseln zweier Beläge zählt jeder nur seine eigenen km.
+  `unmount_component()` → `spare`, `retire_component()` → `retired` (und löst seine
+  Kopplungen, sonst kehrte es beim nächsten Laufradwechsel zurück), `restore_component()`
+  → zurück ins Regal. `move_component()` zieht ein Teil auf einen Platz **gleicher Art
+  am selben Rad** um (der Reifen vom Alu- aufs Carbon-Laufrad) und nimmt seine km mit,
+  weil sie an seinen Zeiträumen hängen, nicht am Slot (400 `slot_mismatch` sonst).
+  `add_component(slot, mount=...)` (`POST slots/<id>/components/`) legt ein neues Teil
+  an, mit `mount=False` direkt ins Regal (der Winterreifen für November). Auf einer
+  ausgemusterten Baugruppe geht nichts davon (400 `assembly_retired`).
+  `set_installed_on()` korrigiert den ersten Einbautag — die km ab dann zählen — und
+  zieht dabei den Beginn der Baugruppe mit zurück (`pull_first_period_back()`); eine Zeit
+  im Keller dazwischen fällt per `intersect_windows()` heraus. Ohne das zeigte der
+  naheliegende Ablauf „Baugruppe heute anlegen, dann die Teile aufs echte Datum
+  setzen" 0 km. Nach vorne geschoben wird nie. **`POST bikes/<id>/installed-at/`**
+  (`set_installed_on_bulk()`) setzt das für alle montierten Teile auf einmal, optional
+  auf eine Baugruppe begrenzt; ohne Begrenzung nur, was am Rad ist — ein geparkter Satz
+  hat seine eigene Geschichte. `set_prior_km()` gibt der Wetter-Achse dieselbe
+  Vorgeschichte (über deren Wetter wissen wir nichts).
+  *Baugruppen:* `activate_assembly()` (`POST assemblies/<id>/activate/`) zieht eine
+  geparkte Baugruppe auf: was an ihr gekoppelt ist, wechselt mit (das andere Laufrad des
+  Satzes, die passenden Beläge — **nicht die Bremse**), der bisher aufgezogene Satz wird
+  geparkt und behält seine Teile, alles zum selben Zeitpunkt. Wird dabei ein Belag
+  abgenommen, merkt sich das abgezogene Laufrad ihn als Partner, falls es keinen hat —
+  die Kopplung einmal einzurichten reicht, der Rückweg stimmt von selbst.
+  `GET activate/` liefert die Vorschau aus **derselben** Rechnung (`plan_activation()`),
+  inklusive Teilen, die mangels Partner montiert bleiben (`unpaired`). Ausgemustertes
+  lässt sich nicht aufziehen (400 `retired`). `retire_assembly(with_linked=...)`
+  (`POST assemblies/<id>/retire/`) mustert aus: montierte Teile mit, Ersatzteile bleiben
+  Ersatz; erneutes Ausmustern ändert nichts. `restore_assembly()`
+  (`POST assemblies/<id>/restore/`) holt sie samt der am selben Tag mit ausgemusterten
+  Teile zurück — geparkt, wenn schon etwas aufgezogen ist, und ein am selben Tag
+  ausgemusterter gekoppelter Partner kommt mit. Ein „Baugruppe erneuern" (`swap/`) gibt es
+  nicht mehr: es hinterließ montierte Teile an ausgemusterten Baugruppen (in `0025`
+  bereinigt); erneuert wird je Teil.
+  **Baugruppen-Endpoints** (`api/views.py`): `GET groups/?bike_type=` liefert den
   `ComponentGroup`-Katalog mit genesteten Templates (getrennt `parts`/`consumables`).
-  `GET bikes/<id>/assemblies/` liefert die aktiven `BikeAssembly`s (Slots inkl. Wear +
-  Intervalle inkl. Status), die geparkten Alternativen (`parked_assemblies` — inaktiv, aber
-  nicht ausgemustert), die noch nicht zugeordneten Alt-Slots (`ungrouped_slots`), die
-  ausgebauten Ersatzteile (`spare_components`, siehe unten) und die zum Bike-Typ passenden
-  Katalog-Gruppen (`available_groups`). Letzteres enthält bewusst **auch Gruppen mit bereits
-  aktiver Instanz** (Flag `has_active_instance`, gesetzt via `ComponentGroupSerializer`-Context
-  `used_group_ids`) — sonst ließe sich über den "Baugruppe hinzufügen"-Dialog nie ein zweiter
-  Satz (Sommer-/Winter-LRS) anlegen, obwohl `POST` das längst unterstützt (siehe unten). Bis
-  Anfang September 2026 wurden solche Gruppen serverseitig herausgefiltert — ein Prod-Bug, bei
-  dem ein zweiter Laufradsatz im "+ Baugruppe hinzufügen"-Dialog schlicht nicht mehr auftauchte.
-  `POST bikes/<id>/assemblies/`
-  legt eine Baugruppe komplett an (ein Dialog = eine Baugruppe): `BikeAssembly` +
-  `ComponentSlot`s (+ montierte `Component`s) für die inkludierten `parts` +
-  `MaintenanceInterval`s für die inkludierten `intervals`, atomar, nach demselben
-  Unmount-dann-Mount-Muster wie `SlotMountView`; Templates werden serverseitig gegen
-  `group.templates` geprüft, Bike-Typ-Mismatch → 400. Ist für die Gruppe **bereits eine
-  Instanz aufgezogen, entsteht die neue geparkt** (kein 409 mehr) — die bestehende soll nicht
-  ungefragt verdrängt werden; das optionale Body-Feld `activate: true` erzwingt den direkten
-  Wechsel. Ein Part-Item kann statt `brand`/`model_name` eines von zwei
-  Übernahme-Feldern mitgeben: `existing_slot_id` übernimmt eine bereits vorhandene, noch
-  ungruppierte `ComponentSlot` (typischerweise ein Alt-Teil aus `ungrouped_slots`, **durchgehend
-  montiert**) per Slot-Umhängen; `reuse_component_id` reaktiviert stattdessen ein bereits
-  **ausgebautes** Teil (`spare_components` — z.B. der zurückgelegte Laufradsatz aus dem Keller;
-  Kandidaten sind schlicht alle `is_mounted=False`-Components des Bikes je Template, unabhängig
-  davon, ob deren alte Baugruppe noch existiert/aktiv ist), indem die Component in einen frisch
-  angelegten Slot dieser Baugruppe umzieht. Beide Felder legen keine neue `Component` an; sie
-  schließen sich gegenseitig aus. Der Unterschied bei der Nutzungsperiode:
-  bei `existing_slot_id` (nie ausgebaut, durchgehender Verlauf) zieht `_build_assembly_from_request`
-  den Periodenbeginn auf das früheste Einbaudatum/km unter allen übernommenen Teilen zurück,
-  damit der Verlauf nicht durch die neue `AssemblyUsagePeriod` abgeschnitten wird (siehe
-  `api/usage.py`) — neu angelegte Teile bleiben beim gemeinsamen `installed_at`. Bei
-  `reuse_component_id` (echte Standzeit dazwischen) passiert das bewusst **nicht** — die neue
-  Nutzungsperiode zählt km erst ab jetzt, sonst zählten km mit, die währenddessen ein anderer
-  Satz gefahren ist. Der davor real aufgelaufene Verschleiß geht dabei aber **nicht** verloren:
-  `Component.carried_over_wear_km`/`carried_over_weather_wear_km` frieren ihn einmalig ein (weil
-  `component_active_km()`/`component_date_windows()` nur die Perioden der *aktuellen* Baugruppe
-  sehen), `compute_wear()` bzw. `WeatherWearService.recompute_component()` addieren ihn auf den
-  künftig neu berechneten Wert drauf — die km-Achse macht also am eingefrorenen Stand weiter,
-  nicht bei 0. Die Tage-Achse altert ohnehin unverändert seit dem ursprünglichen `installed_at`
-  weiter — exakt wie bei einer geparkten statt ausgebauten Baugruppe.
-  `SpareComponentSerializer.prior_wear_km` zeigt den (voraussichtlichen) Carry-over-Wert schon
-  im Vorschlag an, bevor er tatsächlich übernommen wird. `_spare_components_for_bike` liefert
-  bewusst **alle** ausgebauten Kandidaten je Template, ohne auf einen zu reduzieren — ein Slot
-  kann mehrere frühere Teile gleichzeitig ausgebaut haben (z.B. mehrere historische Felgen auf
-  einem seit Jahren bestehenden, inzwischen ausgemusterten Slot), und keine Datums-Heuristik
-  ("zuletzt ausgebaut"/"zuletzt eingebaut"/"am längsten montiert") erriet zuverlässig "die eine
-  richtige" — mal gewann ein am selben Tag angelegtes Test-Artefakt, mal ein uralter
-  Platzhalter-Eintrag. Der Client (`AssemblyChecklistComponent`) zeigt bei mehr als einem
-  Kandidaten je Template ein Auswahlfeld statt zu raten. `_validate_assembly_items`
-  prüft entsprechend, dass der referenzierte Slot/die referenzierte Component zum Bike und zum
-  Template der Zeile gehört (und bei `existing_slot_id` zusätzlich ein montiertes Teil hat).
-  Drei getrennte Aktionen auf einer Instanz, die man nicht verwechseln darf:
-  `POST assemblies/<id>/activate/` **wechselt** zwischen zwei vorhandenen Sätzen (der bisher
-  aufgezogene wird geparkt, seine Teile bleiben montiert),
-  `POST assemblies/<id>/retire/` **mustert aus** (Komponenten ausgebaut,
-  `retired_at`/`distance_at_retire` gesetzt), und `POST assemblies/<id>/swap/` **erneuert die
-  Teile** (alte Instanz ausgemustert, neue aktive mit frischen Teilen — der alte
-  „Baugruppe tauschen"-Pfad). Beim Erneuern bleiben die **nicht angehakten** Teile am
-  Rad: ihr Slot zieht in die neue Instanz um (`_carry_over_slots()`,
-  `_retire_assembly(keep_slot_ids=...)`), mit Verlauf und zurückdatiertem
-  Periodenbeginn. Vorher fielen sie ersatzlos weg — die alte Instanz wurde komplett
-  ausgemustert, die neue nur aus den angehakten Zeilen aufgebaut; wer an einem Antrieb
-  nur die Kette erneuerte, verlor Kurbel und Tretlager vom Rad (nachgestellt: 1 von 3
-  Teilen blieb montiert).
-  `DELETE assemblies/<id>/` **löst nur die Gruppierung auf**: Slots und Intervalle werden
-  entkoppelt (`assembly = None`, tauchen danach unter „Ohne Baugruppe" auf), die Teile
-  bleiben montiert. Vorher cascadierte das über Slots/Components/Intervalle/Perioden —
-  die Gruppierung wegzuwerfen hieß, die Kette samt Verschleiß-Historie wegzuwerfen.
-  Kollidiert ein Slot mit einem bereits ungruppierten desselben Templates
-  (`uniq_bike_template_ungrouped`), bricht der Aufruf vorher mit 400
-  `ungrouped_conflict` ab statt in einen IntegrityError zu laufen.
-  `POST intervals/<id>/log/` = "Erledigt".
-  `POST bikes/<id>/slots/` (freies Einzel-Slot-Anlegen) entfällt für den Client — Slots
-  entstehen über den Baugruppen-Create oder `POST assemblies/<id>/items/`; `GET` bleibt.
+  `GET bikes/<id>/assemblies/` liefert in einem Rutsch die aktiven Baugruppen (Slots inkl.
+  Wear + Intervalle inkl. Status), die geparkten (`parked_assemblies`), die ausgemusterten
+  (`retired_assemblies`), die ungruppierten Alt-Slots (`ungrouped_slots`), die Teile im
+  Regal (`spare_components`) und die anlegbaren Katalog-Gruppen (`available_groups`). Dort
+  fehlt ein Bereich mit vorhandener Instanz (man ergänzt Teile statt eine zweite Bremse
+  anzulegen); ein Laufrad bleibt dagegen wählbar und trägt `has_active_instance` — bis
+  Anfang September 2026 wurden auch Laufräder herausgefiltert, und ein zweiter
+  Laufradsatz ließ sich im Dialog schlicht nicht anlegen.
+  `POST bikes/<id>/assemblies/` legt eine Baugruppe komplett an (ein Dialog = eine
+  Baugruppe): `BikeAssembly` + Slots + Teile für die inkludierten `parts` +
+  `MaintenanceInterval`s für die inkludierten `intervals`, atomar, über `lifecycle`.
+  Templates werden serverseitig gegen `group.templates` geprüft, Bike-Typ-Mismatch → 400.
+  Ist für ein Laufrad **bereits eine Instanz aufgezogen, entsteht die neue geparkt** —
+  die bestehende soll nicht ungefragt verdrängt werden, ihre Teile sammeln bis zum
+  Aufziehen keine km; `activate: true` erzwingt den direkten Wechsel. Ein Part-Item kann
+  statt `brand`/`model_name` eines von zwei Übernahme-Feldern mitgeben (gegenseitig
+  ausschließend, keines legt eine neue `Component` an): `existing_slot_id` hängt einen
+  ungruppierten Slot samt montiertem Teil in die Baugruppe um und zieht ihren Beginn auf
+  dessen ersten Zeitraum zurück; `reuse_component_id` holt ein Teil aus dem Regal per
+  `move_component()` auf einen neuen Platz. In beiden Fällen bleibt die Geschichte des
+  Teils stehen, denn sie hängt an seinen Zeiträumen — eine eingefrorene Zahl
+  (`carried_over_*`) braucht es dafür nicht mehr. `SpareComponentSerializer.prior_wear_km`
+  zeigt die bisherigen km schon im Vorschlag. `_spare_components_for_bike` liefert
+  bewusst **alle** Regal-Teile je Template, ohne auf einen Kandidaten zu reduzieren — keine
+  Datums-Heuristik („zuletzt ausgebaut"/„am längsten montiert") erriet zuverlässig den
+  richtigen, mal gewann ein Test-Artefakt, mal ein uralter Platzhalter. Der Client
+  (`AssemblyChecklistComponent`) zeigt bei mehreren eine Auswahl. `_validate_assembly_items`
+  prüft, dass Slot/Teil zum Bike und zum Template der Zeile gehören (bei
+  `existing_slot_id` zusätzlich: ungruppiert und mit montiertem Teil).
+  **`DELETE assemblies/<id>/?confirm=true` löscht endgültig**, samt aller Teile und ihres
+  Verlaufs — wer die Geschichte behalten will, mustert aus. Ohne Bestätigung 400
+  `confirm_required` mit der Zahl der Teile (eine leere Baugruppe braucht keine). Vorher löste DELETE nur die Gruppierung auf und hängte dabei
+  die Teile eines Laufrads aus dem Keller als „am Rad" zurück. Analog
+  `DELETE slots/<id>/?confirm=true`.
   **`POST assemblies/<id>/items/`** trägt ein einzelnes Element in eine bestehende
-  Baugruppe nach (der Assistent greift nur beim Anlegen; vorher musste man die ganze
-  Baugruppe neu bauen). `template.maintenance_kind` entscheidet, ob ein `ComponentSlot`
-  oder ein `MaintenanceInterval` entsteht; Template muss zur Gruppe gehören.
-  **`POST bikes/<id>/installed-at/`** setzt das Einbaudatum für **alle** montierten Teile
-  auf einmal, optional auf eine Baugruppe begrenzt. `distance_at_install` kommt aus
-  `_odometer_at()`, nicht vom Client — sonst sehen Teile und Nutzungsperiode
-  verschiedene Zahlen.
-  **`BikeAssembly.sync_open_period_start()`** zieht den Beginn der laufenden Periode auf
-  den frühesten Einbaupunkt der montierten Teile zurück und wird nach jedem Anlegen/
-  Ändern einer Komponente aufgerufen. Ohne das zeigte der naheliegende Ablauf
-  „Baugruppe heute anlegen, danach die Teile aufs echte Datum korrigieren" **0 km**:
-  `api/usage.py` schneidet die km gegen die Perioden, und die begann nach dem Einbau
-  (an Produktivdaten gesehen: Teile seit 30.03. bei 5 km, Periode ab 02.09. bei
-  1.208 km). Der Beginn wird nur zurückgezogen, nie nach vorne geschoben, und **nie vor
-  das Ende der letzten abgeschlossenen Periode** — sonst überlappen beide und
-  `assembly_km_windows()` summiert denselben Zeitraum zweimal (gemessen: 19.691 km an
-  einem Rad mit 9.868 km).
-  **Einzeltausch im Slot** (`slots/<id>/mount|unmount`, neues Teil über
-  `slots/<id>/components/`) läuft über die Helfer `_unmount_current()` und `_remount()`.
-  Beide gehören zusammen und beheben zwei Fehler, die den Wechsel zwischen zwei Teilen
-  in einem Slot (z.B. zwei Bremsbelag-Sätze) unbrauchbar machten: (1) beim Ausbauen wurde
-  nur `retired_at` gesetzt, nie `distance_at_retire` — damit griff der Altbestands-
-  Fallback in `api/usage.py` („ausgebaut, aber ohne km-Stand → bis heute rechnen", für
-  Daten vor Migration `0018` gedacht) und das ausgebaute Teil sammelte unbegrenzt weiter
-  km (gemessen: nach 100 km ausgebaut, stand bei 150, als der Nachfolger 50 km gefahren
-  war). (2) Beim Wiedermontieren fehlte jede Buchführung über die Standzeit — eine
-  Komponente hat genau einen Einbaupunkt, der zurückgeholte Belag zählte die km des
-  anderen mit (180 statt 130). `_remount()` friert den bisherigen Verschleiß deshalb in
-  `carried_over_wear_km`/`carried_over_weather_wear_km` ein und setzt den Einbaupunkt auf
-  jetzt — dasselbe Muster wie `reuse_component_id` im Baugruppen-Create. Katalog + Zuordnung aller
-  System-Templates zu Gruppen in Migration `0016`, Backfill bestehender Slots →
-  `BikeAssembly`/`MaintenanceInterval` (erzwungen) in `0017`. Kassette gehört seit
-  Migration `0020` zur Gruppe "Laufrad hinten" (nicht mehr "Antrieb") — sie sitzt physisch
-  auf dem Freilaufkörper und wird beim Laufradwechsel typischerweise mitgetauscht, taucht
-  also jetzt bei `assemblies/<id>/activate|swap/` auf "Laufrad hinten" mit auf. `0020` hängt
-  dafür auch bestehende Kassette-Slots in den aktiven "Laufrad hinten"-Satz desselben Bikes
-  um; ohne aktiven Satz bleibt der Slot ungruppiert statt eine Baugruppe zu erzwingen.
+  Baugruppe nach (der Assistent greift nur beim Anlegen). `template.maintenance_kind`
+  entscheidet, ob ein Slot oder ein `MaintenanceInterval` entsteht; Template muss zur
+  Gruppe gehören, Duplikat → 400.
+  `POST bikes/<id>/slots/` gibt es nicht — Slots entstehen über den Baugruppen-Create oder
+  `items/`; `GET` bleibt. Eigene Vorlagen (`POST templates/`) gehören ihrem Anleger und
+  sind nur für ihn sichtbar/änderbar, gelöscht nur wenn unbenutzt; Katalog-Vorlagen sind
+  read-only (vorher lagen eigene Vorlagen besitzerlos in einem gemeinsamen Topf).
+  `POST intervals/<id>/log/` = "Erledigt". Katalog + Zuordnung aller System-Templates zu
+  Gruppen in Migration `0016`, Backfill bestehender Slots → `BikeAssembly`/
+  `MaintenanceInterval` in `0017`. Kassette gehört seit Migration `0020` zur Gruppe
+  "Laufrad hinten" (nicht mehr "Antrieb") — sie sitzt auf dem Freilaufkörper und wechselt
+  beim Laufradwechsel mit. `0020` hängt dafür auch bestehende Kassette-Slots in den
+  aktiven "Laufrad hinten"-Satz desselben Bikes um; ohne aktiven Satz bleibt der Slot
+  ungruppiert.
   **`api/history.py` ist die einzige Quelle für den Verlauf eines Rads**
   (`GET bikes/<id>/history/` → `{"events": [...]}`, neueste zuerst, vier Queries
   unabhängig von der Menge). Gebaut aus dem, was ohnehin gespeichert ist — ein eigenes
@@ -530,12 +569,16 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Endpoints unter `/api/maintenance/`: `assistant/models/`,
   `bikes/<id>/assistant/setup/`, `bikes/`, `bikes/<id>/condition-report/`,
   `bikes/<id>/next-ride/`, `bikes/<id>/history/`, `bikes/<id>/stats/`,
-  `groups/`, `bikes/<id>/assemblies/` (GET/POST), `assemblies/<id>/` (PATCH/DELETE),
-  `assemblies/<id>/activate/`, `assemblies/<id>/retire/`,
-  `assemblies/<id>/swap/`, `bikes/<id>/intervals/`, `intervals/<id>/` (PATCH/DELETE),
-  `intervals/<id>/log/`, `bikes/<id>/slots/` (nur GET), `slots/<id>/mount|unmount`,
-  `slots/<id>/components/`, `components/<id>/check/`,
-  `components/<id>/weather-explanation/`, `components/<id>/check-instructions/`, `templates/`.
+  `bikes/<id>/installed-at/`, `groups/`, `bikes/<id>/assemblies/` (GET/POST),
+  `assemblies/<id>/` (GET/PATCH/DELETE), `assemblies/<id>/items/`,
+  `assemblies/<id>/activate/` (GET = Vorschau, POST), `assemblies/<id>/retire/`,
+  `assemblies/<id>/restore/`, `assemblies/<id>/links/` (PUT), `bikes/<id>/intervals/`,
+  `intervals/<id>/` (PATCH/DELETE), `intervals/<id>/log/` (POST/DELETE),
+  `bikes/<id>/slots/` (nur GET), `slots/<id>/` (GET/PATCH/DELETE),
+  `slots/<id>/components/` (GET/POST), `components/<id>/` (GET/PATCH/DELETE),
+  `components/<id>/mount|unmount|retire|restore|move/`, `components/<id>/check/`
+  (POST/DELETE), `components/<id>/weather-explanation/`,
+  `components/<id>/check-instructions/`, `templates/`, `templates/<id>/`.
 - **`app_notifications`** — E-Mail-Versand, kein eigenes Domain-Model (keine Endpoints, kein
   `urls.py`). Dedupe-/Status-Felder für Benachrichtigungen liegen stattdessen direkt an den
   betroffenen Domain-Models (analog zu den KI-Cache-Feldern in `app_maintenance`):
@@ -749,6 +792,10 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
 - `app_dashboard/test_ride_rain.py`: Zuordnung der 15-Minuten-Werte, fehlende Werte gelten
   als unbekannt statt trocken, Stunden-Fallback nach Fahrtanteil, Streckenpunkte nur mit
   eigener Einwilligung und gerundet, keine Koordinaten im Log.
+- `app_dashboard/test_road_wetness.py`: Regenstufen, Verdunstung (jeder Treiber trocknet
+  schneller, fehlende Werte rechnen vorsichtig), Guss vor dem Start zählt an grauen Tagen und
+  nicht bei Sonne, kurzer Schauer zählt mit seiner Dauer plus nasser Straße, `before`-Block
+  wird gespeichert.
 - `app_dashboard/test_wind.py`: reine Formel-Tests (`SimpleTestCase`, keine DB) für
   `api/wind.py`. Kernfall ist `OutAndBackTests` — Hin-und-Rück-Route bei konstantem Wind
   muss auf dem Hinweg Gegenwind, auf dem Rückweg Rückenwind und im Mittel ~0 liefern;
@@ -761,8 +808,8 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   treibt `warn_status_overall`), `ComputeWearAsOfProjectionTests` (Tage-Achse-Projektion für
   die Fahrt-Vorhersage-Warnung, `as_of` defaultet auf heute).
 - `app_maintenance/test_weather_wear.py`: `WeatherWearCalculatorTests` (reine Formel, keine
-  DB), `WeatherWearServiceTests` (Recompute gegen echte `Ride`-Objekte, inkl.
-  `carried_over_weather_wear_km` wird draufaddiert statt überschrieben),
+  DB), `WeatherWearServiceTests` (Recompute gegen echte `Ride`-Objekte, `prior_weather_km`
+  wird draufaddiert statt überschrieben, ohne neue Zahlen bleibt der Zeitstempel stehen),
   `ComponentWeatherExplanationViewTests` (KI-Endpoint, `requests.post` gemockt in
   `ai_providers.py`, inkl. Zweit-Prüfung durch das jeweils andere Gemini/Groq-Modell:
   bestandene Prüfung liefert die Antwort direkt, durchgefallene Prüfung löst genau eine
@@ -771,13 +818,37 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   (KI-Zustandsbericht, Caching, Invalidierung durch neuen Ride-Import),
   `RecomputeWeatherWearForBikeTaskTests` (löst nach erfolgreicher Neuberechnung
   `app_notifications.tasks.check_component_warnings_for_bike` aus, aber nicht bei Fehlschlag),
-  `WeatherWearParkedAssemblyTests` (Fahrten aus einer Parkphase zählen nicht mit, Altbestand
-  ohne Perioden rechnet unverändert weiter, `recompute_bike` überspringt geparkte Sätze).
+  `WeatherWearParkedAssemblyTests` (Fahrten aus einer Parkphase zählen nicht mit, ohne
+  Parklücke zählt alles seit Einbau, ein geparkter Satz sammelt nichts Neues).
 - `app_maintenance/test_usage_periods.py`: reine Fenster-Arithmetik aus `api/usage.py`
-  (`SimpleTestCase`, keine DB, Modelle als Stubs — im Stil von `app_dashboard/test_wind.py`).
-  Kernfälle: Parklücke fällt aus den km- und Datums-Fenstern, Fallback ohne Baugruppe/ohne
-  Perioden entspricht exakt dem früheren Verhalten, `since_km`-Baseline nach einer Freigabe,
-  frisch montiertes Teil = 0 km (nicht `unknown`).
+  (`SimpleTestCase`, keine DB — im Stil von `app_dashboard/test_wind.py`): `RideLedgerTests`
+  (halboffene Fenster, Summen über mehrere Fenster), `ClipWindowsTests` (Baseline nach
+  Prüfung/Erledigung), `IntersectWindowsTests` (Rückdatieren überspringt die Kellerzeit),
+  `RideClockTests` (die Uhr der Fahrten, `moment_for`), `BackfillConversionTests` (die
+  Umrechnung aus Migration `0025` verschiebt keine angezeigten km).
+- `app_maintenance/test_part_lifecycle.py`: **die Abläufe der Teile-Verwaltung, von der
+  API aus durchgespielt** (`api/lifecycle.py`) — jeder Test war im alten Stand falsch
+  oder unmöglich. `TireSwapTests` (km zählen immer für den Reifen, der drauf ist; jede
+  Fahrt gehört genau einem; Regal vs. ausgemustert; Alter läuft über Wechsel weiter;
+  Wetter-Achse zählt beim Hin-und-Her nicht doppelt; rückdatierter Tausch zählt ab dem
+  Morgen; Tausch vor dem Einbau/in der Zukunft → 400), `LateRideTests` (nachimportierte,
+  gelöschte und umgehängte Fahrten landen beim richtigen Teil, `recompute_bike` erreicht
+  auch Teile im Regal), `WheelSwitchTests` (**der Kernfall**: Carbon ↔ Alu wechselt den
+  ganzen Satz und nur die Beläge, nicht die Bremse; der Rückweg findet den alten Belag
+  ohne Einrichtung; die Vorschau verspricht, was passiert; geparkte Laufräder sammeln
+  keine km und bleiben aus der Bike-Ampel), `WheelRetireTests` (Laufrad, Satz oder
+  einzelnes Teil ausmustern, Ersatzteile bleiben Ersatz, gemeinsam Ausgemustertes kommt
+  gemeinsam zurück), `MoveBetweenWheelsTests` (Reifen nimmt seine km mit),
+  `LinkValidationTests`, `AreaHasOneInstanceTests`, `CrudTests` (inkl. Lösch-Bestätigung,
+  Athleten-Scoping, Auth), `CustomTemplateTests` (eigene Vorlagen sind privat),
+  `IntervalBaselineTests`, `BulkInstalledAtOnParkedWheelsTests`, `NotificationDedupeTests`,
+  `StatusFieldTests` (Constraint gegen zwei montierte Teile je Slot, Zeiträume folgen dem
+  Status).
+- `app_maintenance/test_merge_area_twins.py`: `MergeUngroupedAreaTwinsTests` — Migration
+  `0027` legt ungruppierte Alt-Plätze in den Platz ihres Bereichs zusammen; Kopplungen
+  überleben, sind beide Plätze belegt, bleibt alles stehen.
+- `app_maintenance/test_ai_diagnose.py`: `manage.py ai_diagnose` gibt nie einen Key-Wert
+  aus und unterscheidet fehlenden/ungültigen Key, Rate-Limit, falsches Modell, Timeout.
 - `app_maintenance/test_assemblies.py` (Auszug): `AssemblyStatusFieldTests` — die drei
   Properties lesen aus `status`; der partielle Unique-Constraint greift auch dann, wenn
   `clean()` gar nicht läuft (Test setzt per `.update()` eine zweite Instanz auf `active`
@@ -791,26 +862,17 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   alles stehen, Widersprüche werden abgewählt statt gelöscht, `researched` lügt nicht,
   Grounding wird nur bei `AI_GROUNDING_ENABLED` angefragt — und ein 429 darauf fällt
   auf reines Modellwissen zurück, statt den Nutzer ohne Vorbelegung stehenzulassen).
-- `app_maintenance/test_assembly_grouping.py`: `AssemblySwapKeepsUncheckedPartsTests`
-  (das nicht angehakte Teil bleibt montiert, dieselbe Component statt einer Kopie, hängt
-  danach an der neuen Instanz), `GroupKindTests` (`area` lehnt activate/swap mit 400 ab,
-  echte Baugruppe nicht), `AssemblyDeleteDissolvesTests` (Löschen behält die Teile und
-  entkoppelt sie, sie erscheinen als `ungrouped_slots`, Kollision mit einem bestehenden
-  ungruppierten Slot wird abgelehnt), `MountPositionTests` (Regressionstest gegen die
-  Migrations-Daten: Kassette ist fest `rear`, obwohl „hinten" nicht im Namen steht; nur
-  die Laufradsätze sind `assembly`).
-- `app_maintenance/test_slot_swap_wear.py`: `SlotSwapWearTests` — Verschleiß beim
-  Einzeltausch, wenn sich zwei Teile einen Slot teilen. Ein ausgebautes Teil bleibt bei
-  seiner Zahl stehen, ein neu montiertes startet bei 0, und beim Hin-und-Herwechseln
-  zählt jeder Belag nur seine eigenen km (130/50 statt 180/80); mehrfaches Wechseln
-  addiert sich, statt sich zu überschreiben.
+- `app_maintenance/test_assembly_grouping.py`: `GroupKindTests` (Wechsel zwischen zwei
+  Bereichen wird abgelehnt, ein Bereich ohne aktive Instanz darf wieder drauf),
+  `MountPositionTests` (Regressionstest gegen die Migrations-Daten: Kassette ist fest
+  `rear`, obwohl „hinten" nicht im Namen steht; nur die Laufradsätze sind `assembly`).
 - `app_maintenance/test_installed_at.py`: `BackdatedInstallTests` (rückdatiertes
   Einbaudatum zieht die Nutzungsperiode mit; ein später eingebautes Teil verkürzt sie
   nicht), `BulkInstalledAtTests` (`installed-at/` setzt alle Teile und Perioden, lässt
   sich auf eine Baugruppe begrenzen, lehnt Zukunftsdaten ab), `AssemblyAddItemTests`
   (Nachtragen von Teil bzw. Verbrauchsmaterial, Duplikat und gruppenfremdes Template
-  werden abgelehnt), `PeriodOverlapTests` (der Beginn stoppt am Ende der vorherigen
-  Periode — sonst steht die Baugruppe über der Gesamtleistung des Rads).
+  werden abgelehnt), `PeriodOverlapTests` (Rückdatieren überspringt die Zeit, in der die
+  Baugruppe im Keller lag — sonst stünde sie über der Gesamtleistung des Rads).
 - `app_maintenance/test_query_counts.py`: `QueryScalingTests` — Regressionstests gegen
   N+1. Bewusst **keine** festen Query-Zahlen (die wären bei jeder Serializer-Änderung rot),
   sondern die Invariante: dieselbe Route mit 3 und mit 15 Slots muss gleich viele Queries
@@ -828,26 +890,20 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   herausgefiltert, `assembly_km` = Summe der Nutzungszeiträume (nicht mehr der
   Einbau-km-Stand des ältesten Teils — ein einzelner Reifenwechsel darf die Laufleistung
   des Satzes nicht zurücksetzen), `worst_status` bezieht
-  überfällige Intervalle ein), `AssemblySwapTests` (alte Instanz inaktiv + Komponenten
-  ausgebaut, neue aktiv, Historie abfragbar), `AssemblyActivateTests` (Wechsel parkt die
+  überfällige Intervalle ein), `AssemblyActivateTests` (Wechsel parkt die
   andere Instanz ohne sie auszumustern, Hin- und Zurückwechseln, ausgemusterte lassen sich
-  nicht wieder aufziehen, Athleten-Scoping, Auth), `ParkedAssemblyWearTests` (**der Kernfall**:
-  geparkter Satz sammelt keine km, altert aber weiter in Tagen; seine Slots verschwinden aus
-  der Bike-Übersicht), `LegacyAssemblyWithoutPeriodsTests` (Baugruppen ohne Nutzungszeitraum
-  — Altbestand, Admin, `seed_dev_data` — bekommen beim Abziehen rückwirkend einen, sonst
-  liefe der Alt-Fallback weiter), `AssemblyReuseExistingComponentTests` ("vorhandene
+  nicht wieder aufziehen, Ausmustern schließt die Zeiträume der Teile, Athleten-Scoping,
+  Auth), `ParkedAssemblyWearTests` (geparkter Satz sammelt keine km, altert aber weiter in
+  Tagen; seine Slots verschwinden aus der Bike-Übersicht), `AssemblyOutsideTheApiTests`
+  (Baugruppen und Teile aus Admin/`seed_dev_data` öffnen ihre Zeiträume per `save()`
+  selbst und zählen ab dem Einbautag), `AssemblyReuseExistingComponentTests` ("vorhandene
   Komponente übernehmen": Slot wird umgehängt statt eine zweite Component anzulegen, der
-  Verlauf des übernommenen Teils bleibt erhalten statt durch die neue Nutzungsperiode
-  abgeschnitten zu werden, Ablehnung bei fremdem Bike/bereits gruppiertem Slot/
-  Template-Mismatch/fehlendem montierten Teil, derselbe Mechanismus funktioniert auch über
-  `swap/`), `AssemblyReuseSpareComponentTests` (verwandter Fall für bereits *ausgebaute*
-  Teile über `reuse_component_id`: Component zieht in einen frischen Slot um statt eine
-  zweite anzulegen, der vor dem Ausbau aufgelaufene Verschleiß bleibt via
-  `carried_over_wear_km` erhalten (macht bei Wiedermontage am eingefrorenen Stand weiter,
-  nicht bei 0) während die Tage-Achse seit dem ursprünglichen Einbau ohnehin weiterzählt,
-  Ablehnung bei noch montierter/fremder Bike-Component/Template-Mismatch, gegenseitiger
-  Ausschluss mit `existing_slot_id`) — Regressionstest für den Prod-Bug, bei dem ein
-  ausgemustertes Teil (Mavic-Felge) nirgends mehr als Übernahme-Vorschlag auftauchte,
+  Verlauf bleibt erhalten, Ablehnung bei fremdem Bike/bereits gruppiertem Slot/
+  Template-Mismatch/fehlendem montierten Teil), `AssemblyReuseSpareComponentTests`
+  (`reuse_component_id`: das Teil zieht in einen frischen Slot um, seine bisherigen km
+  und das Alter bleiben, Ablehnung bei noch montiertem/fremdem Teil/Template-Mismatch,
+  gegenseitiger Ausschluss mit `existing_slot_id`) — Regressionstest für den Prod-Bug, bei
+  dem ein ausgemustertes Teil (Mavic-Felge) nirgends mehr als Übernahme-Vorschlag auftauchte,
   `test_spare_components_lists_every_candidate_for_a_template` (mehrere ausgebaute Teile
   desselben Templates fallen in `spare_components` nicht auf einen Kandidaten zusammen —
   Regressionstest dafür, dass eine Datums-Heuristik dort regelmäßig danebenlag),

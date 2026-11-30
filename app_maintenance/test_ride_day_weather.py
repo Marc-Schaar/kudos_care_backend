@@ -150,7 +150,8 @@ class RideDayWeatherTests(TestCase):
         self.assertEqual(result["status"], "ok")
         wear = result["report"]["wear"]
         self.assertEqual(wear["driver"], "rain")
-        self.assertEqual(wear["extra_pct"], 50)
+        # 2,5 mm/h ist mäßiger Regen: Stufe 1,5 × 0,5 = +75 %.
+        self.assertEqual(wear["extra_pct"], 75)
         self.assertIn("der Antrieb", wear["text"])
         self.assertIn("Kette", wear["text"])
         self.assertNotIn("hourly", result["report"])

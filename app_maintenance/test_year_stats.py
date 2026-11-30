@@ -32,8 +32,8 @@ DRY = {
     "temperature_2m": [18.0, 19.0],
     "wind_speed_10m": [8.0, 9.0],
 }
-# 6,5 mm/h: Regenfaktor 2,6 × 0,9 = 2,34 → Multiplikator gekappt auf 2,0,
-# eine 20-km-Fahrt kostet also genau 20 km zusätzlich.
+# 6,5 mm/h ist starker Regen: Stufe 2,0 × 1,5 (Bremsen, siehe setUp) = 3,0 → roh 4,0,
+# gekappt auf 3,0. Eine 20-km-Fahrt kostet also genau 40 km zusätzlich.
 RAINY = {
     "precipitation": [6.0, 7.0],
     "temperature_2m": [12.0, 13.0],
@@ -69,7 +69,7 @@ class BikeYearStatsTests(APITestCase):
         session.save()
 
         for category, rain in (
-            (ComponentCategory.BRAKES, 0.9),
+            (ComponentCategory.BRAKES, 1.5),
             (ComponentCategory.DRIVETRAIN, 0.5),
         ):
             WeatherSensitivityCoefficient.objects.update_or_create(
@@ -123,9 +123,9 @@ class BikeYearStatsTests(APITestCase):
 
         self.assertEqual(brakes["category"], ComponentCategory.BRAKES)
         self.assertEqual(brakes["category_display"], "Bremsen")
-        self.assertEqual(brakes["extra_km"], 20)
+        self.assertEqual(brakes["extra_km"], 40)
         self.assertEqual(
-            brakes["drivers"], {"rain": 20, "cold": 0, "heat": 0, "wind": 0}
+            brakes["drivers"], {"rain": 40, "cold": 0, "heat": 0, "wind": 0}
         )
 
     def test_dry_year_has_no_weather_wear(self):

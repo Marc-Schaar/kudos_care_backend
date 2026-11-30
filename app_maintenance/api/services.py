@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from app_auth.models import StravaProfile
 from app_dashboard.api.ride_rain import ride_precipitation
+from app_dashboard.api.road_wetness import rain_tier, ride_wetness
 from app_maintenance.models import (
     Bike,
     Component,
@@ -27,8 +28,8 @@ logger = logging.getLogger("my_app_debug")
 # Siehe Implementierungsplan "KI-gestützte Wetter-Verschleiß-Schätzung für
 # Komponenten", Abschnitt 1. Dies sind Formel-Parameter (Referenzwerte/Caps),
 # keine Kategorie-Gewichtungen — letztere liegen in WeatherSensitivityCoefficient.
-RAIN_REF_MM_H = 2.5
-RAIN_FACTOR_CAP = 3.0
+# Regen: Stufen und Straßennässe statt linearer Menge, siehe
+# app_dashboard/api/road_wetness.py (rain_factor 0 … 2).
 HEAT_THRESHOLD_C = 28.0
 HEAT_REF_DELTA_C = 10.0
 HEAT_FACTOR_CAP = 2.0
@@ -38,7 +39,9 @@ COLD_FACTOR_CAP = 2.0
 WIND_THRESHOLD_KMH = 20.0
 WIND_REF_DELTA_KMH = 20.0
 WIND_FACTOR_CAP = 1.0
-MAX_MULTIPLIER = 2.0
+# Eine Kette im nassen Winterbetrieb hält etwa ein Drittel so lange wie im Trockenen;
+# mit 2.0 war die Regenfahrt nach oben abgeschnitten, bevor sie diesen Wert erreichte.
+MAX_MULTIPLIER = 3.0
 
 
 def _clamp(value: float, lo: float, hi: float) -> float:
@@ -76,16 +79,21 @@ class WeatherWearCalculator:
         Summe größer als `multiplier - 1`. Sie taugen daher zur Frage "welche Bedingung
         hat dominiert", nicht als exakte Zerlegung des Endergebnisses.
 
-        Mit `start_date`/`elapsed_time` zählt nur der Regen, der während der Fahrt fiel
-        (`ride_precipitation`).
+        Mit `start_date`/`elapsed_time` zählt nur die Zeit der Fahrt: Regen in Stufen und
+        die nasse Straße davor/danach (`road_wetness.ride_wetness`), gewichtet mit dem
+        Anteil der Fahrt, der nass war.
         """
         weather_data = weather_data or {}
-        return WeatherWearCalculator.conditions_multiplier_detail(
+        wetness = ride_wetness(weather_data, start_date, elapsed_time)
+        detail = WeatherWearCalculator.conditions_multiplier_detail(
             ride_precipitation(weather_data, start_date, elapsed_time),
             _mean(weather_data.get("temperature_2m")),
             _mean(weather_data.get("wind_speed_10m")),
             coeff,
+            rain_factor=wetness["rain_factor"] if wetness else None,
         )
+        detail["conditions"]["wet_share"] = wetness["wet_share"] if wetness else None
+        return detail
 
     @staticmethod
     def conditions_multiplier_detail(
@@ -93,11 +101,15 @@ class WeatherWearCalculator:
         temp: float | None,
         wind: float | None,
         coeff: WeatherSensitivityCoefficient,
+        rain_factor: float | None = None,
     ) -> dict:
         """
         Dieselbe Formel für einzelne Werte statt Stundenreihen. Gebraucht für die
         Verteilung des Fahrt-Aufschlags auf die Abschnitte (`attach_segment_wear`), wo
         jeder Abschnitt sein eigenes interpoliertes Wetter hat.
+
+        `rain_factor` kommt für ganze Fahrten aus `ride_wetness()` (Stufen, nasser
+        Anteil, Straßennässe). Ohne ihn zählt nur die Regenstufe von `precip`.
         """
         neutral = {
             "multiplier": 1.0,
@@ -113,7 +125,8 @@ class WeatherWearCalculator:
         if precip is None or temp is None or wind is None:
             return neutral
 
-        rain_factor = _clamp(precip / RAIN_REF_MM_H, 0.0, RAIN_FACTOR_CAP)
+        if rain_factor is None:
+            rain_factor = rain_tier(precip)
         heat_factor = (
             _clamp((temp - HEAT_THRESHOLD_C) / HEAT_REF_DELTA_C, 0.0, HEAT_FACTOR_CAP)
             if temp > HEAT_THRESHOLD_C
