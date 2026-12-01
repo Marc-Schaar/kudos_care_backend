@@ -22,6 +22,10 @@ class UserSettingsSerializer(serializers.Serializer):
     route_weather_consent = serializers.BooleanField(required=False)
     ai_consent = serializers.BooleanField(required=False)
     auto_upload_to_strava = serializers.BooleanField(required=False)
+    # Für die Aero-Auswertung; null löscht es wieder.
+    rider_weight_kg = serializers.FloatField(
+        required=False, allow_null=True, min_value=30, max_value=250
+    )
 
     def validate(self, attrs):
         if not attrs:

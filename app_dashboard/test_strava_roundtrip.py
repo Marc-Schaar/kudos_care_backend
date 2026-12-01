@@ -95,6 +95,8 @@ class StravaTestCase(WheelScenario):
         return {
             "id": activity_id,
             "name": "Feierabend",
+            "type": "Ride",
+            "sport_type": "Ride",
             "distance": 2230.0,
             "start_date": "2026-07-01T06:00:30Z",
             "start_date_local": "2026-07-01T08:00:30Z",
@@ -322,6 +324,51 @@ class NoDuplicatesTests(StravaTestCase):
         self.assertEqual(res.status_code, status.HTTP_202_ACCEPTED)
         upload = StravaUpload.objects.get(ride=ride)
         self.assertEqual((upload.status, upload.error), ("pending", ""))
+
+
+class OnlyCyclingTests(StravaTestCase):
+    """Von Strava kommen nur Radfahrten an — Lauf, Schwimmen & Co. bleiben draußen."""
+
+    @patch(
+        "app_dashboard.api.services.StravaStreamService.fetch_activity_streams",
+        return_value=None,
+    )
+    def test_cycling_sport_types_are_imported(self, streams):
+        for i, sport in enumerate(("GravelRide", "MountainBikeRide", "VirtualRide")):
+            ride = StravaImportService.sync_activity_to_db(
+                self.activity(activity_id=600 + i, type="Ride", sport_type=sport),
+                self.profile,
+            )
+            self.assertIsNotNone(ride, sport)
+        self.assertEqual(Ride.objects.count(), 3)
+
+    @patch("app_dashboard.api.services.StravaStreamService.fetch_activity_streams")
+    def test_other_sports_are_skipped(self, streams):
+        for i, sport in enumerate(("Run", "Swim", "Hike", "Walk", "TrailRun")):
+            result = StravaImportService.sync_activity_to_db(
+                self.activity(activity_id=700 + i, type=sport, sport_type=sport),
+                self.profile,
+            )
+            self.assertIsNone(result, sport)
+        self.assertFalse(Ride.objects.exists())
+        streams.assert_not_called()
+
+    @patch("app_dashboard.api.services.StravaStreamService.fetch_activity_streams")
+    def test_sport_type_wins_over_legacy_type(self, streams):
+        result = StravaImportService.sync_activity_to_db(
+            self.activity(type="Ride", sport_type="Run"), self.profile
+        )
+        self.assertIsNone(result)
+        self.assertFalse(Ride.objects.exists())
+
+    @patch("app_dashboard.api.services.StravaStreamService.fetch_activity_streams")
+    def test_a_run_does_not_link_to_a_local_ride(self, streams):
+        ride = self.local_ride()
+        StravaImportService.sync_activity_to_db(
+            self.activity(type="Run", sport_type="Run"), self.profile
+        )
+        ride.refresh_from_db()
+        self.assertIsNone(ride.strava_id)
 
 
 class WebhookTests(StravaTestCase):

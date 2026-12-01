@@ -75,6 +75,10 @@ class RadcomputerSettings(models.Model):
     # der Client kennt die Felder und überspringt unbekannte, damit ein neues Feld
     # keine Backend-Änderung braucht. Leer = Standardbelegung des Clients.
     data_pages = models.JSONField(default=list, blank=True)
+    # Sitzpositionen für die Positionstaste: [{"key": "hoods", "name": "Bremsgriffe"}],
+    # höchstens vier, die erste ist die Grundposition. Schlüssel aus AERO_POSITION_KEYS
+    # (serializers.py), Namen frei. Leer = Vorgabe des Clients.
+    aero_positions = models.JSONField(default=list, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

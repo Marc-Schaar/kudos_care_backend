@@ -49,6 +49,32 @@ HISTORICAL_FORECAST_URL = "https://historical-forecast-api.open-meteo.com/v1/for
 LOOKBACK_RIDE_COUNT = 10
 MIN_RIDES_FOR_PREDICTION = 4
 
+# Strava-Sportarten, die als Fahrt importiert werden. Alles andere (Lauf, Schwimmen,
+# Wandern, ...) hat mit dem Verschleiß eines Rads nichts zu tun und bleibt draußen.
+CYCLING_SPORT_TYPES = frozenset(
+    {
+        "Ride",
+        "GravelRide",
+        "MountainBikeRide",
+        "EBikeRide",
+        "EMountainBikeRide",
+        "VirtualRide",
+        "Velomobile",
+        "Handcycle",
+    }
+)
+
+
+def is_cycling_activity(activity_data: dict) -> bool:
+    """
+    Ist die Strava-Aktivität eine Radfahrt? Maßgeblich ist `sport_type`, ältere
+    Antworten haben nur `type`. Fehlen beide, wird nicht geraten, sondern importiert —
+    Strava liefert sie immer mit, ausgeschlossen wird nur, was sich als etwas anderes
+    ausweist.
+    """
+    sport = activity_data.get("sport_type") or activity_data.get("type")
+    return sport is None or sport in CYCLING_SPORT_TYPES
+
 
 class StravaSyncService:
     @staticmethod
@@ -100,10 +126,8 @@ class StravaSyncService:
             )
             return None
 
-        total_on_strava = sum(
-            (stats.get(key) or {}).get("count", 0)
-            for key in ("all_ride_totals", "all_run_totals", "all_swim_totals")
-        )
+        # Nur Radfahrten werden importiert (`is_cycling_activity`).
+        total_on_strava = (stats.get("all_ride_totals") or {}).get("count", 0)
         already_synced = Ride.objects.filter(
             athlete_id=connection.profile_id, strava_id__isnull=False
         ).count()
@@ -181,6 +205,8 @@ class StravaImportService:
         """
 
         strava_id = activity_data["id"]
+        if not is_cycling_activity(activity_data):
+            return None
         if Ride.objects.filter(strava_id=strava_id).exists():
             return None
         if link_to_local_ride(activity_data, profile) is not None:
@@ -284,8 +310,38 @@ def enrich_ride(ride: Ride, profile, stream_data: dict | None) -> None:
                 "latlngs": stream_data.get("latlng", {}).get("data"),
                 "time_series": stream_data.get("time", {}).get("data"),
                 "avg_headwind": avg_headwind,
+                **raw_stream_fields(stream_data),
             },
         )
+
+
+#: Stravas Stream-Name -> Feld an `RideStream`. Dieselben Namen liefert
+#: `ride_files.ParsedRide.stream_data()`.
+RAW_STREAMS = {
+    "altitude": "altitude",
+    "watts": "watts",
+    "velocity_smooth": "velocity",
+    "distance": "distance",
+    "temp": "temp",
+}
+
+
+def raw_stream_fields(stream_data: dict | None) -> dict:
+    """
+    Die Rohdaten für die Aero-Auswertung, nur wenn sie zur Punktzahl von `latlng`
+    passen: ein verschobener Stream wäre schlimmer als keiner.
+    """
+    stream_data = stream_data or {}
+    count = len((stream_data.get("latlng") or {}).get("data") or [])
+    fields = {}
+    for key, field in RAW_STREAMS.items():
+        values = (stream_data.get(key) or {}).get("data")
+        fields[field] = (
+            values
+            if values and len(values) == count and any(v is not None for v in values)
+            else None
+        )
+    return fields
 
 
 def _local_date_string(value) -> str | None:
@@ -344,7 +400,12 @@ class StravaStreamService:
     @staticmethod
     def fetch_activity_streams(activity_id, profile):
         url = f"https://www.strava.com/api/v3/activities/{activity_id}/streams"
-        params = {"keys": "latlng,time", "key_by_type": "true"}
+        # Höhe, Leistung, Tempo, Distanz und Temperatur für die Aero-Auswertung
+        # (`aero.py`). Strava liefert nur, was die Aufzeichnung hat.
+        params = {
+            "keys": "latlng,time,altitude,watts,velocity_smooth,distance,temp",
+            "key_by_type": "true",
+        }
 
         response = strava_get(profile, url, params=params, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()

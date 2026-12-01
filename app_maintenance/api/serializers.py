@@ -590,6 +590,7 @@ class BikeSerializer(serializers.ModelSerializer[Bike]):
             "bike_type",
             "bike_type_display",
             "retired",
+            "weight_kg",
             "total_distance_km",
             "warn_status",
             "slots",
@@ -628,6 +629,7 @@ class BikeListSerializer(serializers.ModelSerializer[Bike]):
             "bike_type",
             "bike_type_display",
             "retired",
+            "weight_kg",
             "total_distance_km",
             "warn_status",
         ]

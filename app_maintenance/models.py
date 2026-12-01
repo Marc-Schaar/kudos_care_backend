@@ -136,6 +136,13 @@ class Bike(models.Model):
         default=BikeType.OTHER,
     )
     retired = models.BooleanField(default=False)
+    # Für die Aero-Auswertung: Fahrer + Rad ist die bewegte Masse. Leer = Vorgabe je
+    # Radtyp (app_dashboard/api/aero.py::DEFAULT_BIKE_KG).
+    weight_kg = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(3), MaxValueValidator(40)],
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1241,6 +1248,14 @@ class MaintenanceInterval(models.Model):
     carried_km = models.FloatField(default=0.0)
     carried_km_baseline = models.DateTimeField(null=True, blank=True)
     notes = models.TextField(blank=True)
+    # Dedupe für die Warn-Mail wie `Component.last_warn_notified_status`. „Erledigt“ leert
+    # es (lifecycle.log_interval_done), damit der nächste Durchlauf wieder meldet.
+    last_warn_notified_status = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        help_text="Status zum Zeitpunkt der letzten Warn-E-Mail.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

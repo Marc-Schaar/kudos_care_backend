@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -8,6 +9,7 @@ from app_maintenance.models import Bike
 from app_radcomputer.serializers import RIDE_SPORT_TYPES
 
 from ..models import Ride, RideSource, StravaUpload
+from .aero import validate_markers
 
 
 class StravaAuthSerializer(serializers.Serializer):
@@ -101,8 +103,28 @@ class RideStravaUploadSerializer(StravaOptionsMixin):
     """`POST activities/<id>/strava-upload/` — Optionen für einen (erneuten) Upload."""
 
 
+class AeroPositionsField(serializers.JSONField):
+    """
+    Positionsmarken `[{t, key, name}]` (siehe `aero.validate_markers`). Im Multipart des
+    Imports kommt die Liste als JSON-Text, im PATCH als JSON.
+    """
+
+    def to_internal_value(self, data):
+        if isinstance(data, (str, bytes)):
+            try:
+                data = json.loads(data)
+            except ValueError:
+                raise serializers.ValidationError("Kein gültiges JSON.")
+        try:
+            return validate_markers(data)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc))
+
+
 class RideImportSerializer(StravaOptionsMixin):
     """`POST activities/import/` — eine Datei aus dem Radcomputer oder vom Gerät."""
+
+    aero_positions = AeroPositionsField(required=False)
 
     file = serializers.FileField()
     source = serializers.ChoiceField(
@@ -145,6 +167,8 @@ class RideUpdateSerializer(serializers.Serializer):
 
     name = serializers.CharField(required=False, max_length=255)
     bike = _BikeField(required=False, allow_null=True)
+    # Nachträglich zuordnen: ein erkannter Positionswechsel oder eine Korrektur.
+    aero_positions = AeroPositionsField(required=False)
 
     def validate(self, attrs):
         if not attrs:

@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING
 
 from django.contrib.auth.models import User
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 
@@ -61,6 +62,15 @@ class Profile(models.Model):
     # In der App erfasste Fahrten automatisch zu Strava hochladen, sobald Strava
     # verbunden ist. Je Fahrt abwählbar (`upload_to_strava` beim Import).
     auto_upload_to_strava = models.BooleanField(default=True)
+
+    # Fahrergewicht für die Aero-Auswertung (app_dashboard/api/aero.py). Freiwillig und
+    # gesundheitsnah: nie in Logs, nie an die KI ohne KI-Einwilligung. Für den Vergleich
+    # zweier Sitzpositionen kürzt es sich heraus; es zählt erst für den absoluten CdA.
+    rider_weight_kg = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(30), MaxValueValidator(250)],
+    )
 
     if TYPE_CHECKING:
         id: int
