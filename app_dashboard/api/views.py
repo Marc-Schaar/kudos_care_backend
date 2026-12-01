@@ -46,6 +46,7 @@ from .serializers import (
 )
 from .services import build_ride_summary_prompt
 from .strava_disconnect import disconnect_strava
+from .strava_policy import ride_has_strava_data, strava_data_response
 from .strava_upload import can_upload, queue_upload
 from .tasks import (  # noqa: F401 (Celery-Registrierung)
     run_strava_sync,
@@ -439,6 +440,7 @@ class ActivityDetailView(APIView):
                 "bike_name": ride.bike.name if ride.bike else None,
                 "bike": ride.bike_id,
                 "source": ride.source,
+                "device_name": ride.device_name,
                 "strava_id": ride.strava_id,
                 "strava_upload": _upload_state(ride),
                 "geo_json_full": geo_json,
@@ -552,6 +554,9 @@ class ActivitySummaryView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        if ride_has_strava_data(ride):
+            return strava_data_response()
+
         force_refresh = request.query_params.get("refresh") == "true"
         if ride.ai_summary and not force_refresh:
             return Response(
@@ -625,6 +630,18 @@ class ActivityWearImpactView(APIView):
             ride, hourly_from_weather_data(ride.weather_data)
         )
         attach_segment_wear(breakdown, segments)
+
+        # Die Zahlen rechnet die App selbst, nur der Erzähltext ginge an eine KI.
+        if ride_has_strava_data(ride):
+            return Response(
+                {
+                    "breakdown": breakdown,
+                    "summary": "",
+                    "generated_at": None,
+                    "cached": False,
+                    "strava_data": True,
+                }
+            )
 
         force_refresh = request.query_params.get("refresh") == "true"
         needs_generation = force_refresh or ride_wear_impact_is_stale(ride)

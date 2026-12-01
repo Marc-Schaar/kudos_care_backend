@@ -270,6 +270,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "auth_login": os.getenv("THROTTLE_AUTH_LOGIN", "10/min"),
         "auth_email": os.getenv("THROTTLE_AUTH_EMAIL", "5/min"),
+        "data_export": os.getenv("THROTTLE_DATA_EXPORT", "10/hour"),
     },
 }
 

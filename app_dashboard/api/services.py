@@ -233,9 +233,16 @@ class StravaImportService:
             else None
         )
 
+        # Die Listenansicht des Voll-Syncs kennt kein Gerät: dann nichts überschreiben.
+        device = (
+            {"device_name": activity_data["device_name"][:120]}
+            if activity_data.get("device_name")
+            else {}
+        )
         ride, created = Ride.objects.update_or_create(
             strava_id=activity_data["id"],
             defaults={
+                **device,
                 "name": activity_data.get("name"),
                 "track": track,
                 "start_latlng": point,
