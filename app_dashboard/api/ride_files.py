@@ -5,7 +5,9 @@ Fahrten aus Dateien: GPX, TCX und FIT in eine gemeinsame Form bringen.
 der Strecke und den GPS-Punkten samt Sekunden ab Start. `stream_data()` bringt die
 Punkte in die Form von Stravas Streams (`{"latlng": {"data": ...}, "time": {"data":
 ...}}`) — damit rechnen Wind, Regen und Verschleiß mit genau denselben Funktionen wie
-für eine Strava-Fahrt.
+für eine Strava-Fahrt. Höhe, Leistung, Geschwindigkeit, Distanz und Temperatur gehen,
+wo die Datei sie hat, als `altitude`/`watts`/`velocity_smooth`/`distance`/`temp` mit,
+je GPS-Punkt (Aero-Auswertung, `aero.py`).
 
 Die Dateien kommen vom Nutzer, sind also fremde Eingaben: XML nur über `defusedxml`
 (sonst legt eine präparierte GPX-Datei mit verschachtelten Entities den Server lahm),
@@ -43,14 +45,30 @@ class ParsedRide:
     points: list[tuple[float, float]] = field(default_factory=list)
     #: Sekunden ab Start, je Punkt in `points`.
     offsets: list[int] = field(default_factory=list)
+    #: Je Punkt in `points`, `None` wo der Wert fehlt. Fehlt ein Schlüssel, hat die
+    #: Datei den Wert nie.
+    extras: dict[str, list[float | None]] = field(default_factory=dict)
 
     def stream_data(self) -> dict | None:
         if len(self.points) < 2:
             return None
-        return {
+        data = {
             "latlng": {"data": [[lat, lon] for lat, lon in self.points]},
             "time": {"data": list(self.offsets)},
         }
+        for key, values in self.extras.items():
+            data[key] = {"data": list(values)}
+        return data
+
+
+#: Stream-Namen wie bei Strava -> Attribut von `_Sample`.
+EXTRA_STREAMS = {
+    "altitude": "alt",
+    "watts": "power",
+    "velocity_smooth": "speed",
+    "distance": "distance",
+    "temp": "temp",
+}
 
 
 @dataclass
@@ -59,6 +77,12 @@ class _Sample:
     lat: float | None = None
     lon: float | None = None
     distance: float | None = None
+    alt: float | None = None
+    power: float | None = None
+    #: m/s
+    speed: float | None = None
+    #: Grad Celsius
+    temp: float | None = None
 
 
 def parse_ride_file(content: bytes, filename: str = "") -> ParsedRide:
@@ -118,6 +142,7 @@ def _assemble(kind: str, samples: list[_Sample], summary: dict) -> ParsedRide:
 
     points: list[tuple[float, float]] = []
     offsets: list[int] = []
+    extras: dict[str, list[float | None]] = {key: [] for key in EXTRA_STREAMS}
     for s in samples:
         if s.lat is None or s.lon is None:
             continue
@@ -127,6 +152,8 @@ def _assemble(kind: str, samples: list[_Sample], summary: dict) -> ParsedRide:
             continue
         points.append((s.lat, s.lon))
         offsets.append(max(0, int(round((s.time - start).total_seconds()))))
+        for key, attr in EXTRA_STREAMS.items():
+            extras[key].append(_plausible(attr, getattr(s, attr)))
     if len(points) > MAX_POINTS:
         raise RideFileError(
             "Die Datei enthält zu viele Punkte.", code="too_many_points"
@@ -148,7 +175,27 @@ def _assemble(kind: str, samples: list[_Sample], summary: dict) -> ParsedRide:
         name=(summary.get("name") or "").strip()[:255],
         points=points,
         offsets=offsets,
+        extras={k: v for k, v in extras.items() if any(x is not None for x in v)},
     )
+
+
+#: Was außerhalb liegt, ist ein Messfehler oder ein Ausreißer der Datei, kein Wert.
+_RANGES = {
+    "alt": (-500.0, 9000.0),
+    "power": (0.0, 2500.0),
+    "speed": (0.0, 40.0),
+    "distance": (0.0, 2_000_000.0),
+    "temp": (-50.0, 60.0),
+}
+
+
+def _plausible(attr: str, value) -> float | None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    if math.isnan(value):
+        return None
+    low, high = _RANGES[attr]
+    return float(value) if low <= value <= high else None
 
 
 def _path_length(points: list[tuple[float, float]]) -> float:
@@ -219,6 +266,13 @@ def _iter(node, name: str):
     return (n for n in node.iter() if _local(n.tag) == name)
 
 
+def _descendant_text(node, names: tuple[str, ...]) -> str | None:
+    for n in node.iter():
+        if n is not node and _local(n.tag) in names and n.text:
+            return n.text
+    return None
+
+
 def _parse_gpx(content: bytes):
     root = _xml_root(content)
     samples = []
@@ -228,6 +282,12 @@ def _parse_gpx(content: bytes):
                 time=_parse_time(_child_text(pt, "time")),
                 lat=_float(pt.get("lat")),
                 lon=_float(pt.get("lon")),
+                alt=_float(_child_text(pt, "ele")),
+                # Leistung und Temperatur stehen je nach Gerät unter verschiedenen
+                # Namensräumen in <extensions> (gpxtpx, pwr, eigene): der lokale Name zählt.
+                power=_float(_descendant_text(pt, ("power", "PowerInWatts", "Watts"))),
+                speed=_float(_descendant_text(pt, ("speed",))),
+                temp=_float(_descendant_text(pt, ("atemp", "temp"))),
             )
         )
         if len(samples) > MAX_POINTS:
@@ -269,6 +329,9 @@ def _parse_tcx(content: bytes):
                     else None
                 ),
                 distance=_float(_child_text(tp, "DistanceMeters")),
+                alt=_float(_child_text(tp, "AltitudeMeters")),
+                power=_float(_descendant_text(tp, ("Watts",))),
+                speed=_float(_descendant_text(tp, ("Speed",))),
             )
         )
         if len(samples) > MAX_POINTS:
@@ -354,9 +417,15 @@ def _fit_record(frame) -> _Sample | None:
         return None
     lat = _fit_value(frame, "position_lat")
     lon = _fit_value(frame, "position_long")
+    alt = _fit_value(frame, "enhanced_altitude")
+    speed = _fit_value(frame, "enhanced_speed")
     return _Sample(
         time=time,
         lat=lat * SEMICIRCLE_TO_DEG if isinstance(lat, (int, float)) else None,
         lon=lon * SEMICIRCLE_TO_DEG if isinstance(lon, (int, float)) else None,
         distance=_fit_value(frame, "distance"),
+        alt=alt if alt is not None else _fit_value(frame, "altitude"),
+        power=_fit_value(frame, "power"),
+        speed=speed if speed is not None else _fit_value(frame, "speed"),
+        temp=_fit_value(frame, "temperature"),
     )

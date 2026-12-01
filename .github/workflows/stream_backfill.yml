@@ -1,0 +1,96 @@
+name: Stream Backfill
+
+# Manuell ausloesbarer Lauf von `backfill_ride_streams` auf dem Server: holt Hoehe,
+# Leistung, Tempo, Distanz und Temperatur fuer Fahrten von vor diesen Feldern
+# (Aero-Auswertung, app_dashboard/api/aero.py). Datei- und Radcomputer-Fahrten werden aus
+# der gespeicherten Originaldatei gelesen, Strava-Fahrten neu abgefragt (Pause wegen der
+# Strava-Limits: 100 Aufrufe je 15 min, 1000 am Tag). Gibt nur Fahrt-Ids aus.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run zeigt nur die Fahrten; apply schreibt in die DB"
+        required: true
+        default: dry-run
+        type: choice
+        options:
+          - dry-run
+          - apply
+      source:
+        description: "file = nur aus Dateien (kein Aufruf nach aussen), strava, all"
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - file
+          - strava
+      limit:
+        description: "Hoechstens so viele Fahrten (leer = alle; Strava-Tageslimit beachten)"
+        required: false
+        default: "800"
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    # Strava-Fahrten mit 10 s Pause: 800 Fahrten sind gut zwei Stunden.
+    timeout-minutes: 300
+    steps:
+      - name: Setup SSH key
+        env:
+          SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          HOST: ${{ secrets.SERVER_IP }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Run backfill_ride_streams
+        env:
+          HOST: ${{ secrets.SERVER_IP }}
+          DEPLOY_USER: ${{ secrets.SERVER_USER }}
+          MODE: ${{ inputs.mode }}
+          SOURCE: ${{ inputs.source }}
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          set -uo pipefail
+
+          # Das Flag wird lokal bestimmt und als Argument uebergeben, damit im
+          # Remote-Skript nichts interpoliert werden muss.
+          ARGS=""
+          if [ "$MODE" != "apply" ]; then ARGS="--dry-run"; fi
+          if [ "$SOURCE" != "all" ]; then ARGS="$ARGS --source $SOURCE"; fi
+          case "$LIMIT" in ''|*[!0-9]*) ;; *) ARGS="$ARGS --limit $LIMIT" ;; esac
+          echo "Argumente: ${ARGS:-<keine>}"
+
+          cat > /tmp/remote_backfill.sh <<'REMOTE'
+          set -e
+          ARGS="${1:-}"
+
+          cd /home/marc/projects/kudo_care/kudos_care_backend
+          set -a && source .env && set +a
+          source venv/bin/activate
+
+          echo "=== backfill_ride_streams $ARGS ==="
+          # ARGS enthaelt nur feste Optionen und Ziffern (oben geprueft).
+          # shellcheck disable=SC2086
+          python manage.py backfill_ride_streams $ARGS
+          REMOTE
+
+          # Einmaliger Retry analog zum Deploy: sshd weist per PerSourcePenalties
+          # kurzzeitig ab ("Not allowed at this time"), eine Penalty haelt ~15s.
+          for attempt in 1 2 3; do
+            if ssh -i "$HOME/.ssh/id_deploy" -o ConnectTimeout=15 -o BatchMode=yes \
+                 -o ServerAliveInterval=30 -o ServerAliveCountMax=240 \
+                 "$DEPLOY_USER@$HOST" "bash -s -- '$ARGS'" < /tmp/remote_backfill.sh; then
+              echo "Backfill erfolgreich (Versuch $attempt)"
+              exit 0
+            fi
+            echo "Versuch $attempt fehlgeschlagen, warte 30s"
+            sleep 30
+          done
+          echo "Backfill nach 3 Versuchen fehlgeschlagen"
+          exit 1

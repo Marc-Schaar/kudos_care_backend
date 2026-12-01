@@ -31,9 +31,40 @@ class RadcomputerSettingsSerializer(serializers.ModelSerializer):
             "bell_button",
             "map_style",
             "data_pages",
+            "aero_positions",
             "updated_at",
         ]
         read_only_fields = ["updated_at"]
+
+    def validate_aero_positions(self, value: object) -> list[dict]:
+        """
+        Höchstens vier Positionen aus den festen Vorgaben, jede einmal, Namen frei.
+        Die erste ist die Grundposition, gegen die verglichen wird.
+        """
+        from app_dashboard.api.aero import (
+            MAX_POSITION_NAME,
+            MAX_POSITIONS,
+            POSITION_NAMES,
+        )
+
+        if not isinstance(value, list):
+            raise serializers.ValidationError("Erwartet eine Liste von Positionen.")
+        if len(value) > MAX_POSITIONS:
+            raise serializers.ValidationError(f"Höchstens {MAX_POSITIONS} Positionen.")
+        seen = set()
+        out = []
+        for item in value:
+            key = item.get("key") if isinstance(item, dict) else None
+            if key not in POSITION_NAMES or key in seen:
+                raise serializers.ValidationError("Unbekannte oder doppelte Position.")
+            name = (item.get("name") or POSITION_NAMES[key]).strip()
+            if len(name) > MAX_POSITION_NAME:
+                raise serializers.ValidationError(
+                    f"Namen höchstens {MAX_POSITION_NAME} Zeichen."
+                )
+            seen.add(key)
+            out.append({"key": key, "name": name})
+        return out
 
     def validate_data_pages(self, value: object) -> list[dict]:
         """

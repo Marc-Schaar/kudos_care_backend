@@ -72,6 +72,11 @@ def _send_component_warning_digest(profile, bike=None) -> bool:
     )
     if sent:
         for warning in warnings:
+            if "interval" in warning:
+                interval = warning["interval"]
+                interval.last_warn_notified_status = warning["due"]["status"]
+                interval.save(update_fields=["last_warn_notified_status"])
+                continue
             component = warning["component"]
             component.last_warn_notified_status = warning["wear"]["warn_status_overall"]
             component.save(update_fields=["last_warn_notified_status"])

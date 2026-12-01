@@ -110,6 +110,13 @@ class Ride(models.Model):
         blank=True,
         help_text="Zeitpunkt der letzten Generierung von wear_impact_summary.",
     )
+    # Sitzpositionen während der Fahrt, aus der Positionstaste des Radcomputers oder
+    # nachträglich zugeordnet: [{"t": Sekunden ab Start, "key": "drops", "name": ...}].
+    # Geht nicht zu Strava (dort wären es Runden). Siehe api/aero.py.
+    aero_positions = models.JSONField(default=list, blank=True)
+    # Ergebnis von api/aero.py::analyse_ride(), zwischengespeichert. `aero_result["key"]`
+    # beschreibt die Eingaben (Version, Masse, Marken); ändert sich eine, wird neu gerechnet.
+    aero_result = models.JSONField(null=True, blank=True)
     athlete = models.ForeignKey(
         Profile,
         on_delete=models.CASCADE,
@@ -156,6 +163,13 @@ class RideStream(models.Model):
     latlngs = models.JSONField()
     time_series = models.JSONField()
     avg_headwind = models.FloatField(null=True, blank=True)
+    # Rohdaten für die Aero-Auswertung, je Punkt wie `latlngs` (Stravas Stream-Namen).
+    # NULL = nicht aufgezeichnet bzw. Fahrt von vor diesen Feldern (backfill_ride_streams).
+    altitude = models.JSONField(null=True, blank=True)
+    watts = models.JSONField(null=True, blank=True)
+    velocity = models.JSONField(null=True, blank=True)
+    distance = models.JSONField(null=True, blank=True)
+    temp = models.JSONField(null=True, blank=True)
 
     if TYPE_CHECKING:
         id: int

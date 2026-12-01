@@ -179,6 +179,22 @@ def _segment_values(hour_epochs: list[float], hourly: dict, mid_epoch: float) ->
     }
 
 
+def hour_epochs(hourly: dict) -> list[float]:
+    """Öffentlich für `aero.py`: einmal rechnen, für viele `weather_at()` nutzen."""
+    return _hour_epochs(hourly)
+
+
+def weather_at(hourly: dict, epoch: float, epochs: list[float] | None = None) -> dict:
+    """
+    Wind (Richtung zirkulär), Regen und Temperatur auf einen Zeitpunkt interpoliert —
+    dieselbe Rechnung wie für die Kartenabschnitte, damit die Aero-Auswertung mit genau
+    dem Wind rechnet, den die Karte zeigt.
+    """
+    return _segment_values(
+        epochs if epochs is not None else _hour_epochs(hourly), hourly, epoch
+    )
+
+
 def build_wind_segments(
     latlngs: list,
     times: list,

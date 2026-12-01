@@ -11,6 +11,7 @@ from rest_framework.test import APITestCase
 from app_auth.testing import make_profile
 from app_dashboard.api.services import predict_next_ride_date, predict_next_ride_km
 from app_dashboard.models import Ride
+from app_maintenance.api import lifecycle
 from app_maintenance.models import (
     Bike,
     BikeType,
@@ -18,6 +19,7 @@ from app_maintenance.models import (
     ComponentCategory,
     ComponentSlot,
     ComponentTemplate,
+    MaintenanceInterval,
 )
 from app_notifications.services import html_to_plaintext, send_templated_email
 from app_notifications.tasks import (
@@ -152,6 +154,19 @@ class ComponentWarningDigestTestsBase(APITestCase):
             username="warn-athlete", password="pw", email="warn@example.com"
         )
         self.profile = _make_profile(self.user, strava_athlete_id=80003)
+        self._ride_id_counter = itertools.count(91000)
+
+    def _add_ride_history(self, bike, gap_days=7, count=5, last_ride_days_ago=6):
+        now = timezone.now()
+        for i in range(count):
+            Ride.objects.create(
+                strava_id=next(self._ride_id_counter),
+                name="Fahrt",
+                distance=20000,
+                start_date=now - timedelta(days=last_ride_days_ago + i * gap_days),
+                athlete=self.profile,
+                bike=bike,
+            )
 
     def _make_bike(self, strava_bike_id):
         return Bike.objects.create(
@@ -270,22 +285,6 @@ class CheckComponentWarningsForBikeTests(ComponentWarningDigestTestsBase):
 
 
 class CheckBikeUnsafePredictionsTests(ComponentWarningDigestTestsBase):
-    def setUp(self):
-        super().setUp()
-        self._ride_id_counter = itertools.count(91000)
-
-    def _add_ride_history(self, bike, gap_days=7, count=5, last_ride_days_ago=6):
-        now = timezone.now()
-        for i in range(count):
-            Ride.objects.create(
-                strava_id=next(self._ride_id_counter),
-                name="Fahrt",
-                distance=20000,
-                start_date=now - timedelta(days=last_ride_days_ago + i * gap_days),
-                athlete=self.profile,
-                bike=bike,
-            )
-
     def test_sends_when_projected_critical_but_not_today(self):
         bike = self._make_bike("up1")
         self._add_ride_history(bike)  # predicted date = heute + 1
@@ -357,6 +356,90 @@ class CheckBikeUnsafePredictionsTests(ComponentWarningDigestTestsBase):
         check_bike_unsafe_predictions()
 
         self.assertEqual(len(mail.outbox), 0)
+
+
+class IntervalNotificationTests(ComponentWarningDigestTestsBase):
+    """
+    Pflege-Intervalle („Kette ölen“, „Bremsflüssigkeit“) gehören in dieselben Mails wie
+    Teile. Bis Dezember 2026 prüften beide Mails nur montierte Teile, ein überfälliges
+    Intervall löste nie eine Mail aus.
+    """
+
+    def _make_interval(self, bike, done_days_ago, interval_days=30, label="Kette ölen"):
+        return MaintenanceInterval.objects.create(
+            bike=bike,
+            label=label,
+            interval_days=interval_days,
+            last_done_at=date.today() - timedelta(days=done_days_ago),
+        )
+
+    def test_overdue_interval_triggers_warning_mail(self):
+        bike = self._make_bike("iv1")
+        interval = self._make_interval(bike, done_days_ago=60)
+
+        check_component_warnings()
+
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("Kette ölen", mail.outbox[0].subject)
+        self.assertIn("60 von 30 Tagen", mail.outbox[0].body)
+        interval.refresh_from_db()
+        self.assertEqual(interval.last_warn_notified_status, "critical")
+
+        check_component_warnings()
+        self.assertEqual(len(mail.outbox), 1)  # Dedupe wie bei Teilen
+
+    def test_done_resets_dedupe_for_the_next_cycle(self):
+        bike = self._make_bike("iv2")
+        interval = self._make_interval(bike, done_days_ago=60)
+        check_component_warnings()
+
+        lifecycle.log_interval_done(interval)
+
+        interval.refresh_from_db()
+        self.assertEqual(interval.last_warn_notified_status, "")
+
+    def test_interval_without_due_date_stays_quiet(self):
+        """Nie erledigt und ohne km-Grenze: kein Stand, also keine Mail (Status unknown)."""
+        bike = self._make_bike("iv3")
+        MaintenanceInterval.objects.create(
+            bike=bike, label="Bremsflüssigkeit", interval_days=730
+        )
+
+        check_component_warnings()
+
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_prediction_includes_interval_becoming_due(self):
+        bike = self._make_bike("iv4")
+        self._add_ride_history(bike)  # nächste Fahrt morgen
+        # Heute 29/30 (warn), morgen 30/30 (critical).
+        self._make_interval(bike, done_days_ago=29)
+
+        check_bike_unsafe_predictions()
+
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("Kette ölen", mail.outbox[0].body)
+
+    def test_one_critical_part_does_not_silence_the_bike(self):
+        """
+        Früher fiel das ganze Rad aus der Vorhersage, sobald ein Teil schon kritisch war.
+        Ein liegengelassenes Teil schaltete sie so dauerhaft ab.
+        """
+        bike = self._make_bike("iv5")
+        self._add_ride_history(bike)
+        self._make_overdue_component(
+            bike, warn_days=6, installed_days_ago=100, name="Reifen"
+        )
+        self._make_overdue_component(
+            bike, warn_days=6, installed_days_ago=5, name="Kette"
+        )
+
+        check_bike_unsafe_predictions()
+
+        self.assertEqual(len(mail.outbox), 1)
+        body = mail.outbox[0].body
+        self.assertIn("Kette", body)
+        self.assertNotIn("Reifen", body)  # meldet die Warn-Mail
 
 
 class SendWelcomeEmailTaskTests(APITestCase):

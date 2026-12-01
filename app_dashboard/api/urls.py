@@ -1,6 +1,8 @@
 from django.urls import path
 
 from .views import (
+    ActivityAeroHistoryView,
+    ActivityAeroView,
     ActivityDetailView,
     ActivityImportView,
     ActivityListView,
@@ -26,7 +28,17 @@ urlpatterns = [
     path("activities/", ActivityListView.as_view(), name="activity-list"),
     path("activities/import/", ActivityImportView.as_view(), name="activity-import"),
     path("activities/manual/", ActivityManualView.as_view(), name="activity-manual"),
+    path(
+        "activities/aero-history/",
+        ActivityAeroHistoryView.as_view(),
+        name="activity-aero-history",
+    ),
     path("activities/<int:id>/", ActivityDetailView.as_view(), name="activity-detail"),
+    path(
+        "activities/<int:id>/aero/",
+        ActivityAeroView.as_view(),
+        name="activity-aero",
+    ),
     path(
         "activities/<int:id>/strava-upload/",
         ActivityStravaUploadView.as_view(),
