@@ -864,7 +864,16 @@ in `localStorage` (`StravaService.setLoggedInUser`/`displayNameStorageKey`), nic
 (kommagetrennt). Strava ersetzt sie bei jeder Anmeldung: Ein normaler Kudos-Login nach dem
 Freischalten im Radcomputer nimmt `activity:write` also wieder weg. Profile von vor dem
 Feld haben `""`. `GET /api/strava/me/` liefert daraus `can_upload`/`private_routes`.
-**Nur Session-Cookie-Auth**, kein JWT. `CsrfExemptSessionAuthentication`
+**Store-App** (Capacitor, `app_auth/app_session.py`): dieselbe Django-Session, aber im
+Header statt im Cookie — die App läuft auf `https://localhost`, Cookies zur API-Domain gingen
+dort nicht durch. Anfrage mit `X-Kudos-Client: app` → Session aus `X-Kudos-Session`, kein
+Cookie; jede Antwort trägt den aktuellen Schlüssel in `X-Kudos-Session` (wechselt beim
+Login, leer = abgemeldet), die App übernimmt ihn. `AppSessionMiddleware` ersetzt Djangos
+`SessionMiddleware`, `AppSessionAuthentication` ist der DRF-Standard und prüft CSRF nur
+für Cookie-Sessions (ein Header wird nie automatisch mitgeschickt). Alles an der Session
+(`mark_email_login`, Logout, Ablauf) gilt unverändert. Für die App muss `https://localhost`
+in `CORS_ALLOWED_ORIGINS`.
+**Nur Session-Auth**, kein JWT. `CsrfExemptSessionAuthentication`
 (`app_auth/mixins.py`) nur auf den Anmelde-Endpoints und Logout. Jede View setzt `permission_classes` explizit.
 
 ### Dev-Mock ohne echten Strava-Login

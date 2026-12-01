@@ -151,7 +151,11 @@ CORS_ALLOW_HEADERS = [
     "user-agent",
     "x-csrftoken",
     "x-requested-with",
+    "x-kudos-client",
+    "x-kudos-session",
 ]
+# Die Store-App liest ihren Sitzungsschlüssel aus der Antwort (app_auth/app_session.py).
+CORS_EXPOSE_HEADERS = ["x-kudos-session"]
 
 # Application definition
 
@@ -176,7 +180,9 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
-    "django.contrib.sessions.middleware.SessionMiddleware",
+    # Wie Djangos SessionMiddleware, zusätzlich die Session der Store-App im Header
+    # (app_auth/app_session.py).
+    "app_auth.app_session.AppSessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -262,7 +268,8 @@ RIDE_FILES_ROOT = os.getenv("RIDE_FILES_ROOT", os.path.join(BASE_DIR, "ride_file
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework.authentication.SessionAuthentication",
+        # Wie SessionAuthentication; Sessions aus dem App-Header ohne CSRF-Prüfung.
+        "app_auth.app_session.AppSessionAuthentication",
     ],
     # Nur die Anmelde-Endpoints drosseln (ScopedRateThrottle je View, siehe
     # app_auth/api/account_views.py): Passwort-Raten und Mail-Bombing über
