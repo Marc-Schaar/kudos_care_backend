@@ -117,6 +117,10 @@ class Ride(models.Model):
     # Ergebnis von api/aero.py::analyse_ride(), zwischengespeichert. `aero_result["key"]`
     # beschreibt die Eingaben (Version, Masse, Marken); ändert sich eine, wird neu gerechnet.
     aero_result = models.JSONField(null=True, blank=True)
+    # Aufzeichnungsgerät laut Strava („Garmin Edge 530“). Stravas API Policy §4.4
+    # verlangt, Daten von Garmin-Geräten als solche zu kennzeichnen. Nur die
+    # Detail-Abfrage (Webhook) liefert es; der Voll-Sync liest die Listenansicht.
+    device_name = models.CharField(max_length=120, blank=True, default="")
     athlete = models.ForeignKey(
         Profile,
         on_delete=models.CASCADE,

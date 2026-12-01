@@ -114,9 +114,25 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `ai_consent_required`; `wear-impact` gibt stattdessen die Zahlen mit
   `ai_consent_required: true`. **Die Prüfung gehört direkt vor den Anbieter-Aufruf**, Gecachtes
   bleibt lesbar. Neue KI-Endpoints brauchen dieselbe Prüfung, Tests die Einwilligung im Setup.
-  Offen aus derselben Durchsicht: kein Datenexport (Art. 20), und die GPS-Tracks in
-  `Ride.track`/`RideStream.latlngs` sind ein deutlich sensiblerer Datensatz als jede
-  Adresse.
+  **Keine KI auf Strava-Daten** (`app_dashboard/api/strava_policy.py`): Stravas API Policy
+  (ab 1. Juni 2026, §5.3) verbietet Strava-Daten „directly or indirectly“ im Betrieb einer
+  KI, ausdrücklich auch im Kontextfenster und für alles daraus Abgeleitete — eine
+  Einwilligung ändert daran nichts. Strava-Daten = Fahrten mit `source=strava`; eine im
+  Radcomputer aufgezeichnete und danach hochgeladene Fahrt zählt nicht dazu. Fahrt-
+  Zusammenfassung → 403 `strava_data_no_ai`, `wear-impact` → Zahlen mit
+  `strava_data: true`; Wetter-Erklärung, Prüfanleitung und Zustandsbericht prüfen, ob eine
+  Strava-Fahrt in den Nutzungszeiträumen der Teile liegt (eine vor dem Einbau zählt nicht).
+  **Diese Prüfung steht vor dem Cache**, anders als die Einwilligung: ein gespeicherter
+  Text dazu ist selbst abgeleitete Strava-Daten. Migration `app_maintenance/0033` hat die
+  vorhandenen gelöscht. Neue KI-Endpoints brauchen diese Prüfung ebenso. Kudo (Rad-Assistent)
+  bekommt nur Hersteller/Modell aus der Eingabe und den Radtyp, keine Strava-Daten.
+  **Datenexport** (Art. 20): `GET /api/auth/export/` (`app_auth/export.py`), gestreamtes
+  JSON mit Konto, Rädern, Teilen, Zeiträumen, Wartung, Radcomputer-Einstellungen, Orten
+  (entschlüsselt) und allen Fahrten samt Strecke und Rohdaten. Zeilen entstehen generisch
+  aus den Model-Feldern, was nie hinein darf, steht in `NEVER_EXPORTED` (Tokens, Passwort,
+  Dateipfad, Geheimtext). Drosselung `data_export` (`THROTTLE_DATA_EXPORT`, 10/h).
+  Offen: die GPS-Tracks in `Ride.track`/`RideStream.latlngs` sind ein deutlich
+  sensiblerer Datensatz als jede Adresse.
   `api/utils.py` hat
   `get_valid_access_token()`/`strava_get()`/`strava_request()` als geteilten
   Strava-HTTP-Helper mit Token-Refresh + 401-Retry — von anderen Apps wiederverwendet. Sie
@@ -194,6 +210,14 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `MaintenanceInterval.carried_km` (km seit der letzten Erledigung, gebunden an
   `carried_km_baseline`; eine neue Erledigung zählt ohne Übertrag). Ein Webhook-`delete` auf
   eine eigene Fahrt entknüpft sie nur.
+  **Auf Strava gelöscht** (`api/strava_deleted.py::forget_strava_activity()`): Strava-Fahrten
+  weg, eigene entknüpft, Räder neu gerechnet. Policy §6.3 verlangt das binnen 48 h, §6.2
+  sofort, wenn Strava eine Aktivität nicht mehr liefert. Regelweg ist der Webhook; der
+  Stream-Backfill nimmt dieselbe Funktion, wenn Streams **und** die Aktivität selbst 404
+  liefern. Der Voll-Sync löscht nichts (er liest nur die Liste).
+  `Ride.device_name` = Aufzeichnungsgerät laut Strava, für die Garmin-Kennzeichnung
+  (Policy §4.4); nur die Detail-Abfrage (Webhook) liefert es, ein späterer Listen-Sync
+  überschreibt es nicht.
   `api/services.py`: `StravaSyncService` (Bikes + paginierte Activities),
   `StravaImportService.sync_activity_to_db` (**nur Radfahrten**: `is_cycling_activity()`
   prüft `sport_type` bzw. `type` gegen `CYCLING_SPORT_TYPES`, Lauf/Schwimmen/... werden
@@ -768,7 +792,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   bewusst auf oberster Ebene statt unter `api/` (siehe Celery-Autodiscover-Hinweis unten).
 - **`app_strava_webhook`** — Strava-Push-Webhook, Endpoint **außerhalb** von `/api/`:
   `/strava/webhook/`. `GET` = Subscription-Challenge, `POST` → Celery-Task
-  `process_strava_webhook` (max_retries=3): `delete` löscht `Ride`, `create` importiert via
+  `process_strava_webhook` (max_retries=3): `delete` → `forget_strava_activity()`, `create` importiert via
   `StravaImportService`. Management-Command `resync_strava_activities.py` für manuelles
   Re-Enqueue fehlgeschlagener Imports.
 - **`app_radcomputer`** — Backend für den Radcomputer im Frontend (Fahrt aufzeichnen am
@@ -865,17 +889,9 @@ die DB-Engine.
 
 ## Bekannte Lücken / Quirks (Stand: siehe Git-History für Aktualität)
 
-- Der Strava-Push-Webhook lief in Produktion nie: `settings.STRAVA_VERIFY_TOKEN` war
-  nirgends definiert → `GET /strava/webhook/` (Strava-Verify-Callback beim Anlegen der
-  Subscription) crashte mit `AttributeError`, seitdem existierte nie eine funktionierende
-  Subscription (0 `process_strava_webhook`-Tasks in den Celery-Logs). Setting ist inzwischen
-  in `settings.py`/`.env` ergänzt (siehe Env Vars unten). Zusätzlich meldet Strava's
-  `GET /api/v3/push_subscriptions` aktuell `403 Application Status: Inactive` — die
-  Strava-App selbst ist auf strava.com/settings/api als inaktiv markiert, unabhängig vom
-  Server. Muss dort reaktiviert werden, bevor die Subscription per API angelegt werden kann.
-  Vermutlich scheitern bis dahin auch die Uploads selbst erfasster Fahrten (`StravaUpload`
-  bleibt dann `failed`); der Abgleich hängt nicht am Webhook (Sync und Upload-Task
-  verknüpfen selbst).
+- Der Strava-Push-Webhook läuft in Produktion (Subscription angelegt, Strava-App aktiv).
+  Früher crashte die Subscription-Challenge, weil `STRAVA_VERIFY_TOKEN` fehlte; das Setting
+  ist Pflicht, sonst lässt sich keine Subscription anlegen (siehe Env Vars unten).
 - Migrationen, die von `app_dashboard` abhängen, nie mit `("app_dashboard", "__latest__")`:
   `app_maintenance/0025` tat das und bildete mit der ersten neuen Dashboard-Migration einen
   Zyklus (inzwischen auf `0009` gepinnt). `app_auth/0011` (Umbenennung) hängt bewusst vom
@@ -922,8 +938,8 @@ gespeicherten Orte unlesbar — gehört ins Backup der `.env`), `EMAIL_BACKEND` 
 `EMAIL_HOST` (Default `smtp-relay.brevo.com`), `EMAIL_PORT` (Default `587`),
 `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` (Default `True`),
 `DEFAULT_FROM_EMAIL` (Default = `EMAIL_HOST_USER`), `EMAIL_TIMEOUT` (Default `10` s; Konto-Mails
-gehen synchron im Request raus), `THROTTLE_AUTH_LOGIN`/`THROTTLE_AUTH_EMAIL` (Default
-`10/min`/`5/min`), `RIDE_FILES_ROOT` (Default `<BASE_DIR>/ride_files`; die Originaldateien
+gehen synchron im Request raus), `THROTTLE_AUTH_LOGIN`/`THROTTLE_AUTH_EMAIL`/`THROTTLE_DATA_EXPORT` (Default
+`10/min`/`5/min`/`10/hour`), `RIDE_FILES_ROOT` (Default `<BASE_DIR>/ride_files`; die Originaldateien
 selbst erfasster Fahrten — **nie in ein ausgeliefertes Verzeichnis legen**, gehört ins
 Backup), `FRONTEND_URL` (Basis für die Links in E-Mails; **ohne `DEBUG` Pflicht** — fehlt der Wert, bricht der Start mit `ImproperlyConfigured` ab. Vorher griff still `http://localhost:3000`, wodurch **jede Produktions-Mail auf den Rechner des Empfängers verlinkte**; aufgefallen ist das erst an echten Mails. Dev-Default ist jetzt `http://localhost:4200`, wo `ng serve` läuft), `MAINTENANCE_EMAIL_CHECK_HOUR` (Default `7`, Stunde der
 täglichen `app_notifications`-Checks). Die AI-Keys werden nur für die optionale
@@ -1160,7 +1176,15 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   fehlgeschlagener Versand loggt die Athleten-Id statt der Adresse),
   `AccountDeletionTests` (Bestätigung ist Pflicht, Löschen entfernt User, Profil, Bikes,
   Rides und Komponenten, Session ist danach weg, fremde Athleten bleiben unberührt).
-  Keine Tests für `app_strava_webhook`.
+  `app_auth/test_export.py`: Datenexport enthält alles vom Konto (Fahrten mit Strecke und
+  Stream, entschlüsselte Orte), keine Tokens/Geheimtexte und nichts von anderen Konten.
+  `app_dashboard/test_strava_policy.py`: keine KI-Texte zu Strava-Fahrten (auch nicht aus
+  dem Cache), wohl aber zu hochgeladenen Radcomputer-Fahrten; Teile/Rad nur blockiert, wenn
+  eine Strava-Fahrt in ihren Zeiträumen liegt; Migration `0033` löscht nur Betroffenes.
+  `app_dashboard/test_strava_deleted.py`: auf Strava Gelöschtes wird entfernt bzw.
+  entknüpft, der Backfill löscht nur bei 404 auf Streams **und** Aktivität.
+  Keine eigenen Tests für `app_strava_webhook` (der `delete`-Pfad läuft über
+  `forget_strava_activity()`, `create` über `test_strava_roundtrip.py`).
 - `app_radcomputer/tests.py`: Upload/Routen/Token-Refresh, Einstellungen, Orte (verschlüsselt),
   Wind; `RadcomputerLayoutSettingsTests` (Kartenstil, `data_pages` nur nach Form geprüft,
   unbekannte Feldschlüssel erlaubt) und `ActivityCompleteTests` (Tags per PUT, sofortiger

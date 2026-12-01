@@ -10,6 +10,7 @@ from .account_views import (
 )
 from .views import (
     CurrentUserView,
+    DataExportView,
     LogoutView,
     StravaAuthCallbackView,
     StravaConnectView,
@@ -24,6 +25,7 @@ urlpatterns = [
     ),
     path("auth/login/", PasswordLoginView.as_view(), name="auth-login"),
     path("auth/password/", PasswordView.as_view(), name="auth-password"),
+    path("auth/export/", DataExportView.as_view(), name="auth-export"),
     path("auth/verify-email/", VerifyEmailView.as_view(), name="auth-verify-email"),
     path("strava/auth/", StravaAuthCallbackView.as_view(), name="strava-auth"),
     path("strava/connect/", StravaConnectView.as_view(), name="strava-connect"),

@@ -512,3 +512,23 @@ class DisconnectTests(StravaTestCase):
         self.assertEqual(res.data["strava_rides"], 1)
         self.assertTrue(StravaConnection.objects.filter(profile=self.profile).exists())
         revoke.assert_not_called()
+
+
+class DeviceNameTests(StravaTestCase):
+    """Garmin-Daten müssen als solche erkennbar sein (Strava API Policy §4.4)."""
+
+    @patch(
+        "app_dashboard.api.services.StravaStreamService.fetch_activity_streams",
+        return_value=None,
+    )
+    def test_device_from_the_detail_view_is_kept_by_a_later_list_sync(self, _):
+        StravaImportService.sync_activity_to_db(
+            self.activity(device_name="Garmin Edge 530"), self.profile
+        )
+        StravaImportService.sync_activity_to_db(self.activity(), self.profile)
+
+        ride = Ride.objects.get(strava_id=555)
+        self.assertEqual(ride.device_name, "Garmin Edge 530")
+        self.client.force_authenticate(self.profile.user)
+        detail = self.client.get(f"/api/activities/{ride.pk}/")
+        self.assertEqual(detail.data["device_name"], "Garmin Edge 530")

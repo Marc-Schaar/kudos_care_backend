@@ -42,6 +42,7 @@ class RideSerializer(serializers.ModelSerializer[Ride]):
             "id",
             "strava_id",
             "source",
+            "device_name",
             "name",
             "distance",
             "start_date",
