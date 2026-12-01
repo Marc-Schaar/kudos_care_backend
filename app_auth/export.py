@@ -151,6 +151,7 @@ def account_data(profile: Profile) -> dict[str, Any]:
             _row(radcomputer, skip=("profile",)) if radcomputer is not None else None
         ),
         "saved_places": _places(profile),
+        "pro_entitlements": _rows(profile.entitlements.all(), skip=("profile",)),
     }
 
 

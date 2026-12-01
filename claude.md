@@ -831,6 +831,35 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Eindeutigkeit stellt die View her; `__str__` und Logs nennen nur die Id, nicht
   entschlüsselbare Einträge werden übersprungen und geloggt statt die Liste zu sprengen.
   Kein Admin für beide.
+- **`app_billing`** — Kudos Pro (Plan: `kudos_care_frontend/docs/plan-monetarisierung.md`).
+  `Entitlement` je Profil: `source` (`web`|`apple`|`google`|`grant`), `status`,
+  `expires_at` (leer = unbefristet), `external_id` (Paddle `sub_…`, eindeutig je Quelle),
+  Kündigungs-/Zahlungs-Links. **`entitlements.py::has_pro(profile)` ist die einzige Frage**,
+  die der Rest stellt; `HasPro` als DRF-Permission, `pro_required_response()` (403
+  `pro_required`). **Solange `BILLING_ENFORCED` aus ist, hat jeder Pro** — die Sperren sind
+  gebaut, greifen aber erst mit dem Verkaufsstart. Gilt `canceled`, solange `expires_at` in
+  der Zukunft liegt (gekündigt = läuft zum Periodenende aus); `paused` zählt nicht.
+  **Gesetzt wird ein Entitlement nur serverseitig**: per Webhook der Kasse oder im Admin
+  (Geschenke), nie vom Client. Web-Kasse ist **Paddle** (Merchant of Record):
+  `POST /api/billing/paddle/webhook/` prüft die HMAC-Signatur (`Paddle-Signature`, höchstens
+  5 min alt), ohne `PADDLE_WEBHOOK_SECRET` wird alles abgelehnt; `paddle.py::
+  apply_subscription_event()` überträgt `subscription.*`, das Profil kommt aus
+  `custom_data.profile_id`, ältere Ereignisse überschreiben keine neueren
+  (`last_event_at`), offene Zahlung behält 7 Tage Pro. `GET /api/billing/status/` liefert
+  Status und Checkout-Konfiguration (öffentlicher Client-Token, Preis-Ids). Die
+  **Kontolöschung kündigt vorher laufende Web-Abos** (`cancel_web_subscriptions()`); klappt
+  das nicht → 502 `subscription_cancel_failed` und das Konto bleibt, statt ein zahlendes Abo
+  zu verwaisen. `manage.py grant_pro --existing [--days 365]` schenkt allen Bestandsprofilen
+  Pro — **zum Verkaufsstart** ausführen, nicht beim Deploy, damit das Jahr ab dann zählt;
+  wiederholbar, `--profile ID` für Einzelne. Einrichtung: `kudos_care_frontend/docs/pro-einrichten.md`.
+  **Was Pro ist** (`HasPro` an der View): `activities/<id>/summary|wear-impact|aero/`,
+  `activities/aero-history/`, `bikes/<id>/next-ride|stats|condition-report/`,
+  `components/<id>/weather-explanation|check-instructions/`, `assemblies/<id>/links/`,
+  ein **zweiter** Laufradsatz derselben Gruppe (im Create, Wechseln zwischen vorhandenen
+  bleibt frei, sonst säße nach dem Abo-Ende ein Satz fest) und die Vorhersage-Mails
+  (`check_bike_unsafe_predictions`). **Nie Pro:** Strava-Funktionen (Policy §5.8),
+  Warn-Mails, Ampel, Datenexport, Kontolöschung. `me/` liefert `pro`, der Export die
+  Entitlements.
 - **`core`** — Projekt-Config: `settings.py`, `urls.py`, `celery.py`.
 
 ## URL-Struktur (`core/urls.py`)
@@ -842,6 +871,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
 "api/"          -> app_dashboard        (/api/strava/sync*, /api/activities/*)
 "api/"          -> app_maintenance      (/api/maintenance/*)
 "api/radcomputer/" -> app_radcomputer  (/api/radcomputer/upload|activities|routes|wind|settings|places/*)
+"api/billing/"  -> app_billing      (/api/billing/status/, /api/billing/paddle/webhook/)
 ```
 
 ## Auth-Flow
@@ -864,7 +894,16 @@ in `localStorage` (`StravaService.setLoggedInUser`/`displayNameStorageKey`), nic
 (kommagetrennt). Strava ersetzt sie bei jeder Anmeldung: Ein normaler Kudos-Login nach dem
 Freischalten im Radcomputer nimmt `activity:write` also wieder weg. Profile von vor dem
 Feld haben `""`. `GET /api/strava/me/` liefert daraus `can_upload`/`private_routes`.
-**Nur Session-Cookie-Auth**, kein JWT. `CsrfExemptSessionAuthentication`
+**Store-App** (Capacitor, `app_auth/app_session.py`): dieselbe Django-Session, aber im
+Header statt im Cookie — die App läuft auf `https://localhost`, Cookies zur API-Domain gingen
+dort nicht durch. Anfrage mit `X-Kudos-Client: app` → Session aus `X-Kudos-Session`, kein
+Cookie; jede Antwort trägt den aktuellen Schlüssel in `X-Kudos-Session` (wechselt beim
+Login, leer = abgemeldet), die App übernimmt ihn. `AppSessionMiddleware` ersetzt Djangos
+`SessionMiddleware`, `AppSessionAuthentication` ist der DRF-Standard und prüft CSRF nur
+für Cookie-Sessions (ein Header wird nie automatisch mitgeschickt). Alles an der Session
+(`mark_email_login`, Logout, Ablauf) gilt unverändert. Für die App muss `https://localhost`
+in `CORS_ALLOWED_ORIGINS`.
+**Nur Session-Auth**, kein JWT. `CsrfExemptSessionAuthentication`
 (`app_auth/mixins.py`) nur auf den Anmelde-Endpoints und Logout. Jede View setzt `permission_classes` explizit.
 
 ### Dev-Mock ohne echten Strava-Login
@@ -931,7 +970,10 @@ Anlegen der Push-Subscription, muss zu keinem externen Wert passen),
 `AI_PROVIDER` (`gemini`|`groq`, Default `gemini`), `GEMINI_API_KEY`, `GEMINI_MODEL`,
 `AI_GROUNDING_ENABLED` (Default `False`; `True` nur auf einem Key mit
 Grounding-Kontingent, siehe `app_maintenance` oben),
-`GROQ_API_KEY`, `GROQ_MODEL`, `FIELD_ENCRYPTION_KEYS` (kommagetrennte Fernet-Schlüssel
+`GROQ_API_KEY`, `GROQ_MODEL`, `BILLING_ENFORCED` (Default `False`; erst `True`, wenn Pro
+verkauft wird), `PADDLE_ENV` (`sandbox`|`production`), `PADDLE_CLIENT_TOKEN` (öffentlich, für
+den Browser), `PADDLE_PRICE_MONTHLY`/`PADDLE_PRICE_YEARLY` (Preis-Ids `pri_…`),
+`PADDLE_WEBHOOK_SECRET`, `PADDLE_API_KEY` (Kündigen bei Kontolöschung), `FIELD_ENCRYPTION_KEYS` (kommagetrennte Fernet-Schlüssel
 für `app_radcomputer/crypto.py`, der erste verschlüsselt, alle entschlüsseln → Rotation;
 **ohne `DEBUG` Pflicht**, lokal aus `SECRET_KEY` abgeleitet; geht er verloren, sind die
 gespeicherten Orte unlesbar — gehört ins Backup der `.env`), `EMAIL_BACKEND` (Default Djangos SMTP-Backend),
@@ -1185,6 +1227,11 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   entknüpft, der Backfill löscht nur bei 404 auf Streams **und** Aktivität.
   Keine eigenen Tests für `app_strava_webhook` (der `delete`-Pfad läuft über
   `forget_strava_activity()`, `create` über `test_strava_roundtrip.py`).
+- `app_billing/tests.py`: ohne `BILLING_ENFORCED` hat jeder Pro; gültig/abgelaufen/gekündigt/
+  pausiert; Pro-Endpoints → 403 `pro_required`, freie bleiben frei, erst der zweite
+  Laufradsatz ist Pro; Webhook nur mit gültiger, frischer Signatur, Kündigung zum
+  Periodenende, ältere Ereignisse beleben nichts wieder; Kontolöschung kündigt das Abo bzw.
+  bricht bei Fehlschlag ab; `grant_pro` schenkt ein Jahr, nur einmal; Vorhersage-Mails nur mit Pro.
 - `app_radcomputer/tests.py`: Upload/Routen/Token-Refresh, Einstellungen, Orte (verschlüsselt),
   Wind; `RadcomputerLayoutSettingsTests` (Kartenstil, `data_pages` nur nach Form geprüft,
   unbekannte Feldschlüssel erlaubt) und `ActivityCompleteTests` (Tags per PUT, sofortiger
