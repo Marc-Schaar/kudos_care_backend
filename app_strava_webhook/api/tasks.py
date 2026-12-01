@@ -3,9 +3,8 @@ from celery import shared_task
 from app_auth.api.utils import strava_get
 from app_auth.models import StravaConnection
 from app_dashboard.api.services import StravaImportService
+from app_dashboard.api.strava_deleted import forget_strava_activity
 from app_dashboard.api.strava_disconnect import disconnect_strava
-from app_dashboard.models import Ride, RideSource
-from app_maintenance.api.tasks import recompute_weather_wear_for_bike
 from app_notifications.services import send_disconnect_confirmation
 
 
@@ -34,22 +33,9 @@ def process_strava_webhook(self, data):
         return "Athleten-Update ohne Bedeutung für Kudos Care."
 
     if event_type == "delete":
-        rides = Ride.objects.filter(
-            strava_id=activity_id, athlete__strava__athlete_id=athlete_id
+        deleted_count, unlinked = forget_strava_activity(
+            activity_id, athlete_id=athlete_id
         )
-        bike_ids = set(
-            rides.filter(source=RideSource.STRAVA)
-            .exclude(bike__isnull=True)
-            .values_list("bike_id", flat=True)
-        )
-        # Selbst erfasste Fahrten gehören dem Nutzer, nicht Strava: auf Strava gelöscht
-        # heißt hier nur „nicht mehr verknüpft".
-        unlinked = rides.exclude(source=RideSource.STRAVA).update(strava_id=None)
-        deleted_count, _ = rides.filter(source=RideSource.STRAVA).delete()
-
-        # Die km stimmen von selbst, der Wetter-Verschleiß ist aber gespeichert.
-        for bike_id in bike_ids:
-            recompute_weather_wear_for_bike.delay(bike_id)
 
         if deleted_count > 0:
             return f"Aktivität {activity_id} erfolgreich gelöscht."

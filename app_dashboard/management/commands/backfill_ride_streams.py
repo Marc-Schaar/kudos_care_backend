@@ -7,6 +7,10 @@ an `RideStream` (siehe `api/aero.py`).
 - Strava-Fahrten: Streams neu abgefragt. Strava erlaubt 100 Aufrufe je 15 Minuten und
   1000 am Tag, deshalb `--pause` (Vorgabe 10 s) und `--limit`.
 
+Meldet Strava eine Aktivität als nicht vorhanden (404 auf Streams und Aktivität), ist
+sie dort gelöscht oder nicht mehr freigegeben. Dann wird sie wie beim Webhook entfernt
+(`api/strava_deleted.py`, Stravas API Policy §6.2/§6.3).
+
 Ohne `--all` nur Fahrten, deren Stream noch keine Höhe hat (also von vor diesen Feldern).
 Danach rechnet die Aero-Auswertung beim nächsten Aufruf von selbst neu (Cache-Schlüssel).
 
@@ -19,8 +23,10 @@ import time
 import requests
 from django.core.management.base import BaseCommand
 
+from app_auth.api.utils import strava_get
 from app_dashboard.api.ride_files import RideFileError, parse_ride_file
 from app_dashboard.api.services import StravaStreamService, raw_stream_fields
+from app_dashboard.api.strava_deleted import forget_strava_activity
 from app_dashboard.models import Ride, RideSource, RideStream
 
 
@@ -54,7 +60,7 @@ class Command(BaseCommand):
         if options["limit"]:
             rides = rides[: options["limit"]]
 
-        done = skipped = failed = 0
+        done = skipped = failed = removed = 0
         for ride in rides:
             from_file = ride.source != RideSource.STRAVA and ride.source_file
             if options["dry_run"]:
@@ -66,6 +72,15 @@ class Command(BaseCommand):
                 stream_data = (
                     self._from_file(ride) if from_file else self._from_strava(ride)
                 )
+            except requests.HTTPError as exc:
+                if not from_file and self._gone_at_strava(ride, exc):
+                    forget_strava_activity(ride.strava_id, profile=ride.athlete)
+                    self.stdout.write(f"Fahrt {ride.pk}: bei Strava gelöscht, entfernt")
+                    removed += 1
+                    continue
+                self.stderr.write(f"Fahrt {ride.pk}: {type(exc).__name__}")
+                failed += 1
+                continue
             except (RideFileError, OSError, requests.RequestException) as exc:
                 self.stderr.write(f"Fahrt {ride.pk}: {type(exc).__name__}")
                 failed += 1
@@ -87,8 +102,20 @@ class Command(BaseCommand):
                 time.sleep(options["pause"])
 
         self.stdout.write(
-            f"{done} aktualisiert, {skipped} ohne Stream, {failed} fehlgeschlagen."
+            f"{done} aktualisiert, {skipped} ohne Stream, {removed} bei Strava "
+            f"gelöscht, {failed} fehlgeschlagen."
         )
+
+    def _gone_at_strava(self, ride, exc: requests.HTTPError) -> bool:
+        """Ein 404 auf die Streams allein reicht nicht: erst die Aktivität selbst fragen."""
+        if exc.response is None or exc.response.status_code != 404:
+            return False
+        response = strava_get(
+            ride.athlete,
+            f"https://www.strava.com/api/v3/activities/{ride.strava_id}",
+            timeout=10,
+        )
+        return response.status_code == 404
 
     def _from_file(self, ride):
         with ride.source_file.open("rb") as handle:

@@ -2,12 +2,14 @@ import logging
 
 from django.contrib.auth import login, logout
 from django.db import transaction
+from django.http import StreamingHttpResponse
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from app_auth.account import normalize_email, request_verification
@@ -16,6 +18,7 @@ from app_auth.consent import (
     has_route_weather_consent,
     has_weather_consent,
 )
+from app_auth.export import export_chunks
 from app_auth.mixins import CsrfExemptSessionAuthentication
 from app_auth.models import Profile
 from app_auth.profiles import profile_for, profile_or_none
@@ -344,3 +347,26 @@ class CurrentUserView(APIView):
         # sind breiter zugänglich als die Datenbank.
         logger.info("Konto %s auf Wunsch gelöscht.", profile_id)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class DataExportView(APIView):
+    """
+    GET /api/auth/export/
+
+    Alle Daten des Kontos als JSON-Download (Art. 20 DSGVO), gestreamt — siehe
+    `app_auth/export.py`. Gedrosselt, weil der Export je Fahrt die Rohdaten liest.
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "data_export"
+
+    def get(self, request):
+        profile = profile_for(request)
+        filename = f"kudos-care-export-{timezone.localdate().isoformat()}.json"
+        response = StreamingHttpResponse(
+            export_chunks(profile), content_type="application/json; charset=utf-8"
+        )
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        response["Cache-Control"] = "no-store"
+        return response

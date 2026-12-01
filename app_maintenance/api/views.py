@@ -13,6 +13,11 @@ from rest_framework.views import APIView
 from app_auth.consent import ai_consent_required_response, has_ai_consent
 from app_auth.models import Profile
 from app_auth.profiles import profile_for
+from app_dashboard.api.strava_policy import (
+    component_has_strava_data,
+    components_have_strava_data,
+    strava_data_response,
+)
 from app_maintenance.models import (
     AssemblyStatus,
     Bike,
@@ -509,6 +514,9 @@ class ComponentWeatherExplanationView(AthleteMixin, APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        if component_has_strava_data(component):
+            return strava_data_response()
+
         force_refresh = request.query_params.get("refresh") == "true"
         is_stale = (
             component.weather_wear_explanation_generated_at is None
@@ -576,6 +584,9 @@ class ComponentCheckInstructionsView(AthleteMixin, APIView):
         component = get_object_or_404(
             Component, pk=pk, slot__bike__athlete=self.get_athlete()
         )
+
+        if component_has_strava_data(component):
+            return strava_data_response()
 
         wear = compute_wear(component)
 
@@ -703,10 +714,12 @@ class BikeConditionReportView(AthleteMixin, APIView):
         )
         ledger = RideLedger.for_bike(bike.pk)
         component_summaries = []
+        mounted = []
         for slot in slots:
             comp = slot.mounted_component
             if comp is None:
                 continue
+            mounted.append(comp)
             wear = compute_wear(comp, ledger)
             component_summaries.append(
                 {
@@ -727,6 +740,9 @@ class BikeConditionReportView(AthleteMixin, APIView):
                 },
                 status=status.HTTP_404_NOT_FOUND,
             )
+
+        if components_have_strava_data(bike, mounted):
+            return strava_data_response()
 
         force_refresh = request.query_params.get("refresh") == "true"
         if (
