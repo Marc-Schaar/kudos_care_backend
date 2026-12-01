@@ -29,6 +29,7 @@ class RadcomputerSettingsSerializer(serializers.ModelSerializer):
             "show_status_bar",
             "show_controls",
             "bell_button",
+            "bell_sound",
             "map_style",
             "data_pages",
             "aero_positions",
