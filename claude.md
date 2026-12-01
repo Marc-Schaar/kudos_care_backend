@@ -831,7 +831,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Eindeutigkeit stellt die View her; `__str__` und Logs nennen nur die Id, nicht
   entschlüsselbare Einträge werden übersprungen und geloggt statt die Liste zu sprengen.
   Kein Admin für beide.
-- **`app_billing`** — Kudos Pro (Plan: `kudos_care_frontend/docs/plan-monetarisierung.md`).
+- **`app_billing`** — Kudos Pro (Plan: `kudos_care_frontend/docs/plaene/monetarisierung.md`).
   `Entitlement` je Profil: `source` (`web`|`apple`|`google`|`grant`), `status`,
   `expires_at` (leer = unbefristet), `external_id` (Paddle `sub_…`, eindeutig je Quelle),
   Kündigungs-/Zahlungs-Links. **`entitlements.py::has_pro(profile)` ist die einzige Frage**,
@@ -851,7 +851,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   das nicht → 502 `subscription_cancel_failed` und das Konto bleibt, statt ein zahlendes Abo
   zu verwaisen. `manage.py grant_pro --existing [--days 365]` schenkt allen Bestandsprofilen
   Pro — **zum Verkaufsstart** ausführen, nicht beim Deploy, damit das Jahr ab dann zählt;
-  wiederholbar, `--profile ID` für Einzelne. Einrichtung: `kudos_care_frontend/docs/pro-einrichten.md`.
+  wiederholbar, `--profile ID` für Einzelne. Einrichtung: `kudos_care_frontend/docs/einrichtung/pro-paddle.md`.
   **Was Pro ist** (`HasPro` an der View): `activities/<id>/summary|wear-impact|aero/`,
   `activities/aero-history/`, `bikes/<id>/next-ride|stats|condition-report/`,
   `components/<id>/weather-explanation|check-instructions/`, `assemblies/<id>/links/`,
@@ -901,7 +901,7 @@ Cookie; jede Antwort trägt den aktuellen Schlüssel in `X-Kudos-Session` (wechs
 Login, leer = abgemeldet), die App übernimmt ihn. `AppSessionMiddleware` ersetzt Djangos
 `SessionMiddleware`, `AppSessionAuthentication` ist der DRF-Standard und prüft CSRF nur
 für Cookie-Sessions (ein Header wird nie automatisch mitgeschickt). Alles an der Session
-(`mark_email_login`, Logout, Ablauf) gilt unverändert. Für die App muss `https://localhost`
+(`mark_email_login`, Logout, Ablauf) gilt unverändert. Für die Apps müssen `https://localhost` (Android) und `capacitor://localhost` (iOS)
 in `CORS_ALLOWED_ORIGINS`.
 **Nur Session-Auth**, kein JWT. `CsrfExemptSessionAuthentication`
 (`app_auth/mixins.py`) nur auf den Anmelde-Endpoints und Logout. Jede View setzt `permission_classes` explizit.
