@@ -401,6 +401,15 @@ class RadcomputerLayoutSettingsTests(APITestCase):
             stored.data_pages[0], {"name": "Tempo", "fields": pages[0]["fields"]}
         )
 
+    def test_bell_sound_defaults_to_classic_and_can_be_chosen(self):
+        self.assertEqual(
+            self.client.get("/api/radcomputer/settings/").data["bell_sound"], "classic"
+        )
+        self.assertEqual(self.put({"bell_sound": "ding_dong"}).status_code, 200)
+        stored = RadcomputerSettings.objects.get(profile=self.profile)
+        self.assertEqual(stored.bell_sound, "ding_dong")
+        self.assertEqual(self.put({"bell_sound": "hupe"}).status_code, 400)
+
     def test_unknown_field_keys_pass_so_new_client_fields_need_no_backend(self):
         res = self.put({"data_pages": [{"name": "Neu", "fields": ["somethingNew2"]}]})
         self.assertEqual(res.status_code, 200)

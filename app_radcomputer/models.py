@@ -32,6 +32,15 @@ class RadcomputerSettings(models.Model):
         TREKKING = "trekking"
         FASTBIKE = "fastbike"
 
+    class BellSound(models.TextChoices):
+        # Klänge der Klingel, erzeugt im Frontend (`core/audio-feedback.ts`, `BELL_SOUNDS`).
+        CLASSIC = "classic"  # zwei Anschläge, wie bisher
+        SINGLE = "single"  # ein kräftiger Anschlag
+        DING_DONG = "ding_dong"  # hoch, dann tief
+        TRIPLE = "triple"  # drei schnelle Anschläge
+        BRASS = "brass"  # tiefe Messingglocke, lang nachklingend
+        RATTLE = "rattle"  # Drehklingel, schnelles Rasseln
+
     class MapStyle(models.TextChoices):
         # OSM-Standard, CyclOSM (Radwege, Belag, Radinfrastruktur), OpenTopoMap
         # (Höhenlinien und Schummerung, für Gravel/MTB). Alle ohne API-Schlüssel.
@@ -66,6 +75,9 @@ class RadcomputerSettings(models.Model):
     show_controls = models.BooleanField(default=True)
     # Klingel in der Bedienleiste der Fahrt (sonst nur als Datenfeld und auf der Karte).
     bell_button = models.BooleanField(default=True)
+    bell_sound = models.CharField(
+        max_length=12, choices=BellSound.choices, default=BellSound.CLASSIC
+    )
     map_style = models.CharField(
         max_length=10, choices=MapStyle.choices, default=MapStyle.CYCLOSM
     )
