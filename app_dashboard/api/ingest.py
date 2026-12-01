@@ -94,9 +94,11 @@ def ingest_file(
     bike: Bike | None,
     name: str = "",
     client_zone: str | None = None,
+    aero_positions: list | None = None,
 ) -> IngestResult:
     """
-    Legt eine Fahrt aus einer Datei an. Wirft `DuplicateRide`, wenn dieselbe Fahrt mit
+    Legt eine Fahrt aus einer Datei an.  `aero_positions` sind die Positionsmarken aus
+    dem Radcomputer (Sekunden ab Start), schon geprüft (`aero.validate_markers`). Wirft `DuplicateRide`, wenn dieselbe Fahrt mit
     anderer `external_id` schon da ist (etwa von Strava, weil der Garmin sie selbst
     hochgeladen hat).
     """
@@ -136,6 +138,7 @@ def ingest_file(
                 Point(first[1], first[0], srid=4326) if parsed.points else None
             ),
             track=_track(parsed),
+            aero_positions=aero_positions or [],
         )
         ride.save()
         ride.source_file.save(

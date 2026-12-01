@@ -203,6 +203,7 @@ class CurrentUserView(APIView):
             "has_password": profile.user.has_usable_password(),
             "email_notifications_enabled": profile.email_notifications_enabled,
             "auto_upload_to_strava": profile.auto_upload_to_strava,
+            "rider_weight_kg": profile.rider_weight_kg,
             "needs_email": not email,
             "weather_consent": has_weather_consent(profile),
             "route_weather_consent": has_route_weather_consent(profile),
@@ -257,6 +258,10 @@ class CurrentUserView(APIView):
         if "auto_upload_to_strava" in data:
             profile.auto_upload_to_strava = data["auto_upload_to_strava"]
             profile.save(update_fields=["auto_upload_to_strava"])
+
+        if "rider_weight_kg" in data:
+            profile.rider_weight_kg = data["rider_weight_kg"]
+            profile.save(update_fields=["rider_weight_kg"])
 
         if "email_notifications_enabled" in data:
             profile.email_notifications_enabled = data["email_notifications_enabled"]

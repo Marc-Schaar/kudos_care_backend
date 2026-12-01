@@ -686,20 +686,61 @@ def build_bike_condition_report_prompt(
 # diese Funktionen auf und kuemmert sich nur um Versand/Scheduling/Dedupe-Persistierung.
 
 
+def interval_due(
+    interval: MaintenanceInterval,
+    ledger: RideLedger,
+    as_of: date | None = None,
+    extra_km: float = 0.0,
+) -> dict:
+    """
+    Stand eines Pflege-Intervalls für die Mails, gleiche Projektion wie `compute_wear`:
+    `as_of` verschiebt die Tage-, `extra_km` die km-Achse. Die Zeile baut
+    `app_notifications.presentation.interval_line()` daraus.
+    """
+    as_of = as_of or date.today()
+    km = interval.km_since_done(ledger) + extra_km if interval.interval_km else None
+    days = (
+        (as_of - interval.last_done_at).days
+        if interval.interval_days and interval.last_done_at
+        else None
+    )
+    return {
+        "status": interval.status(ledger, as_of=as_of, extra_km=extra_km),
+        "km": km,
+        "days": days,
+    }
+
+
+def _intervals_on_bike(bike: Bike) -> list[MaintenanceInterval]:
+    """Intervalle, die das Rad gerade betreffen (nicht die einer geparkten Baugruppe)."""
+    return [
+        interval
+        for interval in MaintenanceInterval.objects.filter(bike=bike).select_related(
+            "assembly"
+        )
+        if interval.is_on_bike
+    ]
+
+
 def get_new_component_warnings(
     profile: Profile, bike: Bike | None = None
 ) -> list[dict]:
     """
-    Ermittelt montierte Komponenten des Profils (optional auf ein einzelnes Bike
-    eingeschraenkt), deren warn_status_overall aktuell warn/critical ist UND sich seit der
-    letzten Warn-E-Mail geaendert hat (Component.last_warn_notified_status). Wird sowohl vom
-    event-getriggerten Einzel-Bike-Check (nach einer Fahrt) als auch vom taeglichen
-    Voll-Scan verwendet (siehe app_notifications.tasks).
+    Ermittelt montierte Komponenten und Pflege-Intervalle des Profils (optional auf ein
+    einzelnes Bike eingeschraenkt), deren Status aktuell warn/critical ist UND sich seit
+    der letzten Warn-E-Mail geaendert hat (`last_warn_notified_status` am Teil bzw. am
+    Intervall). Wird sowohl vom event-getriggerten Einzel-Bike-Check (nach einer Fahrt)
+    als auch vom taeglichen Voll-Scan verwendet (siehe app_notifications.tasks).
+
+    Einträge für Teile tragen `component`/`slot`/`wear`, für Intervalle
+    `interval`/`due`. Intervalle fehlten hier lange: „Kette ölen“ oder
+    „Bremsflüssigkeit“ lösten nie eine Mail aus, obwohl die App sie längst rot zeigte.
     """
     bikes = Bike.objects.filter(athlete=profile, retired=False)
     if bike is not None:
         bikes = bikes.filter(pk=bike.pk)
 
+    alerting = (WarnLevel.WARN, WarnLevel.CRITICAL)
     results = []
     for b in bikes:
         slots = (
@@ -714,25 +755,32 @@ def get_new_component_warnings(
                 continue
             wear = compute_wear(comp, ledger)
             status = wear["warn_status_overall"]
-            if (
-                status in (WarnLevel.WARN, WarnLevel.CRITICAL)
-                and status != comp.last_warn_notified_status
-            ):
+            if status in alerting and status != comp.last_warn_notified_status:
                 results.append(
                     {"bike": b, "slot": slot, "component": comp, "wear": wear}
                 )
+        for interval in _intervals_on_bike(b):
+            due = interval_due(interval, ledger)
+            if (
+                due["status"] in alerting
+                and due["status"] != interval.last_warn_notified_status
+            ):
+                results.append({"bike": b, "interval": interval, "due": due})
     return results
 
 
 def get_predicted_unsafe_bikes(profile: Profile) -> list[dict]:
     """
-    Ermittelt Bikes des Profils, die HEUTE noch nicht kritisch sind, aber laut Fahrt-Vorhersage
-    (predict_next_ride_date/predict_next_ride_km) mit der naechsten voraussichtlichen
-    Fahrt kritisch werden: Tage-Achse auf das vorhergesagte Datum projiziert, km- und
-    Wetter-Achse um die geschaetzte Strecke dieser Fahrt erhoeht (siehe
-    compute_wear(..., as_of=..., extra_km=...)). Bikes die bereits heute kritisch sind
-    werden ausgeschlossen — das deckt bereits get_new_component_warnings() ab, keine
-    Doppel-Meldung.
+    Ermittelt Bikes des Profils mit Teilen oder Pflege-Intervallen, die HEUTE noch nicht
+    kritisch sind, aber laut Fahrt-Vorhersage (predict_next_ride_date/predict_next_ride_km)
+    mit der naechsten voraussichtlichen Fahrt kritisch werden: Tage-Achse auf das
+    vorhergesagte Datum projiziert, km- und Wetter-Achse um die geschaetzte Strecke dieser
+    Fahrt erhoeht (siehe compute_wear(..., as_of=..., extra_km=...)).
+
+    Was heute schon kritisch ist, fällt heraus — das meldet get_new_component_warnings(),
+    keine Doppel-Meldung. Geprüft wird das **je Teil**: früher fiel das ganze Rad heraus,
+    sobald irgendein Teil kritisch war, und ein einziges liegengelassenes Teil schaltete
+    die Vorhersage für dieses Rad dauerhaft ab.
     """
     from app_dashboard.api.services import (  # inline: Cross-App, siehe Architektur-Notiz
         predict_next_ride_date,
@@ -756,16 +804,15 @@ def get_predicted_unsafe_bikes(profile: Profile) -> list[dict]:
         )
         mounted = [(slot, slot.mounted_component) for slot in slots]
         mounted = [(slot, comp) for slot, comp in mounted if comp is not None]
-        if not mounted:
+        intervals = _intervals_on_bike(bike)
+        if not mounted and not intervals:
             continue
 
         ledger = RideLedger.for_bike(bike.pk)
-        today_worst = WarnLevel.UNKNOWN
         projected_components = []
         for slot, comp in mounted:
-            today_wear = compute_wear(comp, ledger)
-            if today_wear["warn_status_overall"] == WarnLevel.CRITICAL:
-                today_worst = WarnLevel.CRITICAL
+            if compute_wear(comp, ledger)["warn_status_overall"] == WarnLevel.CRITICAL:
+                continue  # schon heute kritisch -> deckt get_new_component_warnings() ab
             projected_wear = compute_wear(
                 comp, ledger, as_of=predicted_date, extra_km=predicted_km
             )
@@ -773,9 +820,15 @@ def get_predicted_unsafe_bikes(profile: Profile) -> list[dict]:
                 projected_components.append(
                     {"slot": slot, "component": comp, "wear": projected_wear}
                 )
+        for interval in intervals:
+            if interval.status(ledger) == WarnLevel.CRITICAL:
+                continue
+            due = interval_due(
+                interval, ledger, as_of=predicted_date, extra_km=predicted_km
+            )
+            if due["status"] == WarnLevel.CRITICAL:
+                projected_components.append({"interval": interval, "due": due})
 
-        if today_worst == WarnLevel.CRITICAL:
-            continue  # schon heute kritisch -> deckt get_new_component_warnings() ab
         if not projected_components:
             continue
 

@@ -32,6 +32,7 @@ from app_maintenance.api.tasks import recompute_weather_wear_for_bike
 from app_notifications.services import send_disconnect_confirmation
 
 from ..models import Ride, RideSource, StravaUpload, StravaUploadStatus
+from .aero import ride_aero
 from .ingest import DuplicateRide, IngestResult, ingest_file, ingest_manual
 from .ride_files import RideFileError, parse_ride_file
 from .ride_rain import ride_precipitation
@@ -314,6 +315,7 @@ class ActivityImportView(APIView):
                 bike=data.get("bike"),
                 name=data.get("name", ""),
                 client_zone=data.get("timezone") or None,
+                aero_positions=data.get("aero_positions"),
             )
         except DuplicateRide as exc:
             return Response(
@@ -378,13 +380,23 @@ class ActivityDetailView(APIView):
         if "bike" in data:
             ride.bike = data["bike"]
             fields.append("bike")
+        if "aero_positions" in data:
+            ride.aero_positions = data["aero_positions"]
+            fields.append("aero_positions")
         ride.save(update_fields=fields)
 
         # Die km der Teile zählen live; gespeichert ist nur der Wetter-Verschleiß.
         if "bike" in data:
             for bike_id in {previous_bike, ride.bike_id} - {None}:
                 recompute_weather_wear_for_bike.delay(bike_id)
-        return Response({"id": ride.pk, "name": ride.name, "bike": ride.bike_id})
+        return Response(
+            {
+                "id": ride.pk,
+                "name": ride.name,
+                "bike": ride.bike_id,
+                "aero_positions": ride.aero_positions,
+            }
+        )
 
     def delete(self, request, id):
         profile = profile_for(request)
@@ -437,6 +449,80 @@ class ActivityDetailView(APIView):
                 "wind_segments": segments_to_geojson(segments, wind_source),
             }
         )
+
+
+class ActivityAeroView(APIView):
+    """
+    GET /api/activities/<id>/aero/?refresh=true — Aerodynamik dieser Fahrt
+    (`api/aero.py`): Vergleich der Sitzpositionen, absoluter CdA, wenn die Fahrt mehrere
+    Richtungen hat, erkannte Positionswechsel bei Fahrten ohne Marken. Zwischengespeichert
+    an der Fahrt, solange Masse, Marken und Wetter gleich bleiben. Nichts davon geht an
+    Dritte, deshalb ohne Einwilligung.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, id):
+        profile = profile_for(request)
+        ride = get_object_or_404(
+            Ride.objects.select_related("bike", "streams"), id=id, athlete=profile
+        )
+        refresh = request.query_params.get("refresh") == "true"
+        return Response(ride_aero(ride, profile, refresh=refresh))
+
+
+class ActivityAeroHistoryView(APIView):
+    """
+    GET /api/activities/aero-history/?bike=<id>&limit=15 — die Grundposition über die
+    letzten Fahrten mit Leistung, neueste zuerst. Zeigt, ob eine neue Sitzposition, ein
+    neuer Helm oder ein anderes Rad etwas bringt. Nur Fahrten mit absolutem CdA (mehrere
+    Richtungen) und mit Vergleichen; die übrigen fehlen still.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        profile = profile_for(request)
+        try:
+            limit = max(1, min(30, int(request.query_params.get("limit", 15))))
+        except ValueError:
+            limit = 15
+        rides = (
+            Ride.objects.select_related("bike", "streams")
+            .filter(athlete=profile, streams__watts__isnull=False)
+            .order_by("-start_date")
+        )
+        bike_id = request.query_params.get("bike")
+        if bike_id:
+            rides = rides.filter(bike_id=bike_id)
+        entries = []
+        for ride in rides[: limit * 2]:
+            result = ride_aero(ride, profile)
+            if result.get("status") != "ok":
+                continue
+            entries.append(
+                {
+                    "id": ride.pk,
+                    "name": ride.name,
+                    "start_date": ride.start_date,
+                    "bike": ride.bike_id,
+                    "cda": result.get("cda"),
+                    "cda_range": result.get("cda_range"),
+                    "base": result.get("base"),
+                    "positions": [
+                        {
+                            "key": p["key"],
+                            "name": p["name"],
+                            "pct": (p.get("comparison") or {}).get("pct"),
+                        }
+                        for p in result.get("positions", [])
+                        if not p["is_base"]
+                    ],
+                }
+            )
+            if len(entries) >= limit:
+                break
+        return Response({"rides": entries})
 
 
 class ActivitySummaryView(APIView):

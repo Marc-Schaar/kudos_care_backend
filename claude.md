@@ -86,6 +86,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `GET|PATCH|DELETE /api/strava/me/`, `POST /api/strava/logout/` bleiben. `GET me/` liefert
   `athlete_id` (`null` ohne Strava), `strava_connected`, `email`, `login_email`,
   `email_verified`, `has_password`, `auto_upload_to_strava`, `email_notifications_enabled`,
+  `rider_weight_kg` (Aero-Auswertung, freiwillig, `null` löscht),
   `needs_email`, die Einwilligungen und `can_upload`/`private_routes`; `PATCH me/`
   (`UserSettingsSerializer`) schreibt `email` an den Django-`User`, alles andere ans
   `Profile`. Wird zum ersten Mal eine Adresse gesetzt und `welcome_email_sent_at`
@@ -194,7 +195,10 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `carried_km_baseline`; eine neue Erledigung zählt ohne Übertrag). Ein Webhook-`delete` auf
   eine eigene Fahrt entknüpft sie nur.
   `api/services.py`: `StravaSyncService` (Bikes + paginierte Activities),
-  `StravaImportService.sync_activity_to_db` (Abgleich mit lokalen Fahrten → Polyline-Decode
+  `StravaImportService.sync_activity_to_db` (**nur Radfahrten**: `is_cycling_activity()`
+  prüft `sport_type` bzw. `type` gegen `CYCLING_SPORT_TYPES`, Lauf/Schwimmen/... werden
+  übersprungen, bevor irgendetwas passiert — gilt für Voll-Sync, Webhook und Radcomputer,
+  die alle hier durchlaufen; Abgleich mit lokalen Fahrten → Polyline-Decode
   → Shapely-RDP-Simplify → Gear-Matching → Streams → `enrich_ride()`), `WeatherService`,
   `build_ride_summary_prompt` (baut den Prompt für die optionale KI-Fahrt-Zusammenfassung,
   nutzt denselben `app_maintenance.api.ai_providers.get_ai_provider()` wie die
@@ -248,6 +252,41 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   liefert eine gecachte KI-Zusammenfassung der Fahrt (Distanz/Dauer/Wetter/Gegenwind);
   Cache-Felder `Ride.ai_summary`/`ai_summary_generated_at`, keine Staleness-Prüfung nötig
   da Ride-Zahlen nach dem Import unveränderlich sind (anders als beim Bike-Zustandsbericht).
+  **`api/aero.py` ist die einzige Quelle für Aerodynamik** (CdA, Vergleich von
+  Sitzpositionen); der Radcomputer rechnet live mit einer markierten Kopie
+  (`core/aero.ts` im Frontend, dasselbe Testbeispiel 250 W/36 km/h → 0,3513). Leistungsbilanz
+  je ~20-s-Fenster, nur „ruhige“ Fenster zählen (≥ 22 km/h, ≥ 100 W, ±2 %, gerade, kaum
+  Beschleunigung, 10 s nach dem Umsitzen verworfen). **Die Hauptaussage ist der Vergleich
+  zweier Positionen, nicht der absolute CdA:** 1 m/s Fehler im Modellwind verschiebt den CdA
+  bei 30 km/h um ~25 %, mehr als Bremsgriffe gegen Unterlenker. Innerhalb einer Fahrt sind
+  Leistungsmesser, Masse, Rollwiderstand und der Fehlervektor des Modellwinds aber gleich
+  und kürzen sich heraus — **nur wenn beide Positionen in derselben Richtung und zeitlich
+  nah gefahren werden** (hin als Gegen-, zurück als Rückenwind; „Bremsgriffe hin,
+  Unterlenker zurück“ läge ~60 % daneben). Deshalb vergleicht `_compare()` nur in Fächern
+  gleicher Richtung (45°) und Zeit (30 min); ohne gemeinsames Fach `no_common_direction`
+  statt einer Zahl. Der absolute CdA kommt aus `_fit()`: je Position ein CdA plus **ein**
+  Windfehler-Vektor `(a, b)` für die Fahrt, Gittersuche ±4 m/s (ohne Wetter ±6). Bestimmbar
+  nur, wenn eine Position selbst in mehreren Richtungen gefahren wurde, **ohne Marken in
+  mindestens drei** — bei zwei Richtungen verschwände ein Wechsel an der Kurve im Wind
+  (beim Durchklicken stand so „CdA 0,13, Windmodell 4,8 m/s daneben“). Werte außerhalb
+  0,15–0,7 m² → `implausible`, erkannte Wechsel ohne Marken → `positions_unclear`. Erkannte
+  Wechsel (`suggestions`) brauchen ≥ 6 % und ≥ 3 Standardfehler je vier ruhige Fenster
+  davor und danach in derselben Richtung. Positionsmarken `Ride.aero_positions`
+  (`[{t, key, name}]`, Sekunden ab Start, `validate_markers()`), aus dem Radcomputer per
+  `activities/import/` (Feld `aero_positions`, JSON-Text im Multipart) oder nachträglich per
+  `PATCH activities/<id>/`; **keine Runden**, die gingen zu Strava. Schlüssel fest
+  (`POSITION_NAMES`: hoods/drops/tops/aerobars), Namen und Grundposition (erste der Liste)
+  aus `RadcomputerSettings.aero_positions`. Masse = `Profile.rider_weight_kg` (sonst 75) +
+  `Bike.weight_kg` (sonst Vorgabe je Radtyp), Crr je Radtyp; `mass_assumed` sagt, ob
+  geschätzt. Rohdaten dafür an `RideStream` (`altitude`/`watts`/`velocity`/`distance`/`temp`,
+  je Punkt wie `latlngs`; Strava-Streams-Abfrage und Datei-Parser liefern sie,
+  `services.raw_stream_fields()` nimmt nur passende Längen). Altfahrten:
+  `manage.py backfill_ride_streams` (Datei-Fahrten aus der Originaldatei ohne Aufruf nach
+  außen, Strava-Fahrten mit `--pause`). Endpoints `GET activities/<id>/aero/?refresh=true`
+  (Ergebnis an `Ride.aero_result` gecacht, Schlüssel aus Version, Masse, Marken, Namen und
+  Wind) und `GET activities/aero-history/?bike=` (Grundposition über die letzten Fahrten).
+  Ohne Einwilligung, weil nichts das Haus verlässt. Bekannte Grenze: die GPS-Höhe des
+  Radcomputers rauscht (2 m über 20 s ≈ 80 W); Bezug und Anzeige mitteln deshalb.
 - **`app_maintenance`** — Kern-Domäne Verschleiß-Tracking. Ein Bike besteht aus
   **Baugruppen** (`BikeAssembly`), jede Baugruppe bündelt ihre `ComponentSlot`s
   (physische Verschleißteile) und `MaintenanceInterval`s (Verbrauchsmaterial/Pflege
@@ -678,7 +717,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `urls.py`). Dedupe-/Status-Felder für Benachrichtigungen liegen stattdessen direkt an den
   betroffenen Domain-Models (analog zu den KI-Cache-Feldern in `app_maintenance`):
   `Profile.email_notifications_enabled`/`welcome_email_sent_at`,
-  `Component.last_warn_notified_status`, `Bike.predicted_unsafe_notified_for_date`.
+  `Component.last_warn_notified_status`, `MaintenanceInterval.last_warn_notified_status`
+  (von „Erledigt“ geleert), `Bike.predicted_unsafe_notified_for_date`.
   `services.py::send_templated_email()` rendert ein gemeinsames HTML-Template
   (`templates/emails/base_email.html`, alle E-Mails erben per `{% extends %}` davon) mit
   Plaintext-Fallback via `html_to_plaintext()`. Letzteres statt `strip_tags` allein, weil
@@ -704,8 +744,11 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   (`send_welcome_email_task`) — automatisch bei Erstanmeldung (Hook in
   `app_auth/api/views.py::StravaAuthCallbackView`), rückwirkend für Bestandsnutzer per
   Admin-Action "Willkommens-E-Mail senden" auf `ProfileAdmin`; (2) Komponenten-Warnung
-  (warn/critical, gebündelt als eine Sammel-Mail statt einer Mail pro Komponente) — zwei
-  Auslöser teilen sich denselben Dedupe (`Component.last_warn_notified_status`): sofort nach
+  (warn/critical, gebündelt als eine Sammel-Mail statt einer Mail pro Komponente;
+  **Pflege-Intervalle gehören mit hinein** — `services.interval_due()` →
+  `presentation.interval_line()`, bis Dezember 2026 fehlten sie und „Kette ölen“ meldete
+  sich nie) — zwei Auslöser teilen sich denselben Dedupe (`last_warn_notified_status`
+  an Teil bzw. Intervall): sofort nach
   einer Fahrt (`check_component_warnings_for_bike`, siehe Hook in `app_maintenance`) und
   täglich als Sicherheitsnetz für rein kalenderbasierte Fälle ohne neue Fahrt
   (`check_component_warnings`, Celery Beat); (3) Fahrt-Vorhersage
@@ -715,7 +758,13 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   -strecke; `predict_next_ride_date`/`_km` sind dünne Wrapper) das nächste voraussichtliche
   Fahrtdatum voraus und warnt, wenn eine Komponente bis dahin voraussichtlich kritisch wird
   (`compute_wear(..., as_of=predicted_date)`), obwohl sie **heute** noch nicht kritisch ist —
-  ist sie das schon, deckt (2) den Fall bereits ab, keine doppelte Mail. `tasks.py` liegt
+  ist sie das schon, deckt (2) den Fall bereits ab, keine doppelte Mail. **Das gilt je
+  Teil, nicht je Rad**: früher fiel das ganze Rad heraus, sobald irgendein Teil kritisch
+  war, und ein liegengelassenes Teil schaltete die Vorhersage dauerhaft ab. Intervalle
+  werden genauso projiziert. Warum ein Rad keine Mail bekommt, zeigt
+  `python manage.py notification_diagnose [--profile ID]` (verschickt nichts, keine
+  Adressen im Output), auf dem Server per Workflow `notification_diagnose.yml` samt
+  Supervisor-Status von Worker und Beat. `tasks.py` liegt
   bewusst auf oberster Ebene statt unter `api/` (siehe Celery-Autodiscover-Hinweis unten).
 - **`app_strava_webhook`** — Strava-Push-Webhook, Endpoint **außerhalb** von `/api/`:
   `/strava/webhook/`. `GET` = Subscription-Challenge, `POST` → Celery-Task
@@ -746,7 +795,9 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   einzige Ausnahme `data_pages`, die frei belegten Datenseiten als
   `[{name, fields: [...]}]`: Seitenzahl und Felder sind frei, der Serializer prüft nur
   Form und Schlüsselformat, nicht die Feldnamen, damit ein neues Client-Feld keine
-  Backend-Änderung braucht; dazu `map_style` und `bell_button`;
+  Backend-Änderung braucht; dazu `map_style` und `bell_button`; `aero_positions` =
+  Sitzpositionen der Positionstaste, höchstens vier aus `aero.POSITION_NAMES`, Namen frei,
+  die erste ist die Grundposition;
   `GET|PUT settings/`, `PUT` ist ein partielles Upsert, `GET` liefert ohne Datensatz die
   Defaults mit `stored: false`) und `SavedPlace` (feste Ziele, `GET|POST places/`,
   `DELETE places/<id>/`, max. 50, `POST` mit vorhandenem Namen ersetzt). **Name und
@@ -900,6 +951,15 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   schneller, fehlende Werte rechnen vorsichtig), Guss vor dem Start zählt an grauen Tagen und
   nicht bei Sonne, kurzer Schauer zählt mit seiner Dauer plus nasser Straße, `before`-Block
   wird gespeichert.
+- `app_dashboard/test_aero.py`: `api/aero.py` an **simulierten** Fahrten mit bekannter
+  Wahrheit (konstante Leistung, Tempo aus derselben Bilanz, echter Wind; die Auswertung
+  bekommt einen um 1 m/s falschen Modellwind): Positionsvergleich trifft −12,5 %, nur
+  Gegenrichtungen → kein Vergleich, absoluter CdA und Windfehler mit mehreren Richtungen,
+  eine Richtung → kein absoluter Wert, ohne Wetter, erkannte Wechsel, Rauschen allein
+  schlägt keinen Wechsel vor, Wechsel an der Kurve ohne Marke → kein CdA, gemeinsames
+  Rechenbeispiel mit dem Frontend. `app_dashboard/test_aero_api.py`: Rohdaten aus TCX/GPX,
+  Import mit Marken, Endpoint samt Cache-Schlüssel, Namen/Grundposition aus den
+  Radcomputer-Einstellungen, nachträgliches Zuordnen, Verlauf, Gewichte, Positionsliste.
 - `app_dashboard/test_wind.py`: reine Formel-Tests (`SimpleTestCase`, keine DB) für
   `api/wind.py`. Kernfall ist `OutAndBackTests` — Hin-und-Rück-Route bei konstantem Wind
   muss auf dem Hinweg Gegenwind, auf dem Rückweg Rückenwind und im Mittel ~0 liefern;
@@ -1059,8 +1119,11 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   `CheckComponentWarningsForBikeTests` (Sammel-Mail, Dedupe via
   `last_warn_notified_status`, Eskalation löst erneuten Versand aus, gemeinsamer Dedupe
   zwischen event- und tages-getriggertem Check), `CheckBikeUnsafePredictionsTests`
-  (Projektion, Ausschluss bereits heute kritischer Bikes, Dedupe via
-  `predicted_unsafe_notified_for_date`), `SendWelcomeEmailTaskTests`.
+  (Projektion, Ausschluss bereits heute kritischer Teile, Dedupe via
+  `predicted_unsafe_notified_for_date`), `IntervalNotificationTests` (überfälliges
+  Intervall löst die Warn-Mail aus, Dedupe, „Erledigt“ leert ihn, Intervall in der
+  Vorhersage, ein kritisches Teil schaltet die Vorhersage für die übrigen nicht ab),
+  `SendWelcomeEmailTaskTests`.
   Dazu `HtmlToPlaintextTests` (Stylesheet-Inhalt und HTML-Entities dürfen nicht im
   Plaintext-Teil landen). `app_notifications/test_presentation.py` (`SimpleTestCase`,
   Stubs statt DB): `WearLineTests` (dieselbe Restwert-Regel wie das Frontend — km inkl.

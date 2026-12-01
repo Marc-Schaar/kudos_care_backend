@@ -133,6 +133,48 @@ def wear_line(name: str, component: Any, wear: dict) -> WearLine:
     )
 
 
+def interval_line(interval: Any, due: dict) -> WearLine:
+    """
+    Zeile für ein Pflege-Intervall aus `services.interval_due()`. Maßgeblich ist wie bei
+    Teilen die Achse, die am weitesten ist; „Kette ölen alle 300 km“ hat kein Teil und
+    keine Marke, die zweite Zeile nennt deshalb nur die Herleitung.
+    """
+    km, days = due.get("km"), due.get("days")
+    limit_km = getattr(interval, "interval_km", None)
+    limit_days = getattr(interval, "interval_days", None)
+    ratio_km = km / limit_km if limit_km and km is not None else None
+    ratio_days = days / limit_days if limit_days and days is not None else None
+
+    if ratio_km is not None and (ratio_days is None or ratio_km >= ratio_days):
+        remaining = _distance_to_limit(km, limit_km, "km")
+        detail = (
+            f"{format_count(km)} von {format_count(limit_km)} km seit dem letzten Mal"
+        )
+        ratio = ratio_km
+    elif ratio_days is not None:
+        remaining = _distance_to_limit(days, limit_days, "days")
+        detail = f"{format_count(days)} von {format_count(limit_days)} Tagen seit dem letzten Mal"
+        ratio = ratio_days
+    else:
+        remaining, detail, ratio = "", "", None
+
+    return WearLine(
+        name=(getattr(interval, "label", "") or "").strip(),
+        part="",
+        status=due.get("status", "unknown"),
+        remaining=remaining,
+        detail=detail,
+        ratio=ratio,
+    )
+
+
+def line_for(item: dict) -> WearLine:
+    """Ein Eintrag aus den Services, Teil oder Intervall, als Zeile."""
+    if "interval" in item:
+        return interval_line(item["interval"], item["due"])
+    return wear_line(item["slot"].display_name, item["component"], item["wear"])
+
+
 @dataclass
 class BikeGroup:
     bike: Any
@@ -202,14 +244,12 @@ def _sorted(lines: list[WearLine]) -> list[WearLine]:
 
 
 def group_warnings(warnings: Iterable[dict]) -> list[BikeGroup]:
-    """Die Einträge aus `get_new_component_warnings()` je Rad, das Dringendste zuerst."""
+    """Die Einträge aus `get_new_component_warnings()` je Rad (Teile und Pflege-Intervalle), das Dringendste zuerst."""
     groups: dict[int, BikeGroup] = {}
     for item in warnings:
         bike = item["bike"]
         group = groups.setdefault(bike.id, BikeGroup(bike=bike))
-        group.lines.append(
-            wear_line(item["slot"].display_name, item["component"], item["wear"])
-        )
+        group.lines.append(line_for(item))
     for group in groups.values():
         group.lines = _sorted(group.lines)
     return list(groups.values())
@@ -227,12 +267,7 @@ def group_predictions(predictions: Iterable[dict]) -> list[BikeGroup]:
                 else ""
             ),
             weather=weather_note(p.get("weather")),
-            lines=_sorted(
-                [
-                    wear_line(c["slot"].display_name, c["component"], c["wear"])
-                    for c in p["components"]
-                ]
-            ),
+            lines=_sorted([line_for(c) for c in p["components"]]),
         )
         for p in predictions
     ]

@@ -765,8 +765,15 @@ def log_interval_done(
         if interval.last_done_at is None or day >= interval.last_done_at:
             interval.last_done_at = day
             interval.km_baseline_at = moment_for(done_on)
+            # Neuer Zyklus: die nächste Fälligkeit soll wieder eine Mail auslösen.
+            interval.last_warn_notified_status = ""
             interval.save(
-                update_fields=["last_done_at", "km_baseline_at", "updated_at"]
+                update_fields=[
+                    "last_done_at",
+                    "km_baseline_at",
+                    "last_warn_notified_status",
+                    "updated_at",
+                ]
             )
     return log
 
