@@ -30,6 +30,8 @@ from app_auth.strava_oauth import (
     link_strava,
     login_with_strava,
 )
+from app_billing.entitlements import has_pro
+from app_billing.paddle import cancel_web_subscriptions
 from app_notifications.tasks import send_welcome_email_task
 
 from .account_views import deliver_link
@@ -215,6 +217,8 @@ class CurrentUserView(APIView):
             # die erst auf Wunsch erteilt werden (siehe app_radcomputer).
             "can_upload": bool(strava and strava.has_scope("activity:write")),
             "private_routes": bool(strava and strava.has_scope("read_all")),
+            # Kudos Pro (app_billing). Ohne BILLING_ENFORCED immer true.
+            "pro": has_pro(profile),
         }
 
     @method_decorator(ensure_csrf_cookie)
@@ -333,6 +337,17 @@ class CurrentUserView(APIView):
                     "code": "confirmation_required",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Ein laufendes Web-Abo erst kündigen, sonst zahlte man ohne Konto weiter.
+        if not cancel_web_subscriptions(profile):
+            return Response(
+                {
+                    "error": "Dein Pro-Abo ließ sich gerade nicht kündigen, deshalb ist "
+                    "das Konto noch da. Bitte versuch es später noch einmal.",
+                    "code": "subscription_cancel_failed",
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
             )
 
         user = profile.user

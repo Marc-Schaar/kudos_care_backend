@@ -144,8 +144,13 @@ def check_bike_unsafe_predictions():
         .select_related("user")
     )
 
+    from app_billing.entitlements import has_pro
+
     sent_count = 0
     for profile in profiles:
+        # Die Vorhersage ist Pro; die Warnung bei fälligen Teilen bleibt für alle.
+        if not has_pro(profile):
+            continue
         predictions = get_predicted_unsafe_bikes(profile)
         if not predictions:
             continue

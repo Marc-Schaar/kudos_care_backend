@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 from app_auth.consent import ai_consent_required_response, has_ai_consent
 from app_auth.models import Profile
 from app_auth.profiles import profile_for
+from app_billing.entitlements import HasPro, has_pro, pro_required_response
 from app_dashboard.api.strava_policy import (
     component_has_strava_data,
     components_have_strava_data,
@@ -500,6 +501,8 @@ class ComponentWeatherExplanationView(AthleteMixin, APIView):
     bereits von WeatherWearService berechnete Zahlen in Worten.
     """
 
+    permission_classes = [IsAuthenticated, HasPro]
+
     def get(self, request, pk):
         component = get_object_or_404(
             Component, pk=pk, slot__bike__athlete=self.get_athlete()
@@ -580,6 +583,8 @@ class ComponentCheckInstructionsView(AthleteMixin, APIView):
     Kontext für die Dringlichkeit.
     """
 
+    permission_classes = [IsAuthenticated, HasPro]
+
     def get(self, request, pk):
         component = get_object_or_404(
             Component, pk=pk, slot__bike__athlete=self.get_athlete()
@@ -647,6 +652,8 @@ class BikeNextRideView(AthleteMixin, APIView):
     kein Fehler, sondern der Normalfall für ein neues Rad.
     """
 
+    permission_classes = [IsAuthenticated, HasPro]
+
     def get(self, request, pk: int) -> Response:
         bike = get_object_or_404(Bike, pk=pk, athlete=self.get_athlete())
         return Response(next_ride_forecast(bike))
@@ -672,6 +679,8 @@ class BikeYearStatsView(AthleteMixin, APIView):
     Jahresbilanz für den Showroom: km, Fahrten, nasse Fahrten und der wetterbedingte
     Verschleiß je Kategorie (siehe `api/year_stats.py`). Ohne `year` das laufende Jahr.
     """
+
+    permission_classes = [IsAuthenticated, HasPro]
 
     def get(self, request, pk: int) -> Response:
         bike = get_object_or_404(Bike, pk=pk, athlete=self.get_athlete())
@@ -703,6 +712,8 @@ class BikeConditionReportView(AthleteMixin, APIView):
     berechnet dabei nichts selbst — sie fasst nur bereits von compute_wear()
     berechnete Werte in Worten zusammen.
     """
+
+    permission_classes = [IsAuthenticated, HasPro]
 
     def get(self, request, pk):
         bike = get_object_or_404(Bike, pk=pk, athlete=self.get_athlete())
@@ -1199,6 +1210,17 @@ class BikeAssemblyListView(AthleteMixin, APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
+        # Ein zweiter Laufradsatz ist Pro. Wechseln zwischen vorhandenen bleibt frei,
+        # sonst säße nach dem Ende von Pro ein Satz im Keller fest und zählte falsch.
+        if (
+            group.kind == GroupKind.ASSEMBLY
+            and not has_pro(bike.athlete)
+            and BikeAssembly.objects.filter(bike=bike, group=group)
+            .exclude(status=AssemblyStatus.RETIRED)
+            .exists()
+        ):
+            return pro_required_response()
+
         err = _validate_assembly_items(bike, group, data)
         if err:
             return Response({"error": err}, status=status.HTTP_400_BAD_REQUEST)
@@ -1480,6 +1502,8 @@ class AssemblyLinksView(AssemblyActionView):
 
     Legt fest, was beim Aufziehen mitwechselt. Ersetzt die bisherige Auswahl.
     """
+
+    permission_classes = [IsAuthenticated, HasPro]
 
     def put(self, request, pk):
         body = AssemblyLinksSerializer(data=request.data)

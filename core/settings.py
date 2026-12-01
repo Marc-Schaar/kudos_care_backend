@@ -20,6 +20,15 @@ STRAVA_CLIENT_ID = os.environ.get("STRAVA_CLIENT_ID")
 STRAVA_CLIENT_SECRET = os.environ.get("STRAVA_CLIENT_SECRET")
 STRAVA_VERIFY_TOKEN = os.environ.get("STRAVA_VERIFY_TOKEN")
 
+# Kudos Pro (app_billing). Solange BILLING_ENFORCED aus ist, hat jeder Pro.
+BILLING_ENFORCED = os.environ.get("BILLING_ENFORCED", "False").lower() == "true"
+PADDLE_ENV = os.environ.get("PADDLE_ENV", "sandbox")  # "sandbox" | "production"
+PADDLE_CLIENT_TOKEN = os.environ.get("PADDLE_CLIENT_TOKEN", "")
+PADDLE_PRICE_MONTHLY = os.environ.get("PADDLE_PRICE_MONTHLY", "")
+PADDLE_PRICE_YEARLY = os.environ.get("PADDLE_PRICE_YEARLY", "")
+PADDLE_WEBHOOK_SECRET = os.environ.get("PADDLE_WEBHOOK_SECRET", "")
+PADDLE_API_KEY = os.environ.get("PADDLE_API_KEY", "")
+
 AI_PROVIDER = os.environ.get("AI_PROVIDER", "gemini")  # "gemini" | "groq"
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 # gemini-2.0-flash-lite wurde von Google abgeschaltet (HTTP 404 "no longer
@@ -171,6 +180,7 @@ INSTALLED_APPS = [
     "app_maintenance",
     "app_notifications",
     "app_radcomputer",
+    "app_billing",
 ]
 
 MIDDLEWARE = [
