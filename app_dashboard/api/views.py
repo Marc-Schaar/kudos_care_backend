@@ -21,6 +21,7 @@ from app_auth.profiles import (
     profile_for,
     strava_connection_for,
 )
+from app_billing.entitlements import HasPro
 from app_maintenance.api.ai_providers import generate_reviewed_text, get_ai_provider
 from app_maintenance.api.services import (
     attach_segment_wear,
@@ -462,7 +463,7 @@ class ActivityAeroView(APIView):
     Dritte, deshalb ohne Einwilligung.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasPro]
 
     def get(self, request, id):
         profile = profile_for(request)
@@ -481,7 +482,7 @@ class ActivityAeroHistoryView(APIView):
     Richtungen) und mit Vergleichen; die übrigen fehlen still.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasPro]
 
     def get(self, request):
         profile = profile_for(request)
@@ -540,7 +541,7 @@ class ActivitySummaryView(APIView):
     in Worten zusammen.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasPro]
 
     def get(self, request, id):
         ride = get_object_or_404(Ride, id=id, athlete__user=request.user)
@@ -609,7 +610,7 @@ class ActivityWearImpactView(APIView):
     aus, liefert der Endpoint trotzdem die berechneten Zahlen — nur ohne Erzähltext.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasPro]
 
     def get(self, request, id):
         ride = get_object_or_404(Ride, id=id, athlete__user=request.user)
