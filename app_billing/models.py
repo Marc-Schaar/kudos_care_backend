@@ -3,7 +3,7 @@ Kudos Pro: wer bis wann Pro hat. Woher, ist Nebensache — Web-Kauf, Store-Kauf 
 geschenkt (`grant`) gelten gleich. Gesetzt wird ein Entitlement nur serverseitig: per
 Webhook der Kasse oder von Hand im Admin, nie vom Client.
 
-Siehe `docs/plan-monetarisierung.md` im Frontend, Abschnitt 4.
+Siehe `docs/plaene/monetarisierung.md` im Frontend, Abschnitt 4.
 """
 
 from django.db import models
