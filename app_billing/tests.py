@@ -5,14 +5,14 @@ Signatur ein Abo eintragen kann.
 
 import hashlib
 import hmac
-import importlib
 import json
 import time
 from datetime import timedelta
+from io import StringIO
 from unittest.mock import MagicMock, patch
 
 import requests
-from django.apps import apps
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -276,20 +276,30 @@ class AccountDeletionCancelsSubscriptionTests(APITestCase):
         self.assertTrue(Profile.objects.filter(pk=self.profile.pk).exists())
 
 
-class GrantExistingProfilesMigrationTests(TestCase):
-    def test_every_profile_gets_a_year(self):
-        migration = importlib.import_module(
-            "app_billing.migrations.0002_grant_existing_profiles"
-        )
+class GrantProCommandTests(TestCase):
+    def test_existing_profiles_get_a_year_once(self):
         profiles = [make_profile(), make_profile()]
 
-        migration.grant(apps, None)
+        call_command("grant_pro", "--existing", stdout=StringIO())
+        call_command("grant_pro", "--existing", stdout=StringIO())
 
         for profile in profiles:
             entitlement = Entitlement.objects.get(profile=profile)
             self.assertEqual(entitlement.source, "grant")
             days = (entitlement.expires_at - timezone.now()).days
             self.assertIn(days, (364, 365))
+
+    def test_single_profile_and_dry_run(self):
+        chosen, other = make_profile(), make_profile()
+
+        call_command("grant_pro", "--existing", "--dry-run", stdout=StringIO())
+        self.assertFalse(Entitlement.objects.exists())
+
+        call_command(
+            "grant_pro", "--profile", str(chosen.pk), "--days", "30", stdout=StringIO()
+        )
+        self.assertTrue(Entitlement.objects.filter(profile=chosen).exists())
+        self.assertFalse(Entitlement.objects.filter(profile=other).exists())
 
 
 @ENFORCED

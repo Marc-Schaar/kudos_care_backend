@@ -849,7 +849,9 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Status und Checkout-Konfiguration (öffentlicher Client-Token, Preis-Ids). Die
   **Kontolöschung kündigt vorher laufende Web-Abos** (`cancel_web_subscriptions()`); klappt
   das nicht → 502 `subscription_cancel_failed` und das Konto bleibt, statt ein zahlendes Abo
-  zu verwaisen. Migration `0002` schenkt allen Bestandsprofilen ein Jahr Pro.
+  zu verwaisen. `manage.py grant_pro --existing [--days 365]` schenkt allen Bestandsprofilen
+  Pro — **zum Verkaufsstart** ausführen, nicht beim Deploy, damit das Jahr ab dann zählt;
+  wiederholbar, `--profile ID` für Einzelne. Einrichtung: `kudos_care_frontend/docs/pro-einrichten.md`.
   **Was Pro ist** (`HasPro` an der View): `activities/<id>/summary|wear-impact|aero/`,
   `activities/aero-history/`, `bikes/<id>/next-ride|stats|condition-report/`,
   `components/<id>/weather-explanation|check-instructions/`, `assemblies/<id>/links/`,
@@ -1220,7 +1222,7 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   pausiert; Pro-Endpoints → 403 `pro_required`, freie bleiben frei, erst der zweite
   Laufradsatz ist Pro; Webhook nur mit gültiger, frischer Signatur, Kündigung zum
   Periodenende, ältere Ereignisse beleben nichts wieder; Kontolöschung kündigt das Abo bzw.
-  bricht bei Fehlschlag ab; Migration `0002` schenkt ein Jahr; Vorhersage-Mails nur mit Pro.
+  bricht bei Fehlschlag ab; `grant_pro` schenkt ein Jahr, nur einmal; Vorhersage-Mails nur mit Pro.
 - `app_radcomputer/tests.py`: Upload/Routen/Token-Refresh, Einstellungen, Orte (verschlüsselt),
   Wind; `RadcomputerLayoutSettingsTests` (Kartenstil, `data_pages` nur nach Form geprüft,
   unbekannte Feldschlüssel erlaubt) und `ActivityCompleteTests` (Tags per PUT, sofortiger
