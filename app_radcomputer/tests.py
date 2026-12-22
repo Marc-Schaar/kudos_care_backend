@@ -405,7 +405,8 @@ class RadcomputerLayoutSettingsTests(APITestCase):
         self.assertEqual(
             self.client.get("/api/radcomputer/settings/").data["bell_sound"], "classic"
         )
-        self.assertEqual(self.put({"bell_sound": "ding_dong"}).status_code, 200)
+        for sound in ("ice_cream", "horn", "ding_dong"):
+            self.assertEqual(self.put({"bell_sound": sound}).status_code, 200)
         stored = RadcomputerSettings.objects.get(profile=self.profile)
         self.assertEqual(stored.bell_sound, "ding_dong")
         self.assertEqual(self.put({"bell_sound": "hupe"}).status_code, 400)
