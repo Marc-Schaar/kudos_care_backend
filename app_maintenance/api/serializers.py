@@ -271,11 +271,12 @@ class ComponentTemplateSerializer(serializers.ModelSerializer[ComponentTemplate]
             "maintenance_kind",
             "default_in_group",
             "follows_wheel",
+            "brake_types",
             "notes",
             "group",
             "group_name",
         ]
-        read_only_fields = ["is_system", "follows_wheel"]
+        read_only_fields = ["is_system", "follows_wheel", "brake_types"]
 
 
 class ComponentCheckSerializer(serializers.ModelSerializer[ComponentCheck]):
@@ -616,6 +617,8 @@ class BikeSerializer(serializers.ModelSerializer[Bike]):
     bike_type_display = serializers.CharField(
         source="get_bike_type_display", read_only=True
     )
+    # Womit Bild und Katalog rechnen, auch wenn nichts angegeben ist (Bike.brakes).
+    brakes = serializers.DictField(child=serializers.CharField(), read_only=True)
     total_distance_km = serializers.SerializerMethodField()
     slots = serializers.SerializerMethodField()
 
@@ -631,6 +634,9 @@ class BikeSerializer(serializers.ModelSerializer[Bike]):
             "bike_type_display",
             "retired",
             "weight_kg",
+            "front_brake",
+            "rear_brake",
+            "brakes",
             "total_distance_km",
             "warn_status",
             "slots",
@@ -657,6 +663,8 @@ class BikeListSerializer(serializers.ModelSerializer[Bike]):
     bike_type_display = serializers.CharField(
         source="get_bike_type_display", read_only=True
     )
+    # Womit Bild und Katalog rechnen, auch wenn nichts angegeben ist (Bike.brakes).
+    brakes = serializers.DictField(child=serializers.CharField(), read_only=True)
     total_distance_km = serializers.SerializerMethodField()
     warn_status = serializers.SerializerMethodField()
 
@@ -670,6 +678,9 @@ class BikeListSerializer(serializers.ModelSerializer[Bike]):
             "bike_type_display",
             "retired",
             "weight_kg",
+            "front_brake",
+            "rear_brake",
+            "brakes",
             "total_distance_km",
             "warn_status",
         ]
@@ -792,12 +803,17 @@ class ComponentGroupSerializer(serializers.ModelSerializer[ComponentGroup]):
         ]
 
     def _templates(self, obj: ComponentGroup, kind: str):
-        bike_type = cast(dict, self.context).get("bike_type")
+        context = cast(dict, self.context)
+        bike_type = context.get("bike_type")
+        brakes = context.get("brakes")
         result = []
         for tpl in obj.templates.all():
             if tpl.maintenance_kind != kind:
                 continue
-            if bike_type and not tpl.applies_to(bike_type):
+            if brakes and tpl.brake_types:
+                if not tpl.fits(bike_type or "", brakes):
+                    continue
+            elif bike_type and not tpl.applies_to(bike_type):
                 continue
             result.append(ComponentTemplateSerializer(tpl).data)
         return result

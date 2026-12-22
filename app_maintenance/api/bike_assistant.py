@@ -23,7 +23,12 @@ import logging
 
 from django.db.models import Prefetch
 
-from app_maintenance.models import ComponentGroup, ComponentTemplate, MaintenanceKind
+from app_maintenance.models import (
+    BrakeType,
+    ComponentGroup,
+    ComponentTemplate,
+    MaintenanceKind,
+)
 
 from .ai_providers import get_ai_provider
 
@@ -136,7 +141,9 @@ def _format_lifetime(template) -> str:
     return " oder ".join(parts) if parts else "keine Vorgabe"
 
 
-def _catalog_prompt_block(groups: list[ComponentGroup], bike_type: str) -> str:
+def _catalog_prompt_block(
+    groups: list[ComponentGroup], bike_type: str, brakes: dict[str, str]
+) -> str:
     """
     Der erlaubte Katalog als Text — die KI darf nur diese IDs referenzieren.
 
@@ -150,7 +157,7 @@ def _catalog_prompt_block(groups: list[ComponentGroup], bike_type: str) -> str:
     for group in groups:
         lines.append(f"Baugruppe {group.id}: {group.name}")
         for template in group.templates.all():
-            if not template.applies_to(bike_type):
+            if not template.fits(bike_type, brakes):
                 continue
             kind = (
                 "Verschleissteil"
@@ -166,13 +173,13 @@ def _catalog_prompt_block(groups: list[ComponentGroup], bike_type: str) -> str:
 
 
 def _allowed_template_ids(
-    groups: list[ComponentGroup], bike_type: str
+    groups: list[ComponentGroup], bike_type: str, brakes: dict[str, str]
 ) -> dict[int, dict]:
     """Erlaubte Template-IDs -> Gruppen-/Art-Zuordnung, für die Validierung der Antwort."""
     allowed: dict[int, dict] = {}
     for group in groups:
         for template in group.templates.all():
-            if template.applies_to(bike_type):
+            if template.fits(bike_type, brakes):
                 allowed[template.id] = {
                     "group_id": group.id,
                     "maintenance_kind": template.maintenance_kind,
@@ -321,7 +328,9 @@ def suggest_setup(
     if not groups:
         return {"groups": [], "model": model, "manufacturer": manufacturer}
 
-    allowed = _allowed_template_ids(groups, bike.bike_type)
+    # Die Bremse steht am Rad fest: der Prompt bekommt nur passende Bremsteile zu sehen.
+    brakes = bike.brakes
+    allowed = _allowed_template_ids(groups, bike.bike_type, brakes)
 
     system_prompt = (
         "Du bist ein Fahrrad-Experte und hilfst einem Laien, sein Fahrrad in einer "
@@ -391,8 +400,10 @@ def suggest_setup(
         f"Modell: {model}\n"
         f"Baujahr: {year if year else 'unbekannt'}\n"
         f"Fahrradtyp: {bike.get_bike_type_display()} ({bike.bike_type})\n"
+        f"Bremse vorne: {BrakeType(brakes['front']).label}, "
+        f"hinten: {BrakeType(brakes['rear']).label}\n"
         + (f"Bekannte Serienausstattung: {spec}\n" if spec else "")
-        + f"\nKATALOG:\n{_catalog_prompt_block(groups, bike.bike_type)}\n"
+        + f"\nKATALOG:\n{_catalog_prompt_block(groups, bike.bike_type, brakes)}\n"
     )
 
     provider = get_ai_provider()
