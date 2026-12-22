@@ -608,7 +608,7 @@ class ActivitySummaryView(APIView):
 
 class ActivityWearImpactView(APIView):
     """
-    GET /api/activities/{id}/wear-impact/?refresh=true
+    GET /api/activities/{id}/wear-impact/?refresh=true|numbers_only=true
 
     Was diese eine Fahrt die Komponenten gekostet hat: je Kategorie der wetterbedingte
     Aufschlag (+X %) und je Komponente der Anteil an ihrer empfohlenen Lebensdauer.
@@ -618,6 +618,9 @@ class ActivityWearImpactView(APIView):
     die beteiligten Komponenten seither geändert haben (etwa weil ein Einbaudatum
     nachträglich korrigiert wurde) oder ?refresh=true übergeben wurde. Bleibt die KI
     aus, liefert der Endpoint trotzdem die berechneten Zahlen — nur ohne Erzähltext.
+
+    Mit ?numbers_only=true wird nie eine KI gefragt: Zahlen und höchstens ein noch
+    gültiger gespeicherter Text. Die Fahrt-Seite lädt damit von selbst.
     """
 
     permission_classes = [IsAuthenticated, HasPro]
@@ -664,6 +667,16 @@ class ActivityWearImpactView(APIView):
                     "summary": ride.wear_impact_summary,
                     "generated_at": ride.wear_impact_generated_at,
                     "cached": True,
+                }
+            )
+
+        if request.query_params.get("numbers_only") == "true":
+            return Response(
+                {
+                    "breakdown": breakdown,
+                    "summary": "",
+                    "generated_at": None,
+                    "cached": False,
                 }
             )
 
