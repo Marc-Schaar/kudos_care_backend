@@ -262,6 +262,24 @@ class ActivityWearImpactViewTests(RideWearBreakdownTests):
         self.assertEqual(mock_post.call_count, 1)
 
     @patch("app_maintenance.api.ai_providers.requests.post")
+    def test_numbers_only_never_asks_the_ai_but_serves_the_cache(self, mock_post):
+        mock_post.return_value = self._gemini_response("Gespeichert.")
+        ride = self._ride(RAINY, strava_id=23)
+        url = f"/api/activities/{ride.id}/wear-impact/"
+
+        first = self.client.get(f"{url}?numbers_only=true")
+
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(first.data["summary"], "")
+        self.assertGreater(first.data["breakdown"]["component_count"], 0)
+        mock_post.assert_not_called()
+
+        self.client.get(url)
+        cached = self.client.get(f"{url}?numbers_only=true")
+        self.assertTrue(cached.data["cached"])
+        self.assertNotEqual(cached.data["summary"], "")
+
+    @patch("app_maintenance.api.ai_providers.requests.post")
     def test_numbers_survive_an_ai_outage(self, mock_post):
         """
         Der Erzaehltext ist die Zugabe, die Zahlen sind die Aussage — ein

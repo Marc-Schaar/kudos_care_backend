@@ -274,7 +274,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `GET /api/activities/<id>/wear-impact/?refresh=true` liefert, was **diese eine Fahrt**
   die Komponenten gekostet hat (siehe `app_maintenance`); der Endpoint gibt die Zahlen
   auch dann zurück, wenn die KI ausfällt (`ai_unavailable: true` statt 503) — der
-  Erzähltext ist die Zugabe, die Zahlen sind die Aussage.
+  Erzähltext ist die Zugabe, die Zahlen sind die Aussage. `?numbers_only=true` fragt nie
+  eine KI (Zahlen plus höchstens gültiger Cache); damit lädt die Fahrt-Seite von selbst.
   Endpoint `GET /api/activities/<id>/summary/?refresh=true`
   liefert eine gecachte KI-Zusammenfassung der Fahrt (Distanz/Dauer/Wetter/Gegenwind);
   Cache-Felder `Ride.ai_summary`/`ai_summary_generated_at`, keine Staleness-Prüfung nötig
