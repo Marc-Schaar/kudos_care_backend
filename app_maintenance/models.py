@@ -36,6 +36,30 @@ class BikeType(models.TextChoices):
     OTHER = "other", "Sonstiges"
 
 
+class BrakeType(models.TextChoices):
+    """
+    Bremse je Laufrad. Gehört ans einzelne Rad, nicht an den Radtyp: ein Zeitfahrrad gibt
+    es mit Scheibe, mit Felgenbremse an der Sitzstrebe und mit Felgenbremse am Tretlager.
+    Hydraulisch und mechanisch sind getrennt, weil daran hängt, ob Flüssigkeit oder ein
+    Zug fällig wird.
+    """
+
+    DISC = "disc", "Scheibe, hydraulisch"
+    DISC_CABLE = "disc_cable", "Scheibe, mit Zug"
+    RIM = "rim", "Felge"
+    #: Nur hinten: unter den Kettenstreben hinter dem Tretlager (Aero- und Zeitfahrräder).
+    RIM_BB = "rim_bb", "Felge am Tretlager"
+
+
+FRONT_BRAKE_CHOICES = [
+    choice for choice in BrakeType.choices if choice[0] != BrakeType.RIM_BB
+]
+
+#: Was gilt, solange weder der Nutzer noch die eingetragenen Teile etwas sagen.
+DEFAULT_BRAKE = BrakeType.DISC
+DEFAULT_BRAKE_BY_TYPE = {BikeType.OTHER: BrakeType.RIM}
+
+
 class ComponentCategory(models.TextChoices):
     DRIVETRAIN = "drivetrain", "Antrieb"
     BRAKES = "brakes", "Bremsen"
@@ -143,6 +167,13 @@ class Bike(models.Model):
         blank=True,
         validators=[MinValueValidator(3), MaxValueValidator(40)],
     )
+    # Leer = nicht angegeben, dann gilt `brakes` (aus den Teilen, sonst Vorgabe je Typ).
+    front_brake = models.CharField(
+        max_length=12, choices=FRONT_BRAKE_CHOICES, blank=True, default=""
+    )
+    rear_brake = models.CharField(
+        max_length=12, choices=BrakeType.choices, blank=True, default=""
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -184,6 +215,36 @@ class Bike(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.get_bike_type_display()})"
+
+    @property
+    def brakes(self) -> dict[str, str]:
+        """
+        Die Bremsen, mit denen Bild und Katalog rechnen: die Angabe des Nutzers, sonst was
+        die montierten Teile hergeben (Felgenbeläge → Felge), sonst die Vorgabe je Typ.
+        Rechnet auf geprefetchten Slots ohne eigene Query.
+        """
+        return {
+            "front": self.front_brake or self._guess_brake(MountPosition.FRONT),
+            "rear": self.rear_brake or self._guess_brake(MountPosition.REAR),
+        }
+
+    def _guess_brake(self, position: str) -> str:
+        slots = self.slots.all()
+        if "slots" not in getattr(self, "_prefetched_objects_cache", {}):
+            slots = slots.select_related("template").prefetch_related("components")
+        possible = None
+        for slot in slots:
+            fits = slot.template.brake_types
+            if not fits or slot.template.position != position:
+                continue
+            if slot.mounted_component is None:
+                continue
+            possible = set(fits) if possible is None else possible & set(fits)
+        # Reihenfolge der Choices: hydraulisch vor Zug, Sitzstrebe vor Tretlager.
+        for brake in BrakeType.values:
+            if possible and brake in possible:
+                return brake
+        return DEFAULT_BRAKE_BY_TYPE.get(BikeType(self.bike_type), DEFAULT_BRAKE).value
 
     @property
     def total_distance_km(self) -> float | None:
@@ -414,6 +475,15 @@ class ComponentTemplate(models.Model):
             "ein zweites Laufrad angelegt wird. Siehe BikeAssembly.linked_components."
         ),
     )
+    brake_types = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            "Liste von BrakeType-Keys, zu denen dieses Bremsteil gehört (Beläge, "
+            "Scheibe, Zug, Flüssigkeit). Ist sie gesetzt, entscheidet die Bremse des "
+            "Rads statt applicable_bike_types. Leer = kein Bremsteil."
+        ),
+    )
     notes = models.TextField(blank=True)
 
     objects = ComponentTemplateQuerySet.as_manager()
@@ -435,6 +505,17 @@ class ComponentTemplate(models.Model):
         if not self.applicable_bike_types:
             return True
         return bike_type in self.applicable_bike_types
+
+    def fits(self, bike_type: str, brakes: dict[str, str]) -> bool:
+        """
+        Passt die Vorlage an dieses Rad? Bei Bremsteilen zählt die Bremse und nicht der
+        Typ: sonst bekäme ein Zeitfahrrad gar keine Beläge und ein Rennrad nie eine
+        Scheibe angeboten. Ohne Seite reicht es, wenn eine der beiden Bremsen passt.
+        """
+        if not self.brake_types:
+            return self.applies_to(bike_type)
+        sides = [brakes[self.position]] if self.position else list(brakes.values())
+        return any(brake in self.brake_types for brake in sides)
 
 
 class AssemblyStatus(models.TextChoices):

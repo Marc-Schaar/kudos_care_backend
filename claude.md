@@ -461,6 +461,15 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   kommt daraus, nie aus `wear_km` gegen `effective_warn_km` — sonst steht nach einer
   Freigabe „863 km drüber“ neben Grün. „Wieder prüfen in X km“ gilt auch für die
   Wetter-Achse.
+  **Bremsen gehören ans einzelne Rad, nicht an den Radtyp:** `Bike.front_brake`/`rear_brake`
+  (`BrakeType`: `disc` | `disc_cable` | `rim` | `rim_bb` = Felge am Tretlager, nur hinten;
+  leer = nicht angegeben). Gelesen wird immer `Bike.brakes` (`{"front", "rear"}`): Angabe,
+  sonst aus den montierten Teilen, sonst Vorgabe je Typ. Bild und Bremspunkte im Frontend
+  hängen daran. `ComponentTemplate.brake_types` sagt, zu welchen Bremsen ein Teil passt;
+  ist es gesetzt, entscheidet `template.fits(bike_type, brakes)` nach der Bremse statt nach
+  `applicable_bike_types` (vorher bekam ein Zeitfahrrad gar keine Beläge angeboten). Gilt für
+  `GET groups/?bike_id=`, `available_groups`, `group_detail` und Kudo. Migration `0037` setzt
+  die Werte im Katalog; die Fixture bleibt ohne das Feld, weil Migration `0002` sie lädt.
   **`api/usage.py` ist die einzige Quelle dafür, wann ein Teil am Rad war und wie viele
   km darauf fallen** (analog zu `app_dashboard/api/wind.py`). Die Regel ist ein Satz:
   **eine Fahrt gehört den Teilen, die zu ihrem Startzeitpunkt am Rad waren.** km werden
@@ -1086,6 +1095,8 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   `IntervalBaselineTests`, `BulkInstalledAtOnParkedWheelsTests`, `NotificationDedupeTests`,
   `StatusFieldTests` (Constraint gegen zwei montierte Teile je Slot, Zeiträume folgen dem
   Status).
+- `app_maintenance/test_brakes.py`: Bremse je Seite setzen (vorne nie am Tretlager),
+  Ableitung aus den Teilen, Katalog und Kudo bieten nur passende Bremsteile an.
 - `app_maintenance/test_merge_area_twins.py`: `MergeUngroupedAreaTwinsTests` — Migration
   `0027` legt ungruppierte Alt-Plätze in den Platz ihres Bereichs zusammen; Kopplungen
   überleben, sind beide Plätze belegt, bleibt alles stehen.

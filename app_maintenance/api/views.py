@@ -3,8 +3,10 @@ import logging
 
 from django.db import transaction
 from django.db.models import Prefetch, ProtectedError
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.functional import cached_property
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -1056,6 +1058,7 @@ def _group_templates_prefetch(athlete: Profile) -> Prefetch:
 
 class ComponentGroupListView(AthleteMixin, generics.ListAPIView):
     """
+    GET /api/maintenance/groups/?bike_id=7      → passend zu Typ und Bremsen des Rads
     GET /api/maintenance/groups/?bike_type=gravel
 
     Katalog aller Baugruppen-Blueprints mit genesteten Templates (parts/
@@ -1066,14 +1069,32 @@ class ComponentGroupListView(AthleteMixin, generics.ListAPIView):
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
-        ctx["bike_type"] = self.request.query_params.get("bike_type")
+        bike = self._bike
+        if bike is not None:
+            ctx["bike_type"] = bike.bike_type
+            ctx["brakes"] = bike.brakes
+        else:
+            ctx["bike_type"] = self.request.query_params.get("bike_type")
         return ctx
+
+    @cached_property
+    def _bike(self) -> Bike | None:
+        bike_id = self.request.query_params.get("bike_id")
+        if not bike_id:
+            return None
+        if not bike_id.isdigit():
+            raise Http404
+        return get_object_or_404(Bike, pk=bike_id, athlete=self.get_athlete())
 
     def get_queryset(self):
         qs = ComponentGroup.objects.prefetch_related(
             _group_templates_prefetch(self.get_athlete())
         )
-        bike_type = self.request.query_params.get("bike_type")
+        bike_type = (
+            self._bike.bike_type
+            if self._bike is not None
+            else self.request.query_params.get("bike_type")
+        )
         if bike_type:
             qs = [g for g in qs if g.applies_to(bike_type)]
         return qs
@@ -1123,7 +1144,8 @@ class BikeAssemblyListView(AthleteMixin, APIView):
         bike = self.get_bike()
         athlete = self.get_athlete()
         # Ein gemeinsamer Context, damit die Fahrten nur einmal geladen werden.
-        context: dict = {}
+        # `brakes`: in „Bremse hinten“ nachtragen lässt sich nur, was zur Bremse passt.
+        context: dict = {"brakes": bike.brakes}
 
         assemblies = (
             BikeAssembly.objects.filter(bike=bike)
@@ -1171,6 +1193,7 @@ class BikeAssemblyListView(AthleteMixin, APIView):
                     many=True,
                     context={
                         "bike_type": bike.bike_type,
+                        "brakes": context["brakes"],
                         "used_group_ids": used_group_ids,
                     },
                 ).data,
