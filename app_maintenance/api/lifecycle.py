@@ -18,6 +18,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from ..models import (
@@ -68,6 +70,17 @@ def _refresh_weather(components: Iterable[Component | None]) -> None:
                 "Wetter-Verschleiss-Berechnung fuer Komponente %s fehlgeschlagen.",
                 component.pk,
             )
+
+
+def _touch(components: Iterable[Component]) -> None:
+    """
+    Ändert sich ein Nutzungszeitraum rückwirkend, stimmt der gespeicherte KI-Text zu
+    Fahrten aus dieser Zeit nicht mehr. Dessen Staleness hängt an `updated_at`
+    (`services.ride_wear_impact_is_stale`), und Zeiträume haben kein eigenes Datum.
+    """
+    Component.objects.filter(pk__in=[c.pk for c in components]).update(
+        updated_at=timezone.now()
+    )
 
 
 # ── Einzelne Teile ───────────────────────────────────────────────────────────────
@@ -299,6 +312,7 @@ def set_installed_on(component: Component, day: datetime.date) -> None:
         )
     start = start_of_day(day)
     with transaction.atomic():
+        displaced = _make_room(component, start)
         periods = list(component.periods.order_by("started_at"))
         survivors = [p for p in periods if p.ended_at is None or p.ended_at > start]
         for period in periods:
@@ -328,7 +342,53 @@ def set_installed_on(component: Component, day: datetime.date) -> None:
                 ComponentUsagePeriod.objects.create(
                     component=component, started_at=window_start, ended_at=window_end
                 )
-        _refresh_weather([component])
+        _refresh_weather([component, *displaced])
+
+
+def _ahead_of(
+    component: Component, start: datetime.datetime
+) -> list[ComponentUsagePeriod]:
+    """
+    Zeiträume anderer Teile im selben Platz, in die ein Einbau dieses Teils schon ab
+    `start` (statt ab seinem bisherigen Beginn) hineinreichte.
+    """
+    first = component.periods.order_by("started_at").first()
+    if first is None or start >= first.started_at:
+        return []
+    overlapping = (
+        ComponentUsagePeriod.objects.filter(
+            component__slot=component.slot, started_at__lt=first.started_at
+        )
+        .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=start))
+        .exclude(component=component)
+        .select_related("component__slot__template")
+    )
+    return list(overlapping)
+
+
+def _make_room(component: Component, start: datetime.datetime) -> list[Component]:
+    """
+    Wer den Einbau zurückdatiert, sagt damit auch, wann das vorige Teil abkam: dessen
+    Einsatz endet dann ab `start`. Sonst zählten dieselben Fahrten für beide Teile. Wäre
+    das vorige Teil danach nie am Rad gewesen, passt das Datum nicht.
+    """
+    displaced: dict[int, Component] = {}
+    for period in _ahead_of(component, start):
+        other = period.component
+        if period.started_at >= start:
+            if not other.periods.filter(started_at__lt=start).exists():
+                _reject(
+                    f"'{other.label}' war ab {period.started_at:%d.%m.%Y} an diesem "
+                    "Platz. Das Einbaudatum muss danach liegen.",
+                    "date_before_mount",
+                )
+            period.delete()
+        else:
+            period.ended_at = start
+            period.save(update_fields=["ended_at"])
+        displaced[other.pk] = other
+    _touch(displaced.values())
+    return list(displaced.values())
 
 
 def set_installed_on_bulk(
@@ -351,6 +411,10 @@ def set_installed_on_bulk(
     updated = 0
     with transaction.atomic():
         for component in components.select_related("slot__assembly", "slot__template"):
+            # Ein Stichtag fürs ganze Rad schreibt bekannte Wechsel nicht um: saß vorher
+            # ein anderes Teil im Platz, stimmt das Einbaudatum dieses Teils schon.
+            if _ahead_of(component, start_of_day(day)):
+                continue
             set_installed_on(component, day)
             updated += 1
             if component.slot.assembly is not None:
@@ -572,6 +636,8 @@ def activate_assembly(
             ):
                 outgoing.linked_components.add(planned.replaces)
 
+        if on is not None and on < ride_clock_now().date():
+            _touch(touched)
         _refresh_weather(touched)
     return plan
 
@@ -761,6 +827,7 @@ def log_interval_done(
             note=note,
             previous_done_at=interval.last_done_at,
             previous_baseline_at=interval.km_baseline_at,
+            previous_notified_status=interval.last_warn_notified_status,
         )
         if interval.last_done_at is None or day >= interval.last_done_at:
             interval.last_done_at = day
@@ -791,5 +858,14 @@ def undo_interval_log(interval: MaintenanceInterval) -> None:
             older.done_at if older else None
         )
         interval.km_baseline_at = log.previous_baseline_at
-        interval.save(update_fields=["last_done_at", "km_baseline_at", "updated_at"])
+        # Schon gemeldet bleibt gemeldet, sonst käme dieselbe Mail noch einmal.
+        interval.last_warn_notified_status = log.previous_notified_status
+        interval.save(
+            update_fields=[
+                "last_done_at",
+                "km_baseline_at",
+                "last_warn_notified_status",
+                "updated_at",
+            ]
+        )
         log.delete()

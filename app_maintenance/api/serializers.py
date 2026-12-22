@@ -77,6 +77,18 @@ def slots_on_bike(bike: Bike) -> list[ComponentSlot]:
     ]
 
 
+def deciding_axis(axes: list[dict]) -> dict | None:
+    """
+    Die Achse, die den Status bestimmt (größter verbrauchter Anteil), oder None ohne
+    Grenze. App und Mails nennen genau diese Zahl — so können Text und Ampel nicht
+    auseinanderlaufen. Bei Gleichstand gewinnt die zuerst genannte Achse.
+    """
+    measurable = [a for a in axes if a["used"] is not None and a["limit"]]
+    if not measurable:
+        return None
+    return max(measurable, key=lambda a: a["used"] / a["limit"])
+
+
 def compute_wear(
     component: Component,
     ledger: RideLedger | None = None,
@@ -100,6 +112,8 @@ def compute_wear(
 
     `wear_ratio` ist der verbrauchte Anteil der Lebensdauer auf der schlechtesten
     Achse — damit lassen sich Teile untereinander und gegen Intervalle sortieren.
+    `wear_basis` ist diese Achse in Zahlen (`unit`, `used`, `limit`, `weather`,
+    `since_check`): nach einer Prüfung also ab der Prüfung gezählt, nicht ab dem Einbau.
 
     `as_of` erlaubt eine Projektion auf ein zukünftiges Datum (siehe
     app_notifications — "voraussichtlich unsafe bei nächster Fahrt"), Default (None)
@@ -173,15 +187,36 @@ def compute_wear(
         weather_wear_km = component.weather_wear_km + extra_km
         baseline = latest_check.checked_at_weather_wear_km if latest_check else None
         weather_km_for_status = weather_wear_km - (baseline or 0.0)
-    status_weather, ratio_weather = axis_status(weather_km_for_status, warn_km)
+    # Dieselbe Grenze wie die km-Achse: „wieder prüfen in X km" gilt für beide, sonst
+    # meldete sich ein bewusst aufgeschobenes Teil über das Wetter doch früher.
+    status_weather, ratio_weather = axis_status(weather_km_for_status, threshold_km)
 
     ratios = [r for r in (ratio_km, ratio_days, ratio_weather) if r is not None]
+    since_check = latest_check is not None
+
+    def axis(unit: str, used: float | None, limit: float | None, weather=False) -> dict:
+        return {
+            "unit": unit,
+            "used": round(used, 1) if used is not None else None,
+            "limit": limit,
+            "weather": weather,
+            "since_check": since_check,
+        }
+
+    basis = deciding_axis(
+        [
+            axis("km", km_for_status, threshold_km),
+            axis("km", weather_km_for_status, threshold_km, weather=True),
+            axis("days", days_for_status, threshold_days),
+        ]
+    )
 
     return {
         "wear_km": wear_km,
         "wear_days": wear_days,
         "weather_wear_km": weather_wear_km,
         "wear_ratio": round(max(ratios), 3) if ratios else None,
+        "wear_basis": basis,
         "warn_status_km": status_km,
         "warn_status_days": status_days,
         "warn_status_weather_km": status_weather,
@@ -290,6 +325,7 @@ class ComponentSerializer(serializers.ModelSerializer[Component]):
     wear_km = serializers.SerializerMethodField()
     wear_days = serializers.SerializerMethodField()
     wear_ratio = serializers.SerializerMethodField()
+    wear_basis = serializers.SerializerMethodField()
     warn_status_km = serializers.SerializerMethodField()
     warn_status_days = serializers.SerializerMethodField()
     warn_status_weather_km = serializers.SerializerMethodField()
@@ -320,6 +356,7 @@ class ComponentSerializer(serializers.ModelSerializer[Component]):
             "wear_km",
             "wear_days",
             "wear_ratio",
+            "wear_basis",
             "warn_status_km",
             "warn_status_days",
             "weather_wear_km",
@@ -383,6 +420,9 @@ class ComponentSerializer(serializers.ModelSerializer[Component]):
 
     def get_wear_ratio(self, obj):
         return self._get_wear(obj)["wear_ratio"]
+
+    def get_wear_basis(self, obj):
+        return self._get_wear(obj)["wear_basis"]
 
     def get_warn_status_km(self, obj):
         return self._get_wear(obj)["warn_status_km"]
@@ -709,7 +749,7 @@ class MaintenanceIntervalSerializer(serializers.ModelSerializer[MaintenanceInter
     def get_days_since(self, obj: MaintenanceInterval) -> int | None:
         if obj.last_done_at is None:
             return None
-        return (date.today() - obj.last_done_at).days
+        return obj.days_since_done()
 
     def get_usage_ratio(self, obj: MaintenanceInterval) -> float | None:
         ratio = obj.usage_ratio(self._ledger(obj))

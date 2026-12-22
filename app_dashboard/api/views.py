@@ -375,6 +375,7 @@ class ActivityDetailView(APIView):
         data = serializer.validated_data
 
         fields = []
+        previous_name = ride.name
         if "name" in data:
             ride.name = data["name"]
             fields.append("name")
@@ -385,6 +386,15 @@ class ActivityDetailView(APIView):
         if "aero_positions" in data:
             ride.aero_positions = data["aero_positions"]
             fields.append("aero_positions")
+        # Die KI-Texte nennen Fahrt- und Radnamen bzw. die Teile des Rads.
+        if ride.bike_id != previous_bike:
+            ride.wear_impact_summary = ""
+            ride.wear_impact_generated_at = None
+            fields += ["wear_impact_summary", "wear_impact_generated_at"]
+        if ride.bike_id != previous_bike or ride.name != previous_name:
+            ride.ai_summary = ""
+            ride.ai_summary_generated_at = None
+            fields += ["ai_summary", "ai_summary_generated_at"]
         ride.save(update_fields=fields)
 
         # Die km der Teile zählen live; gespeichert ist nur der Wetter-Verschleiß.

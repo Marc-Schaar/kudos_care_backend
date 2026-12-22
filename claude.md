@@ -122,6 +122,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Zusammenfassung → 403 `strava_data_no_ai`, `wear-impact` → Zahlen mit
   `strava_data: true`; Wetter-Erklärung, Prüfanleitung und Zustandsbericht prüfen, ob eine
   Strava-Fahrt in den Nutzungszeiträumen der Teile liegt (eine vor dem Einbau zählt nicht).
+  Beim Trennen verschwinden die Fahrten, ihre km stecken aber im Übertrag: darum setzt
+  `strava_disconnect.py` `Component.has_strava_history`, und die Sperre bleibt.
   **Diese Prüfung steht vor dem Cache**, anders als die Einwilligung: ein gespeicherter
   Text dazu ist selbst abgeleitete Strava-Daten. Migration `app_maintenance/0033` hat die
   vorhandenen gelöscht. Neue KI-Endpoints brauchen diese Prüfung ebenso. Kudo (Rad-Assistent)
@@ -208,7 +210,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `prior_km`/`prior_weather_km` um den Strava-Anteil erhöht, und — sonst würde eine fällige
   Kette wieder grün — `ComponentCheck.carried_km` (km nach der letzten Prüfung) und
   `MaintenanceInterval.carried_km` (km seit der letzten Erledigung, gebunden an
-  `carried_km_baseline`; eine neue Erledigung zählt ohne Übertrag). Ein Webhook-`delete` auf
+  `carried_km_baseline`; eine neue Erledigung zählt ohne Übertrag); dasselbe für die
+  Wetter-Achse in `ComponentCheck.carried_weather_km`. Ein Webhook-`delete` auf
   eine eigene Fahrt entknüpft sie nur.
   **Auf Strava gelöscht** (`api/strava_deleted.py::forget_strava_activity()`): Strava-Fahrten
   weg, eigene entknüpft, Räder neu gerechnet. Policy §6.3 verlangt das binnen 48 h, §6.2
@@ -414,7 +417,10 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `kudos_care_frontend/.../app-landing/models/wear-formula.ts`, Änderungen dort nachziehen),
   `ComponentCheck` (Log eines Checks/Release, optional `condition_pct` + Snooze;
   `baseline_moment()` = ab hier zählen die km für den Warn-Status neu, plus `carried_km`
-  für km, deren Fahrten beim Trennen von Strava gelöscht wurden;
+  für km, deren Fahrten beim Trennen von Strava gelöscht wurden. Die Wetter-km bei der
+  Prüfung rechnet `WeatherWearService._refresh_check_baselines()` bei jedem Recompute nach,
+  sonst machten nachgetragene Vor-km ein freigegebenes Teil wieder rot.
+  `previous_notified_status` merkt sich den Mail-Dedupe fürs Zurücknehmen;
   `DELETE components/<id>/check/` nimmt die letzte Prüfung zurück).
   `AthleteMixin` (`api/views.py`) scoped alle Querysets auf das Profil des eingeloggten
   Users (`app_auth/profiles.py::profile_for()`).
@@ -449,6 +455,11 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   die Tage-Achse auf ein zukünftiges Datum, `extra_km` (geschätzte Strecke der nächsten
   Fahrt) zählt auf km- und Wetter-Achse mit Faktor 1 — beides für Fahrt-Vorhersage-Mail
   und Prognose. Ohne `extra_km` sah die Vorhersage km-begrenzte Teile nie kommen.
+  **`wear_basis`** (`unit`/`used`/`limit`/`weather`/`since_check`, `deciding_axis()`) ist die
+  Achse, die den Status bestimmt, in Zahlen. Jeder Text „noch X“/„X drüber“ in App und Mail
+  kommt daraus, nie aus `wear_km` gegen `effective_warn_km` — sonst steht nach einer
+  Freigabe „863 km drüber“ neben Grün. „Wieder prüfen in X km“ gilt auch für die
+  Wetter-Achse.
   **`api/usage.py` ist die einzige Quelle dafür, wann ein Teil am Rad war und wie viele
   km darauf fallen** (analog zu `app_dashboard/api/wind.py`). Die Regel ist ein Satz:
   **eine Fahrt gehört den Teilen, die zu ihrem Startzeitpunkt am Rad waren.** km werden
@@ -631,7 +642,9 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   zieht dabei den Beginn der Baugruppe mit zurück (`pull_first_period_back()`); eine Zeit
   im Keller dazwischen fällt per `intersect_windows()` heraus. Ohne das zeigte der
   naheliegende Ablauf „Baugruppe heute anlegen, dann die Teile aufs echte Datum
-  setzen" 0 km. Nach vorne geschoben wird nie. **`POST bikes/<id>/installed-at/`**
+  setzen" 0 km. Nach vorne geschoben wird nie. Saß in der Zeit ein Vorgänger im selben
+  Platz, endet er am neuen Einbautag (`_make_room()`), geht das nicht auf → 400
+  `date_before_mount`; sonst zählte jede Fahrt für beide Teile. **`POST bikes/<id>/installed-at/`**
   (`set_installed_on_bulk()`) setzt das für alle montierten Teile auf einmal, optional
   auf eine Baugruppe begrenzt; ohne Begrenzung nur, was am Rad ist — ein geparkter Satz
   hat seine eigene Geschichte. `set_prior_km()` gibt der Wetter-Achse dieselbe
@@ -759,9 +772,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   aus `compute_wear()` die `WearLine`s, gruppiert je Rad, formuliert Betreff
   (nennt das dringendste Teil) und Überschrift und formatiert deutsche Daten
   (`LANGUAGE_CODE` ist `en-us`, der `date`-Filter schriebe „Saturday"). Die
-  Restwert-Regel ist eine **Kopie von `partRemaining()`** im Frontend
-  (`app-maintenance/shared/utils/utils.ts`), damit Mail und App dieselbe Zahl nennen —
-  Änderungen dort nachziehen. Design prüfen ohne Versand:
+  Zahl kommt aus `wear_basis` (`compute_wear()`), aus dem auch `partRemaining()` im Frontend
+  liest; nur die Formulierung steht an beiden Stellen. Design prüfen ohne Versand:
   `python manage.py preview_emails --text --open` (schickt die Beispieldaten durch
   dieselben Helfer und gibt den Betreff mit aus). `send_templated_email()` gibt bei
   Opt-out/fehlender E-Mail/Versandfehler `False` zurück statt zu werfen. Drei E-Mail-Typen, alle über `tasks.py`: (1) Willkommens-Mail
@@ -785,15 +797,18 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   ist sie das schon, deckt (2) den Fall bereits ab, keine doppelte Mail. **Das gilt je
   Teil, nicht je Rad**: früher fiel das ganze Rad heraus, sobald irgendein Teil kritisch
   war, und ein liegengelassenes Teil schaltete die Vorhersage dauerhaft ab. Intervalle
-  werden genauso projiziert. Warum ein Rad keine Mail bekommt, zeigt
+  werden genauso projiziert. Dedupe über das **ungeklemmte** Datum (`next_ride_raw`): in einer
+  Pause ist das vorhergesagte Datum immer „heute“, die Mail käme sonst täglich. Warum ein Rad keine Mail bekommt, zeigt
   `python manage.py notification_diagnose [--profile ID]` (verschickt nichts, keine
   Adressen im Output), auf dem Server per Workflow `notification_diagnose.yml` samt
   Supervisor-Status von Worker und Beat. `tasks.py` liegt
   bewusst auf oberster Ebene statt unter `api/` (siehe Celery-Autodiscover-Hinweis unten).
 - **`app_strava_webhook`** — Strava-Push-Webhook, Endpoint **außerhalb** von `/api/`:
   `/strava/webhook/`. `GET` = Subscription-Challenge, `POST` → Celery-Task
-  `process_strava_webhook` (max_retries=3): `delete` → `forget_strava_activity()`, `create` importiert via
-  `StravaImportService`. Management-Command `resync_strava_activities.py` für manuelles
+  `process_strava_webhook`: `delete` → `forget_strava_activity()`, `create` importiert via
+  `StravaImportService`. **Der Webhook ist nicht signiert**, jeder kann ihn aufrufen: vor
+  Löschen und Trennen fragt `_strava_refuses()` deshalb bei Strava nach (Aktivität 401/404
+  bzw. `/athlete` 401). Netzfehler, 429 und 5xx → später erneut statt löschen. Management-Command `resync_strava_activities.py` für manuelles
   Re-Enqueue fehlgeschlagener Imports.
 - **`app_radcomputer`** — Backend für den Radcomputer im Frontend (Fahrt aufzeichnen am
   Lenker). **Aufgezeichnete Fahrten gehen nicht hier durch**, sondern an
@@ -1049,6 +1064,9 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   Prüfung/Erledigung), `IntersectWindowsTests` (Rückdatieren überspringt die Kellerzeit),
   `RideClockTests` (die Uhr der Fahrten, `moment_for`), `BackfillConversionTests` (die
   Umrechnung aus Migration `0025` verschiebt keine angezeigten km).
+- `app_maintenance/test_consistency.py`: Text und Ampel widersprechen sich nicht
+  (`wear_basis`, Freigabe, Snooze auf der Wetter-Achse, nachgetragene Vor-km), Rückdatieren
+  zählt keine Fahrt doppelt, Zurücknehmen löst keine zweite Mail aus.
 - `app_maintenance/test_part_lifecycle.py`: **die Abläufe der Teile-Verwaltung, von der
   API aus durchgespielt** (`api/lifecycle.py`) — jeder Test war im alten Stand falsch
   oder unmöglich. `TireSwapTests` (km zählen immer für den Reifen, der drauf ist; jede
@@ -1226,8 +1244,7 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   eine Strava-Fahrt in ihren Zeiträumen liegt; Migration `0033` löscht nur Betroffenes.
   `app_dashboard/test_strava_deleted.py`: auf Strava Gelöschtes wird entfernt bzw.
   entknüpft, der Backfill löscht nur bei 404 auf Streams **und** Aktivität.
-  Keine eigenen Tests für `app_strava_webhook` (der `delete`-Pfad läuft über
-  `forget_strava_activity()`, `create` über `test_strava_roundtrip.py`).
+  Den Webhook samt Rückfrage bei Strava deckt `test_strava_roundtrip.py` ab.
 - `app_billing/tests.py`: ohne `BILLING_ENFORCED` hat jeder Pro; gültig/abgelaufen/gekündigt/
   pausiert; Pro-Endpoints → 403 `pro_required`, freie bleiben frei, erst der zweite
   Laufradsatz ist Pro; Webhook nur mit gültiger, frischer Signatur, Kündigung zum

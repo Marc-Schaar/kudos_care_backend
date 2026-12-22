@@ -465,6 +465,8 @@ class ComponentCheckView(ComponentActionView):
                 checked_at=ride_clock_now().date(),
                 baseline_at=ride_clock_now(),
                 checked_at_weather_wear_km=component.weather_wear_km,
+                carried_weather_km=0.0,
+                previous_notified_status=component.last_warn_notified_status,
                 **serializer.validated_data,
             )
             # Wird das Teil später wieder kritisch, soll wieder eine Mail kommen. Der
@@ -486,7 +488,11 @@ class ComponentCheckView(ComponentActionView):
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        check.delete()
+        with transaction.atomic():
+            # Schon gemeldet bleibt gemeldet, sonst käme dieselbe Mail noch einmal.
+            component.last_warn_notified_status = check.previous_notified_status
+            component.save(update_fields=["last_warn_notified_status", "updated_at"])
+            check.delete()
         return self.respond(pk)
 
 

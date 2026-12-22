@@ -15,7 +15,11 @@ je Teil und Intervall, der Unterschied „alle Fahrten" gegen „ohne Strava-Fah
 - km seit der letzten Prüfung → `ComponentCheck.carried_km` (der Status rechnet ab
   der Prüfung; ohne Übertrag würde eine fällige Kette wieder grün),
 - km seit der letzten Erledigung → `MaintenanceInterval.carried_km`,
-- Wetter-km → `Component.prior_weather_km`.
+- Wetter-km → `Component.prior_weather_km`, seit der Prüfung →
+  `ComponentCheck.carried_weather_km`.
+
+Teile mit solchen Überträgen tragen `has_strava_history`: die Zahlen stammen weiter aus
+Strava-Daten und dürfen in keinen KI-Text (`strava_policy.py`).
 
 Danach stehen Ampel, km und Wetter-Achse genau wie vorher. Was verloren geht, ist
 gewollt: Karten, Verlauf, Jahresbilanz und Gesamt-km des Rads aus diesen Fahrten.
@@ -74,7 +78,8 @@ def freeze_wear_without_strava(profile: Profile) -> None:
             )
             if lost > 0:
                 component.prior_km = round((component.prior_km or 0.0) + lost, 1)
-                component.save(update_fields=["prior_km"])
+                component.has_strava_history = True
+                component.save(update_fields=["prior_km", "has_strava_history"])
             latest_check = component.checks.first()
             if latest_check is not None:
                 since = latest_check.baseline_moment()
@@ -129,6 +134,16 @@ def disconnect_strava(
         )
     )
 
+    # Dasselbe seit der letzten Prüfung — daran hängt die Wetter-Ampel.
+    since_check_before = {
+        component.pk: component.weather_wear_km
+        - (check.checked_at_weather_wear_km or 0.0)
+        for component in Component.objects.filter(
+            slot__bike__athlete=profile, weather_wear_km__isnull=False
+        ).prefetch_related("checks")
+        if (check := component.checks.first()) is not None
+    }
+
     with transaction.atomic():
         Profile.objects.select_for_update().filter(pk=profile.pk).first()
         freeze_wear_without_strava(profile)
@@ -156,6 +171,8 @@ def disconnect_strava(
                 )
                 component.weather_wear_km = before
                 component.save(update_fields=["prior_weather_km", "weather_wear_km"])
+            if component.pk in since_check_before:
+                _carry_weather_since_check(component, since_check_before[component.pk])
 
     logger.info(
         "Strava von Profil %s getrennt: %s Fahrten gelöscht, %s entknüpft.",
@@ -164,6 +181,24 @@ def disconnect_strava(
         kept,
     )
     return DisconnectResult(deleted_rides=deleted, kept_rides=kept)
+
+
+def _carry_weather_since_check(component: Component, since_check_km: float) -> None:
+    """Hält die Wetter-km seit der letzten Prüfung fest, wie sie vor dem Löschen waren."""
+    check = component.checks.first()
+    if check is None or component.weather_wear_km is None:
+        return
+    since = check.baseline_moment()
+    ridden = sum(
+        km
+        for start, km in WeatherWearService.weighted_rides(component)
+        if start >= since
+    )
+    check.carried_weather_km = round(max(since_check_km - ridden, 0.0), 1)
+    check.checked_at_weather_wear_km = round(
+        component.weather_wear_km - since_check_km, 1
+    )
+    check.save(update_fields=["carried_weather_km", "checked_at_weather_wear_km"])
 
 
 def _revoke(connection: StravaConnection) -> None:

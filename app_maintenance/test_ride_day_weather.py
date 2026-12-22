@@ -36,13 +36,20 @@ from .models import (
 )
 
 
-def _hourly(day: date, *, precip: float = 0.0, temp: float = 15.0, wind: float = 10.0):
+def _hourly(
+    day: date,
+    *,
+    precip: float = 0.0,
+    temp: float = 15.0,
+    wind: float = 10.0,
+    night: float = 9.0,
+):
     times = [f"{day.isoformat()}T{h:02d}:00" for h in range(24)]
     return {
         "time": times,
         # Nachts deutlich kälter und mit Gewitter: darf das Fahrfenster nicht färben.
         "temperature_2m": [temp if 8 <= h < 20 else -5.0 for h in range(24)],
-        "precipitation": [precip if 8 <= h < 20 else 9.0 for h in range(24)],
+        "precipitation": [precip if 8 <= h < 20 else night for h in range(24)],
         "precipitation_probability": [70 if 8 <= h < 20 else 100 for h in range(24)],
         "wind_speed_10m": [wind] * 24,
         "wind_gusts_10m": [wind * 2] * 24,
@@ -158,11 +165,19 @@ class RideDayWeatherTests(TestCase):
 
     def test_dry_day_says_no_surcharge(self) -> None:
         with mock.patch.object(
-            forecast_weather.requests, "get", return_value=self._response()
+            forecast_weather.requests, "get", return_value=self._response(night=0.0)
         ):
             result = ride_day_weather(self.bike, self.day)
         self.assertIsNone(result["report"]["wear"]["driver"])
         self.assertIn("Kein Wetteraufschlag", result["report"]["wear"]["text"])
+
+    def test_night_rain_leaves_the_road_wet_in_the_morning(self) -> None:
+        with mock.patch.object(
+            forecast_weather.requests, "get", return_value=self._response(night=9.0)
+        ):
+            result = ride_day_weather(self.bike, self.day)
+        self.assertEqual(result["report"]["precipitation_mm"], 0.0)
+        self.assertEqual(result["report"]["wear"]["driver"], "rain")
 
     def test_beyond_the_horizon_is_not_fetched(self) -> None:
         with mock.patch.object(forecast_weather.requests, "get") as get:
