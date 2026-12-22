@@ -1,3 +1,4 @@
+import requests
 from celery import shared_task
 
 from app_auth.api.utils import strava_get
@@ -6,6 +7,45 @@ from app_dashboard.api.services import StravaImportService
 from app_dashboard.api.strava_deleted import forget_strava_activity
 from app_dashboard.api.strava_disconnect import disconnect_strava
 from app_notifications.services import send_disconnect_confirmation
+
+STRAVA_API = "https://www.strava.com/api/v3"
+#: Löschungen müssen ankommen (Policy: binnen 48 h), also länger probieren als Importe.
+DELETE_MAX_RETRIES = 30
+DELETE_MAX_COUNTDOWN = 45 * 60
+
+
+def _connection_for(athlete_id) -> StravaConnection | None:
+    return (
+        StravaConnection.objects.select_related("profile")
+        .filter(athlete_id=athlete_id)
+        .first()
+    )
+
+
+def _strava_refuses(connection: StravaConnection, path: str, refusals: set) -> bool:
+    """
+    Fragt bei Strava nach, bevor etwas gelöscht wird. Der Webhook ist nicht signiert:
+    jeder kann einen Widerruf oder eine Löschung für eine fremde Athleten-Id schicken.
+
+    True, wenn Strava mit einem Status aus `refusals` antwortet oder schon das
+    Erneuern des Tokens ablehnt (Zugriff widerrufen). Wirft bei Netzfehlern, 429 und
+    5xx — dann weiß man es noch nicht.
+    """
+    try:
+        response = strava_get(connection, f"{STRAVA_API}{path}")
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code in (400, 401):
+            return True
+        raise
+    if response.status_code in refusals:
+        return True
+    response.raise_for_status()
+    return False
+
+
+def _retry_delete(task, exc):
+    countdown = min(60 * 4**task.request.retries, DELETE_MAX_COUNTDOWN)
+    return task.retry(exc=exc, countdown=countdown, max_retries=DELETE_MAX_RETRIES)
 
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=60)
@@ -19,13 +59,15 @@ def process_strava_webhook(self, data):
     if data.get("object_type") == "athlete":
         updates = data.get("updates") or {}
         if event_type == "update" and str(updates.get("authorized")).lower() == "false":
-            connection = (
-                StravaConnection.objects.select_related("profile")
-                .filter(athlete_id=athlete_id)
-                .first()
-            )
+            connection = _connection_for(athlete_id)
             if connection is None:
                 return f"Athlet {athlete_id} ist nicht verbunden."
+            try:
+                revoked = _strava_refuses(connection, "/athlete", {401})
+            except requests.RequestException as exc:
+                raise _retry_delete(self, exc)
+            if not revoked:
+                return f"Athlet {athlete_id}: Strava gibt weiter Zugriff, ignoriert."
             profile = connection.profile
             result = disconnect_strava(profile, revoke_at_strava=False)
             send_disconnect_confirmation(profile, result)
@@ -33,6 +75,15 @@ def process_strava_webhook(self, data):
         return "Athleten-Update ohne Bedeutung für Kudos Care."
 
     if event_type == "delete":
+        connection = _connection_for(athlete_id)
+        if connection is None:
+            return f"Athlet {athlete_id} ist nicht verbunden."
+        try:
+            gone = _strava_refuses(connection, f"/activities/{activity_id}", {401, 404})
+        except requests.RequestException as exc:
+            raise _retry_delete(self, exc)
+        if not gone:
+            return f"Aktivität {activity_id} gibt es bei Strava noch, ignoriert."
         deleted_count, unlinked = forget_strava_activity(
             activity_id, athlete_id=athlete_id
         )
@@ -47,11 +98,7 @@ def process_strava_webhook(self, data):
         if not activity_id or event_type != "create":
             return "Kein Import nötig"
 
-        connection = (
-            StravaConnection.objects.select_related("profile")
-            .filter(athlete_id=athlete_id)
-            .first()
-        )
+        connection = _connection_for(athlete_id)
         if connection is None:
             return (
                 f"Keine Strava-Verbindung für Athlet {athlete_id}, kein Import möglich."
@@ -69,8 +116,14 @@ def process_strava_webhook(self, data):
 
             response.raise_for_status()
 
+            activity = response.json()
+            # Strava liefert auch öffentliche Aktivitäten anderer Athleten.
+            owner = (activity.get("athlete") or {}).get("id")
+            if owner is not None and str(owner) != str(athlete_id):
+                return f"Aktivität {activity_id} gehört nicht Athlet {athlete_id}."
+
             StravaImportService.sync_activity_to_db(
-                response.json(),
+                activity,
                 connection.profile,
             )
             return f"Aktivität {activity_id} importiert"

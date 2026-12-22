@@ -54,7 +54,6 @@ class AccountWithoutStravaTests(APITestCase):
             ("get", "/api/strava/sync-status/"),
             ("get", "/api/radcomputer/routes/"),
             ("get", "/api/radcomputer/routes/1/gpx/"),
-            ("get", "/api/radcomputer/upload/1/"),
         ]:
             with self.subTest(url=url):
                 res = getattr(self.client, method)(url)

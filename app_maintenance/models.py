@@ -253,8 +253,7 @@ class ComponentGroup(models.Model):
     Baugruppe im Katalog, die mehrere ComponentTemplates verbindet, die
     physisch typischerweise zusammen gewechselt werden (z.B. "Laufrad vorne"
     umfasst Reifen/Felge/Nabenlager/Speichen/Felgenband vorne). Grundlage für
-    den Baugruppen-Flow (siehe app_maintenance/api/views.py::BikeAssemblyListView
-    und AssemblySwapView). Bewusst generisch gehalten — weitere Gruppen (z.B. "Bremse vorne") lassen
+    den Baugruppen-Flow (siehe app_maintenance/api/views.py::BikeAssemblyListView). Bewusst generisch gehalten — weitere Gruppen (z.B. "Bremse vorne") lassen
     sich rein über den Admin anlegen, ohne Codeänderung.
 
     Dient als Blueprint: pro Bike wird daraus eine `BikeAssembly`-Instanz
@@ -961,6 +960,11 @@ class Component(models.Model):
         help_text="warn_status_overall zum Zeitpunkt der letzten Warn-E-Mail.",
     )
 
+    # Beim Trennen von Strava gehen die km der gelöschten Fahrten in `prior_km` über.
+    # Sie bleiben aus Strava-Daten abgeleitet, also gilt die KI-Sperre weiter
+    # (app_dashboard/api/strava_policy.py), auch wenn keine Strava-Fahrt mehr da ist.
+    has_strava_history = models.BooleanField(default=False)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1145,9 +1149,9 @@ class ComponentCheck(models.Model):
         null=True,
         blank=True,
         help_text=(
-            "component.weather_wear_km zum Zeitpunkt der Prüfung — Baseline, damit "
-            "der wetterbereinigte Warn-Status nach einer Freigabe ebenfalls zurückgesetzt "
-            "wird (analog zu baseline_at für die km-Achse)."
+            "Wetter-km bis zur Prüfung — Baseline, damit der wetterbereinigte "
+            "Warn-Status nach einer Freigabe ebenfalls zurückgesetzt wird (analog zu "
+            "baseline_at für die km-Achse). Wird mit weather_wear_km neu gerechnet."
         ),
     )
     condition_pct = models.PositiveSmallIntegerField(
@@ -1171,6 +1175,13 @@ class ComponentCheck(models.Model):
     # trotzdem stehen bleiben. Gehört zu genau dieser Prüfung: eine neue setzt die
     # Baseline neu und zählt ohne Übertrag.
     carried_km = models.FloatField(default=0.0)
+    # Dasselbe für die Wetter-Achse. NULL = vor diesem Feld geprüft; hat die Prüfung
+    # dann schon einen `carried_km`, bleibt ihr Schnappschuss stehen, weil sich der
+    # Wetteranteil der gelöschten Fahrten nicht mehr rekonstruieren lässt.
+    carried_weather_km = models.FloatField(null=True, blank=True)
+    # Für „Prüfung zurücknehmen": stellt den Mail-Dedupe wieder her, sonst käme
+    # dieselbe Warnung ein zweites Mal.
+    previous_notified_status = models.CharField(max_length=20, blank=True, default="")
     note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -1293,6 +1304,12 @@ class MaintenanceInterval(models.Model):
     def km_since_done(self, ledger: RideLedger | None = None) -> float:
         return interval_km_since_done(self, ledger or RideLedger.for_bike(self.bike_id))
 
+    def days_since_done(self, as_of: date | None = None) -> int | None:
+        """Tage seit der letzten Erledigung; kurz nach Mitternacht (Server: UTC) nie negativ."""
+        if self.last_done_at is None:
+            return None
+        return max(((as_of or date.today()) - self.last_done_at).days, 0)
+
     def usage_ratio(
         self,
         ledger: RideLedger | None = None,
@@ -1303,12 +1320,12 @@ class MaintenanceInterval(models.Model):
         Verbrauchter Anteil des Intervalls, schlechteste Achse. None = keine Grenze.
         `extra_km` rechnet eine geschätzte nächste Fahrt drauf, wie bei `compute_wear`.
         """
-        as_of = as_of or date.today()
         ratios: list[float] = []
         if self.interval_km:
             ratios.append((self.km_since_done(ledger) + extra_km) / self.interval_km)
-        if self.interval_days and self.last_done_at:
-            ratios.append((as_of - self.last_done_at).days / self.interval_days)
+        days = self.days_since_done(as_of)
+        if self.interval_days and days is not None:
+            ratios.append(days / self.interval_days)
         return max(ratios) if ratios else None
 
     def status(
@@ -1338,6 +1355,7 @@ class MaintenanceLog(models.Model):
     # wiederherstellen kann, auch wenn es davor noch gar keinen Eintrag gab.
     previous_done_at = models.DateField(null=True, blank=True)
     previous_baseline_at = models.DateTimeField(null=True, blank=True)
+    previous_notified_status = models.CharField(max_length=20, blank=True, default="")
     note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

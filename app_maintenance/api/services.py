@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Iterable
-from datetime import date
+from datetime import date, datetime
 
 from django.db.models import Max, Q
 from django.utils import timezone
@@ -197,6 +197,12 @@ class WeatherWearService:
     @staticmethod
     def calculate_weather_wear_km(component: Component) -> tuple[float, int]:
         """Reine Berechnung (liest DB, schreibt nicht). Gibt (weather_wear_km, ride_count) zurück."""
+        rides = WeatherWearService.weighted_rides(component)
+        return round(sum(km for _, km in rides), 1), len(rides)
+
+    @staticmethod
+    def weighted_rides(component: Component) -> list[tuple[datetime, float]]:
+        """(Start, Wetter-km) jeder Fahrt in den Nutzungszeiträumen des Teils."""
         from app_dashboard.models import Ride
 
         coeff = WeatherSensitivityCoefficient.objects.filter(
@@ -208,11 +214,11 @@ class WeatherWearService:
                 component.slot.template.category,
                 component.pk,
             )
-            return 0.0, 0
+            return []
 
         windows = component_windows(component)
         if not windows:
-            return 0.0, 0
+            return []
 
         # Ein Q-Zweig je Nutzungszeitraum — nur Fahrten, bei denen das Teil auch
         # wirklich am Rad war. Halboffen, damit beim Tausch A → B jede Fahrt genau
@@ -230,8 +236,7 @@ class WeatherWearService:
             distance__isnull=False,
         ).only("distance", "weather_data", "start_date", "elapsed_time")
 
-        total_km = 0.0
-        ride_count = 0
+        weighted: list[tuple[datetime, float]] = []
         for ride in rides:
             distance_km = ride.distance / 1000
             multiplier = (
@@ -241,19 +246,37 @@ class WeatherWearService:
                 if ride.weather_data
                 else 1.0
             )
-            total_km += distance_km * multiplier
-            ride_count += 1
+            weighted.append((ride.start_date, distance_km * multiplier))
+        return weighted
 
-        return round(total_km, 1), ride_count
+    @staticmethod
+    def _refresh_check_baselines(
+        component: Component, rides: list[tuple[datetime, float]], total: float
+    ) -> None:
+        """
+        Rechnet die Wetter-Baseline der Prüfungen aus den Fahrten nach. Als reiner
+        Schnappschuss zählte sie alles, was sich danach an der Zeit *vor* der Prüfung
+        änderte (Vor-km, Einbaudatum, nachimportierte Fahrt), als Verschleiß seither —
+        die km-Achse schneidet dagegen nach Zeit, und ein freigegebenes Teil wurde rot.
+        """
+        for check in component.checks.all():
+            if check.carried_km and check.carried_weather_km is None:
+                continue  # Altbestand nach „Strava trennen", siehe Model
+            since = check.baseline_moment()
+            ridden = sum(km for start, km in rides if start >= since)
+            baseline = round(total - ridden - (check.carried_weather_km or 0.0), 1)
+            if check.checked_at_weather_wear_km != baseline:
+                check.checked_at_weather_wear_km = baseline
+                check.save(update_fields=["checked_at_weather_wear_km"])
 
     @staticmethod
     def recompute_component(component: Component) -> Component:
-        weather_wear_km, ride_count = WeatherWearService.calculate_weather_wear_km(
-            component
-        )
+        rides = WeatherWearService.weighted_rides(component)
+        weather_wear_km, ride_count = round(sum(km for _, km in rides), 1), len(rides)
         # + prior_weather_km: was das Teil schon hatte, bevor es hier erfasst wurde —
         # analog zu prior_km in compute_wear().
         total = weather_wear_km + (component.prior_weather_km or 0.0)
+        WeatherWearService._refresh_check_baselines(component, rides, total)
         if (
             component.weather_wear_computed_at is not None
             and component.weather_wear_km == total
@@ -697,13 +720,8 @@ def interval_due(
     `as_of` verschiebt die Tage-, `extra_km` die km-Achse. Die Zeile baut
     `app_notifications.presentation.interval_line()` daraus.
     """
-    as_of = as_of or date.today()
     km = interval.km_since_done(ledger) + extra_km if interval.interval_km else None
-    days = (
-        (as_of - interval.last_done_at).days
-        if interval.interval_days and interval.last_done_at
-        else None
-    )
+    days = interval.days_since_done(as_of) if interval.interval_days else None
     return {
         "status": interval.status(ledger, as_of=as_of, extra_km=extra_km),
         "km": km,
@@ -772,7 +790,7 @@ def get_new_component_warnings(
 def get_predicted_unsafe_bikes(profile: Profile) -> list[dict]:
     """
     Ermittelt Bikes des Profils mit Teilen oder Pflege-Intervallen, die HEUTE noch nicht
-    kritisch sind, aber laut Fahrt-Vorhersage (predict_next_ride_date/predict_next_ride_km)
+    kritisch sind, aber laut Fahrt-Vorhersage (ride_rhythm)
     mit der naechsten voraussichtlichen Fahrt kritisch werden: Tage-Achse auf das
     vorhergesagte Datum projiziert, km- und Wetter-Achse um die geschaetzte Strecke dieser
     Fahrt erhoeht (siehe compute_wear(..., as_of=..., extra_km=...)).
@@ -783,19 +801,21 @@ def get_predicted_unsafe_bikes(profile: Profile) -> list[dict]:
     die Vorhersage für dieses Rad dauerhaft ab.
     """
     from app_dashboard.api.services import (  # inline: Cross-App, siehe Architektur-Notiz
-        predict_next_ride_date,
-        predict_next_ride_km,
+        ride_rhythm,
     )
 
     results = []
     bikes = Bike.objects.filter(athlete=profile, retired=False)
     for bike in bikes:
-        predicted_date = predict_next_ride_date(bike)
-        if predicted_date is None:
+        rhythm = ride_rhythm(bike)
+        if rhythm is None:
             continue
-        if bike.predicted_unsafe_notified_for_date == predicted_date:
+        # Dedupe über die ungeklemmte Schätzung: in einer Fahrpause ist `next_ride` jeden
+        # Tag „heute", und die Mail käme täglich. `next_ride_raw` ändert erst eine neue Fahrt.
+        if bike.predicted_unsafe_notified_for_date == rhythm.next_ride_raw:
             continue
-        predicted_km = predict_next_ride_km(bike) or 0.0
+        predicted_date = rhythm.next_ride
+        predicted_km = rhythm.median_km or 0.0
 
         slots = (
             ComponentSlot.objects.on_bike(bike)
@@ -836,6 +856,7 @@ def get_predicted_unsafe_bikes(profile: Profile) -> list[dict]:
             {
                 "bike": bike,
                 "predicted_date": predicted_date,
+                "dedupe_date": rhythm.next_ride_raw,
                 "predicted_km": predicted_km,
                 "components": projected_components,
                 "weather": ride_day_weather(bike, predicted_date)["report"],
