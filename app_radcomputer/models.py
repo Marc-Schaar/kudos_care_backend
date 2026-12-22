@@ -33,13 +33,21 @@ class RadcomputerSettings(models.Model):
         FASTBIKE = "fastbike"
 
     class BellSound(models.TextChoices):
-        # Klänge der Klingel, erzeugt im Frontend (`core/audio-feedback.ts`, `BELL_SOUNDS`).
-        CLASSIC = "classic"  # zwei Anschläge, wie bisher
+        # Klänge der Klingel, im Frontend (`core/bell-sounds.ts`): Aufnahmen und erzeugte.
+        CLASSIC = "classic"  # Fahrradklingel mit Daumenhebel
         SINGLE = "single"  # ein kräftiger Anschlag
         DING_DONG = "ding_dong"  # hoch, dann tief
         TRIPLE = "triple"  # drei schnelle Anschläge
         BRASS = "brass"  # tiefe Messingglocke, lang nachklingend
         RATTLE = "rattle"  # Drehklingel, schnelles Rasseln
+        ICE_CREAM = "ice_cream"  # Melodie vom Eiswagen
+        HORN = "horn"  # Ballhupe
+        TRAM = "tram"  # Straßenbahnglocke
+        TRUCK = "truck"  # Lkw-Horn
+        STEAM = "steam"  # Dampfpfeife
+        COWBELL = "cowbell"
+        DUCK = "duck"  # Quietscheente
+        LASER = "laser"
 
     class MapStyle(models.TextChoices):
         # OSM-Standard, CyclOSM (Radwege, Belag, Radinfrastruktur), OpenTopoMap
