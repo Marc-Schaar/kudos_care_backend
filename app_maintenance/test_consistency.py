@@ -72,6 +72,39 @@ class ReleasedPartTests(ConsistencyCase):
             places=3,
         )
 
+    def test_weather_share_covers_the_same_time_as_the_basis(self):
+        # Sonst steht der Aufschlag seit dem Einbau neben den km seit der Prüfung.
+        self.ride(1000, weather=RAINY)
+        self.recompute()
+        self.check_tire(snooze_km=1000)
+        self.ride(100, weather=RAINY)
+        self.recompute()
+
+        wear = self.wear()
+        basis = wear["wear_basis"]
+
+        self.assertTrue(basis["weather"])
+        self.assertTrue(basis["since_check"])
+        self.assertEqual(basis["tacho"], 100)
+        self.assertGreater(basis["used"], basis["tacho"])
+        self.assertLess(
+            basis["used"] - basis["tacho"], wear["weather_wear_km"] - wear["wear_km"]
+        )
+
+    def test_weather_share_without_a_check_counts_from_the_install(self):
+        self.ride(1000, weather=RAINY)
+        self.recompute()
+
+        wear = self.wear()
+
+        self.assertEqual(wear["wear_basis"]["tacho"], wear["wear_km"])
+
+    def test_dry_part_has_no_weather_share(self):
+        self.ride(1000)
+        self.recompute()
+
+        self.assertIsNone(self.wear()["wear_basis"]["tacho"])
+
     def test_later_prior_km_are_not_wear_since_the_check(self):
         self.ride(100, weather=RAINY)
         self.check_tire()
