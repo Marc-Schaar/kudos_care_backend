@@ -456,8 +456,10 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   die Tage-Achse auf ein zukünftiges Datum, `extra_km` (geschätzte Strecke der nächsten
   Fahrt) zählt auf km- und Wetter-Achse mit Faktor 1 — beides für Fahrt-Vorhersage-Mail
   und Prognose. Ohne `extra_km` sah die Vorhersage km-begrenzte Teile nie kommen.
-  **`wear_basis`** (`unit`/`used`/`limit`/`weather`/`since_check`, `deciding_axis()`) ist die
-  Achse, die den Status bestimmt, in Zahlen. Jeder Text „noch X“/„X drüber“ in App und Mail
+  **`wear_basis`** (`unit`/`used`/`limit`/`weather`/`tacho`/`since_check`, `deciding_axis()`) ist
+  die Achse, die den Status bestimmt, in Zahlen. `tacho` sind auf der Wetter-Achse die
+  gefahrenen km desselben Zeitraums (sonst `null`); der Wetteraufschlag neben `used` kommt nur
+  daraus, nie aus `weather_wear_km - wear_km`, das zählt immer ab dem Einbau. Jeder Text „noch X“/„X drüber“ in App und Mail
   kommt daraus, nie aus `wear_km` gegen `effective_warn_km` — sonst steht nach einer
   Freigabe „863 km drüber“ neben Grün. „Wieder prüfen in X km“ gilt auch für die
   Wetter-Achse.

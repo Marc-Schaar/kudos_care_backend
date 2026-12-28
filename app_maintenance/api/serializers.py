@@ -114,6 +114,8 @@ def compute_wear(
     Achse — damit lassen sich Teile untereinander und gegen Intervalle sortieren.
     `wear_basis` ist diese Achse in Zahlen (`unit`, `used`, `limit`, `weather`,
     `since_check`): nach einer Prüfung also ab der Prüfung gezählt, nicht ab dem Einbau.
+    Auf der Wetter-Achse nennt `tacho` die gefahrenen km desselben Zeitraums, `used` minus
+    `tacho` ist also der Wetteraufschlag; auf den anderen Achsen ist es None.
 
     `as_of` erlaubt eine Projektion auf ein zukünftiges Datum (siehe
     app_notifications — "voraussichtlich unsafe bei nächster Fahrt"), Default (None)
@@ -200,6 +202,7 @@ def compute_wear(
             "used": round(used, 1) if used is not None else None,
             "limit": limit,
             "weather": weather,
+            "tacho": round(km_for_status, 1) if weather else None,
             "since_check": since_check,
         }
 
