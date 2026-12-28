@@ -8,11 +8,18 @@ from unittest.mock import patch
 from django.utils import timezone
 from rest_framework import status
 
+from app_maintenance.api.services import (
+    WeatherWearService,
+    bike_coefficients,
+    ride_wear_breakdown,
+)
+from app_maintenance.api.year_stats import bike_year_stats
 from app_maintenance.models import (
     Bike,
     BikeAssembly,
     BikeType,
     Component,
+    ComponentCategory,
     ComponentGroup,
     ComponentSlot,
     ComponentTemplate,
@@ -166,3 +173,76 @@ class BrakeCatalogTests(BrakeTestBase):
             self.assertIn("Bremsbeläge Felge hinten", prompt)
             self.assertNotIn("Bremsscheibe", prompt)
         self.assertTrue(calls)
+
+
+class BottomBracketBrakeRainTests(BrakeTestBase):
+    """Am Tretlager kommt mehr Spritzwasser an: 1.1 statt 0.9 Regengewicht, nur hinten."""
+
+    LIGHT_RAIN = {
+        "precipitation": [0.5],
+        "temperature_2m": [15.0],
+        "wind_speed_10m": [10.0],
+    }
+    DRY = {**LIGHT_RAIN, "precipitation": [0.0]}
+
+    def setUp(self):
+        super().setUp()
+        for side in ("vorne", "hinten"):
+            self.mount(f"Bremsbeläge Felge {side}")
+        self.advance(days=1)
+
+    def set_rear(self, brake: str) -> None:
+        res = self.client.patch(self.url(), {"rear_brake": brake}, format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.bike.refresh_from_db()
+
+    def weather_km(self, side: str) -> float:
+        return Component.objects.get(
+            slot__bike=self.bike, slot__template__name=f"Bremsbeläge Felge {side}"
+        ).weather_wear_km
+
+    def test_rain_counts_more_at_the_bottom_bracket_only(self):
+        self.ride(100, weather=self.LIGHT_RAIN)
+        self.set_rear("rim_bb")
+        self.assertAlmostEqual(self.weather_km("hinten"), 210)
+        self.assertAlmostEqual(self.weather_km("vorne"), 190)
+
+    def test_dry_rides_cost_the_same(self):
+        self.ride(100, weather=self.DRY)
+        self.set_rear("rim_bb")
+        self.assertAlmostEqual(self.weather_km("hinten"), 100)
+
+    def test_switching_back_recomputes(self):
+        self.ride(100, weather=self.LIGHT_RAIN)
+        self.set_rear("rim_bb")
+        self.set_rear("rim")
+        self.assertAlmostEqual(self.weather_km("hinten"), 190)
+
+    def test_other_brake_changes_do_not_recompute(self):
+        with patch.object(WeatherWearService, "recompute_bike") as recompute:
+            self.set_rear("rim")
+        recompute.assert_not_called()
+
+    def test_ride_and_year_name_the_most_affected_part(self):
+        ride = self.ride(100, weather=self.LIGHT_RAIN)
+        self.set_rear("rim_bb")
+        brakes = next(
+            c
+            for c in ride_wear_breakdown(ride)["categories"]
+            if c["category"] == ComponentCategory.BRAKES
+        )
+        self.assertEqual((brakes["extra_pct"], brakes["extra_km"]), (110, 110))
+        self.assertEqual(
+            {p["name"]: p["effective_km"] for p in brakes["components"]},
+            {"Bremsbeläge Felge vorne": 190, "Bremsbeläge Felge hinten": 210},
+        )
+        year = bike_year_stats(self.bike, ride.start_date.year)["weather_wear"]
+        self.assertEqual([w["extra_km"] for w in year], [110])
+
+    def test_without_a_rear_part_the_bike_has_no_extra(self):
+        Component.objects.filter(
+            slot__template__name="Bremsbeläge Felge hinten"
+        ).delete()
+        self.bike.rear_brake = "rim_bb"
+        (brakes,) = bike_coefficients(self.bike, [ComponentCategory.BRAKES])
+        self.assertAlmostEqual(brakes.rain_sensitivity, 0.9)
