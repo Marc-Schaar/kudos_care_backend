@@ -6,7 +6,7 @@ Rechnet mit **derselben** Formel wie `WeatherWearService` (`WeatherWearCalculato
 derselben Regel für „nass" wie das Frontend (`WET_MM_PER_HOUR` in
 `app-activity/models/ride-insights.ts`, dort nachziehen). Persistiert wird nichts: die
 Bilanz ist eine Summe über die Fahrten eines Jahres, drei Queries unabhängig von deren
-Anzahl.
+Anzahl (mit Bremse am Tretlager eine mehr, siehe `bike_coefficients`).
 """
 
 from datetime import UTC, datetime
@@ -17,10 +17,9 @@ from app_maintenance.models import (
     ComponentCategory,
     ComponentSlot,
     ComponentStatus,
-    WeatherSensitivityCoefficient,
 )
 
-from .services import WeatherWearCalculator
+from .services import WeatherWearCalculator, bike_coefficients
 
 #: Ab hier zählt eine Fahrt als nass (mm/h während der Fahrt). Kopie des Frontend-Werts.
 WET_MM_PER_HOUR = 0.2
@@ -62,9 +61,7 @@ def bike_year_stats(bike: Bike, year: int) -> dict:
         .filter(components__status=ComponentStatus.MOUNTED)
         .values_list("template__category", flat=True)
     )
-    coefficients = list(
-        WeatherSensitivityCoefficient.objects.filter(category__in=categories)
-    )
+    coefficients = bike_coefficients(bike, categories)
 
     distance_km = 0.0
     ride_count = 0

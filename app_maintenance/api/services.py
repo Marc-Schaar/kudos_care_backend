@@ -1,3 +1,4 @@
+import copy
 import logging
 from collections.abc import Iterable
 from datetime import date, datetime
@@ -10,11 +11,14 @@ from app_dashboard.api.ride_rain import ride_precipitation
 from app_dashboard.api.road_wetness import rain_tier, ride_wetness
 from app_maintenance.models import (
     Bike,
+    BrakeType,
     Component,
     ComponentCategory,
     ComponentCheck,
     ComponentSlot,
+    ComponentStatus,
     MaintenanceInterval,
+    MountPosition,
     WeatherSensitivityCoefficient,
 )
 
@@ -42,6 +46,11 @@ WIND_FACTOR_CAP = 1.0
 # Eine Kette im nassen Winterbetrieb hält etwa ein Drittel so lange wie im Trockenen;
 # mit 2.0 war die Regenfahrt nach oben abgeschnitten, bevor sie diesen Wert erreichte.
 MAX_MULTIPLIER = 3.0
+# Eine Felgenbremse am Tretlager sitzt tief hinter der Kurbel, wo Spritzwasser und Dreck
+# vom Reifen ankommen; ihre Teile bekommen deshalb mehr Regengewicht als eine Bremse an der
+# Sitzstrebe. Richtwert, keine Messung: Fahrer berichten von mehr Schmutz, Zahlen zum
+# Verschleiß gibt es dazu nicht.
+BOTTOM_BRACKET_BRAKE_RAIN_EXTRA = 0.2
 
 
 def _clamp(value: float, lo: float, hi: float) -> float:
@@ -58,6 +67,60 @@ DRIVER_LABELS = {
     "cold": "Kälte",
     "wind": "Wind",
 }
+
+
+def _more_rain(coeff: WeatherSensitivityCoefficient) -> WeatherSensitivityCoefficient:
+    """Kopie mit dem Aufschlag der Tretlager-Bremse, nie gespeichert."""
+    exposed = copy.copy(coeff)
+    exposed.rain_sensitivity += BOTTOM_BRACKET_BRAKE_RAIN_EXTRA
+    return exposed
+
+
+def coefficient_for(
+    component: Component, coeff: WeatherSensitivityCoefficient
+) -> WeatherSensitivityCoefficient:
+    """
+    Das Gewicht der Kategorie, angepasst an den Platz des Teils. Einziger Fall: die
+    Hinterradbremse am Tretlager (`BOTTOM_BRACKET_BRAKE_RAIN_EXTRA`). Gelesen wird
+    `rear_brake` direkt, weil `Bike.brakes` diese Bremse nie aus den Teilen errät.
+    """
+    slot = component.slot
+    if (
+        slot.template.category == ComponentCategory.BRAKES
+        and slot.template.position == MountPosition.REAR
+        and slot.bike.rear_brake == BrakeType.RIM_BB
+    ):
+        return _more_rain(coeff)
+    return coeff
+
+
+def bike_coefficients(
+    bike: Bike, categories: Iterable[str]
+) -> list[WeatherSensitivityCoefficient]:
+    """
+    Gewichte je Kategorie fürs ganze Rad (Jahresbilanz, Fahrtag-Wetter). Eine Zahl je
+    Kategorie heißt: das am stärksten betroffene Teil zählt, wie in `ride_wear_breakdown`.
+    """
+    coefficients = list(
+        WeatherSensitivityCoefficient.objects.filter(category__in=set(categories))
+    )
+    if bike.rear_brake != BrakeType.RIM_BB:
+        return coefficients
+    has_rear_brake_part = (
+        ComponentSlot.objects.on_bike(bike)
+        .filter(
+            template__category=ComponentCategory.BRAKES,
+            template__position=MountPosition.REAR,
+            components__status=ComponentStatus.MOUNTED,
+        )
+        .exists()
+    )
+    if not has_rear_brake_part:
+        return coefficients
+    return [
+        _more_rain(coeff) if coeff.category == ComponentCategory.BRAKES else coeff
+        for coeff in coefficients
+    ]
 
 
 class WeatherWearCalculator:
@@ -215,6 +278,7 @@ class WeatherWearService:
                 component.pk,
             )
             return []
+        coeff = coefficient_for(component, coeff)
 
         windows = component_windows(component)
         if not windows:
@@ -308,7 +372,7 @@ class WeatherWearService:
         components = (
             Component.objects.filter(slot__bike=bike, periods__isnull=False)
             .distinct()
-            .select_related("slot__template", "slot__assembly")
+            .select_related("slot__template", "slot__assembly", "slot__bike")
             .prefetch_related("periods")
         )
         count = 0
@@ -335,6 +399,9 @@ def ride_wear_breakdown(ride) -> dict:
     alle Bremsen-Teile teilen sich denselben Prozentsatz, nur der Anteil an der jeweils
     empfohlenen Lebensdauer unterscheidet sich je Komponente.
 
+    Ausnahme ist die Bremse am Tretlager (`coefficient_for`): dann steht an der Kategorie
+    der Wert des am stärksten betroffenen Teils, jedes Teil behält seinen eigenen.
+
     Berücksichtigt werden Komponenten, die **zum Zeitpunkt der Fahrt** am Rad waren —
     nicht die heute montierten: maßgeblich sind ihre Nutzungszeiträume. Nie montierte
     Ersatzteile und eine damals geparkte Baugruppe bleiben also draußen, ein seither
@@ -355,7 +422,7 @@ def ride_wear_breakdown(ride) -> dict:
             periods__started_at__lte=ride.start_date,
         )
         .distinct()
-        .select_related("slot__template", "slot__assembly")
+        .select_related("slot__template", "slot__assembly", "slot__bike")
     )
 
     coefficients = {
@@ -370,6 +437,7 @@ def ride_wear_breakdown(ride) -> dict:
         coeff = coefficients.get(template.category)
         if coeff is None:
             continue
+        coeff = coefficient_for(component, coeff)
 
         detail = WeatherWearCalculator.ride_multiplier_detail(
             ride.weather_data, coeff, ride.start_date, ride.elapsed_time
@@ -384,17 +452,20 @@ def ride_wear_breakdown(ride) -> dict:
             {
                 "category": template.category,
                 "category_display": template.get_category_display(),
-                "multiplier": round(multiplier, 3),
-                "extra_pct": round((multiplier - 1) * 100),
-                # Je Kategorie, nicht je Teil aufsummiert: der Aufschlag hängt am
-                # Multiplikator der Kategorie, und den zahlt jedes ihrer Teile gleich.
-                # Summiert stünde bei zwei Bremsteilen der doppelte Aufschlag da.
-                "extra_km": round(extra_km, 2),
-                "dominant_driver": detail["dominant_driver"],
-                "dominant_driver_display": DRIVER_LABELS.get(detail["dominant_driver"]),
+                "multiplier": 0.0,
                 "components": [],
             },
         )
+        if round(multiplier, 3) > entry["multiplier"]:
+            entry |= {
+                "multiplier": round(multiplier, 3),
+                "extra_pct": round((multiplier - 1) * 100),
+                # Je Kategorie, nicht je Teil aufsummiert: summiert stünde bei zwei
+                # Bremsteilen der doppelte Aufschlag da.
+                "extra_km": round(extra_km, 2),
+                "dominant_driver": detail["dominant_driver"],
+                "dominant_driver_display": DRIVER_LABELS.get(detail["dominant_driver"]),
+            }
         entry["components"].append(
             {
                 "id": component.pk,
@@ -890,18 +961,16 @@ _DRIVER_PHRASES = {
 }
 
 
-def weather_wear_note(weather_hourly: dict, categories: Iterable[str]) -> dict:
+def weather_wear_note(
+    weather_hourly: dict, coefficients: Iterable[WeatherSensitivityCoefficient]
+) -> dict:
     """
     Was das vorhergesagte Wetter fürs Rad bedeutet: dieselbe Formel wie für vergangene
     Fahrten (`WeatherWearCalculator`), angewendet auf die Stundenwerte des Fahrfensters.
-    Genannt wird die am stärksten betroffene Kategorie unter den montierten Teilen.
+    Genannt wird die am stärksten betroffene Kategorie unter den montierten Teilen, die
+    Gewichte dazu kommen aus `bike_coefficients()`.
     """
-    coeffs = {
-        c.category: c
-        for c in WeatherSensitivityCoefficient.objects.filter(
-            category__in=set(categories)
-        )
-    }
+    coeffs = {c.category: c for c in coefficients}
     best: tuple[float, str, str | None] | None = None
     for category, coeff in coeffs.items():
         detail = WeatherWearCalculator.ride_multiplier_detail(weather_hourly, coeff)
@@ -972,7 +1041,9 @@ def ride_day_weather(bike: Bike, day: date) -> dict:
         .distinct()
     )
     report = {k: v for k, v in forecast.items() if k != "hourly"}
-    report["wear"] = weather_wear_note(forecast["hourly"], categories)
+    report["wear"] = weather_wear_note(
+        forecast["hourly"], bike_coefficients(bike, categories)
+    )
     return {"status": "ok", "report": report}
 
 

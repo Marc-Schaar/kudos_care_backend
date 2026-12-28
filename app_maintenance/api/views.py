@@ -25,6 +25,7 @@ from app_maintenance.models import (
     AssemblyStatus,
     Bike,
     BikeAssembly,
+    BrakeType,
     Component,
     ComponentCheck,
     ComponentGroup,
@@ -146,6 +147,14 @@ class BikeDetailView(AthleteMixin, generics.RetrieveUpdateDestroyAPIView):
             .with_total_distance()
             .prefetch_related(*BIKE_PREFETCH, "intervals__logs")
         )
+
+    def perform_update(self, serializer):
+        before = serializer.instance.rear_brake
+        bike = serializer.save()
+        # Am Tretlager zählt Regen stärker (`services.coefficient_for`), der gespeicherte
+        # Wetter-Verschleiß stammt noch von der alten Bremse.
+        if before != bike.rear_brake and BrakeType.RIM_BB in (before, bike.rear_brake):
+            WeatherWearService.recompute_bike(bike)
 
 
 class ComponentTemplateListView(AthleteMixin, generics.ListCreateAPIView):

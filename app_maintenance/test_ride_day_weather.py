@@ -206,7 +206,7 @@ class RideDayWeatherTests(TestCase):
             self.assertEqual(ride_day_weather(self.bike, self.day)["status"], "ok")
 
     def test_plural_categories_get_a_plural_verb(self) -> None:
-        WeatherSensitivityCoefficient.objects.update_or_create(
+        brakes, _ = WeatherSensitivityCoefficient.objects.update_or_create(
             category=ComponentCategory.BRAKES,
             defaults={
                 "rain_sensitivity": 0.9,
@@ -220,7 +220,7 @@ class RideDayWeatherTests(TestCase):
             "precipitation": [2.5],
             "wind_speed_10m": [5],
         }
-        note = weather_wear_note(hourly, [ComponentCategory.BRAKES])
+        note = weather_wear_note(hourly, [brakes])
         self.assertTrue(note["text"].startswith("Bei Nässe verschleißen die Bremsen"))
 
 
