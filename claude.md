@@ -680,13 +680,16 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   (`on`): Zukunft → 400 `future_date`, eine Geschichte, die nicht aufgeht (Tausch vor
   dem Einbau, Wechsel vor dem letzten Einsatz), → 400 `date_before_mount` statt stiller
   Korrektur.
-  *Einzelne Teile* (`components/<id>/mount|unmount|retire|restore|move/`):
+  *Einzelne Teile* (`components/<id>/mount|unmount|retire|restore|undo-replace|move/`):
   `mount_component()` zieht ein Teil auf und legt das bisherige ins Regal — ab da zählen
   die km für das neue, das alte bleibt bei seiner Zahl stehen, und beim
   Hin-und-Herwechseln zweier Beläge zählt jeder nur seine eigenen km.
   `unmount_component()` → `spare`, `retire_component()` → `retired` (und löst seine
   Kopplungen, sonst kehrte es beim nächsten Laufradwechsel zurück), `restore_component()`
-  → zurück ins Regal. `move_component()` zieht ein Teil auf einen Platz **gleicher Art
+  → zurück ins Regal. `undo_replace(new, old, linked_to)` nimmt „Ersetzen“ zurück: löscht das neue Teil und lässt den
+  letzten Zeitraum des alten weiterlaufen (kein zweiter, sonst fehlten beim Rückdatieren Fahrten); die
+  beim Ausmustern gelösten Kopplungen schickt der Client als `linked_assembly_ids` mit (400
+  `not_replaced`, wenn das neue nicht mehr sitzt). `move_component()` zieht ein Teil auf einen Platz **gleicher Art
   am selben Rad** um (der Reifen vom Alu- aufs Carbon-Laufrad) und nimmt seine km mit,
   weil sie an seinen Zeiträumen hängen, nicht am Slot (400 `slot_mismatch` sonst).
   `add_component(slot, mount=...)` (`POST slots/<id>/components/`) legt ein neues Teil
@@ -801,7 +804,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `intervals/<id>/` (PATCH/DELETE), `intervals/<id>/log/` (POST/DELETE),
   `bikes/<id>/slots/` (nur GET), `slots/<id>/` (GET/PATCH/DELETE),
   `slots/<id>/components/` (GET/POST), `components/<id>/` (GET/PATCH/DELETE),
-  `components/<id>/mount|unmount|retire|restore|move/`, `components/<id>/check/`
+  `components/<id>/mount|unmount|retire|restore|undo-replace|move/`, `components/<id>/check/`
   (POST/DELETE), `components/<id>/weather-explanation/`,
   `components/<id>/check-instructions/`, `components/<id>/life-estimate/`, `templates/`,
   `templates/<id>/`.
@@ -1142,7 +1145,7 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   keine km und bleiben aus der Bike-Ampel), `WheelRetireTests` (Laufrad, Satz oder
   einzelnes Teil ausmustern, Ersatzteile bleiben Ersatz, gemeinsam Ausgemustertes kommt
   gemeinsam zurück), `MoveBetweenWheelsTests` (Reifen nimmt seine km mit),
-  `LinkValidationTests`, `AreaHasOneInstanceTests`, `CrudTests` (inkl. Lösch-Bestätigung,
+  `UndoReplaceTests`, `LinkValidationTests`, `AreaHasOneInstanceTests`, `CrudTests` (inkl. Lösch-Bestätigung,
   Athleten-Scoping, Auth), `CustomTemplateTests` (eigene Vorlagen sind privat),
   `IntervalBaselineTests`, `BulkInstalledAtOnParkedWheelsTests`, `NotificationDedupeTests`,
   `StatusFieldTests` (Constraint gegen zwei montierte Teile je Slot, Zeiträume folgen dem

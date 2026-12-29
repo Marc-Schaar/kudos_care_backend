@@ -299,6 +299,35 @@ def add_component(
     return component
 
 
+def undo_replace(
+    new: Component, old: Component, linked_to: Iterable[BikeAssembly] = ()
+) -> None:
+    """
+    Aus Versehen ersetzt: das neue Teil verschwindet, das alte sitzt wieder da, als wäre
+    nichts gewesen. Sein letzter Einsatz läuft weiter, statt dass ein zweiter beginnt —
+    sonst fehlten bei einem rückdatierten Ersetzen die Fahrten seit diesem Tag. Die
+    Kopplungen hat das Ausmustern gelöst, deshalb nennt der Aufrufer sie.
+    """
+    if old.slot_id != new.slot_id or not new.is_mounted or old.is_mounted:
+        _reject("Das lässt sich nicht mehr zurücknehmen.", "not_replaced")
+    first = new.periods.order_by("started_at").first()
+    with transaction.atomic():
+        new.delete()
+        if first is not None:
+            ended = old.periods.filter(ended_at=first.started_at).first()
+            if ended is not None:
+                ended.ended_at = None
+                ended.save(update_fields=["ended_at"])
+        old.status = ComponentStatus.MOUNTED
+        old.retired_at = None
+        old.save(
+            update_fields=["status", "retired_at", "updated_at"],
+            usage_at=first.started_at if first is not None else None,
+        )
+        old.linked_to_assemblies.add(*linked_to)
+        _refresh_weather([old])
+
+
 def set_installed_on(component: Component, day: datetime.date) -> None:
     """
     Korrigiert den Tag des ersten Einbaus: alle km ab diesem Tag zählen, die davor

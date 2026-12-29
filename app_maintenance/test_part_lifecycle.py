@@ -313,6 +313,81 @@ class TireSwapTests(WheelScenario):
         self.assertEqual(self.wear_km(self.conti), 100)
 
 
+class UndoReplaceTests(WheelScenario):
+    """Ersetzen zurücknehmen stellt das alte Teil her, als wäre nichts gewesen."""
+
+    def setUp(self):
+        super().setUp()
+        self.wheel = self.assembly(self.front_group, "Alu", self.tire_front, "Conti")
+        self.slot = self.slot_of(self.wheel, self.tire_front)
+        self.conti = self.slot.mounted_component
+
+    def _replace(self, **body) -> Component:
+        new = self.add_part(self.slot, "Pirelli", **body)
+        on = {"on": body["installed_at"]} if "installed_at" in body else {}
+        self.post(f"{P}/components/{self.conti.id}/retire/", on)
+        return new
+
+    def _undo(self, new, expect=200, **body):
+        return self.post(
+            f"{P}/components/{new.id}/undo-replace/",
+            {"old_id": self.conti.id, **body},
+            expect=expect,
+        )
+
+    def test_old_part_is_back_with_one_continuous_period(self):
+        self.ride(100)
+        new = self._replace()
+        self._undo(new)
+
+        self.conti.refresh_from_db()
+        self.assertTrue(self.conti.is_mounted)
+        self.assertIsNone(self.conti.retired_at)
+        self.assertEqual(self.conti.periods.count(), 1)
+        self.assertFalse(Component.objects.filter(pk=new.pk).exists())
+        self.ride(20)
+        self.assertEqual(self.wear_km(self.conti), 120)
+
+    def test_backdated_replace_gives_the_rides_back(self):
+        self.client.patch(
+            f"{P}/components/{self.conti.id}/",
+            {"installed_at": str(self.today() - timedelta(days=30))},
+            format="json",
+        )
+        self.ride(80, days_ago=5)
+        new = self._replace(installed_at=str(self.today() - timedelta(days=10)))
+        self.assertEqual(self.wear_km(self.conti), 0)
+        self._undo(new)
+        self.assertEqual(self.wear_km(self.conti), 80)
+
+    def test_couplings_return(self):
+        brake = self.assembly(self.brake_group, "", self.pad_rear, "Swiss")
+        self.slot = self.slot_of(brake, self.pad_rear)
+        self.conti = self.slot.mounted_component
+        self.wheel.linked_components.add(self.conti)
+        new = self._replace()
+        self.assertEqual(self.wheel.linked_components.count(), 0)
+        self._undo(new, linked_assembly_ids=[self.wheel.id])
+        self.assertEqual(list(self.wheel.linked_components.all()), [self.conti])
+
+    def test_only_while_the_new_part_is_still_in_its_place(self):
+        new = self._replace()
+        self.post(f"{P}/components/{new.id}/unmount/")
+        self.assertEqual(self._undo(new, expect=400).data["code"], "not_replaced")
+        self.assertTrue(Component.objects.filter(pk=new.pk).exists())
+
+    def test_foreign_parts_are_not_found(self):
+        new = self._replace()
+        self.login(self.make_profile())
+        self._undo(new, expect=404)
+
+    def test_requires_login(self):
+        new = self._replace()
+        self.client.logout()
+        res = self.client.post(f"{P}/components/{new.id}/undo-replace/", {})
+        self.assertIn(res.status_code, (401, 403))
+
+
 class LateRideTests(WheelScenario):
     """Strava liefert Fahrten nach: was zählt, ist wann gefahren wurde, nicht wann importiert."""
 
