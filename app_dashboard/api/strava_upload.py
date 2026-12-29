@@ -41,6 +41,16 @@ DUPLICATE_RE = re.compile(r"duplicate of .*?/activities/(\d+)", re.IGNORECASE)
 OPTION_KEYS = ("description", "commute", "trainer", "sport_type", "hide_from_home")
 
 
+class EditOutcome:
+    """Was aus einer Änderung auf Strava wurde (`push_ride_edit`)."""
+
+    DONE = "done"
+    BIKE_UNKNOWN = "bike_unknown"  # alles übernommen, nur das Rad gibt es dort nicht
+    SCOPE_MISSING = "scope_missing"
+    NOT_CONNECTED = "strava_not_connected"
+    FAILED = "failed"
+
+
 class UploadOutcome:
     DONE = "done"
     PROCESSING = "processing"
@@ -268,6 +278,57 @@ def _apply_activity_tags(ride: Ride, activity_id: int, options: dict) -> None:
             )
     except (requests.RequestException, StravaNotConnected):
         logger.warning("Strava-Aktivität %s: Tags nicht gesetzt.", activity_id)
+
+
+def push_ride_edit(ride: Ride, changed: set[str]) -> str | None:
+    """
+    Überträgt eine Änderung aus Kudos an die Aktivität auf Strava. `changed` nennt die
+    Felder (`name`, `bike`, `indoor`). `None`, wenn es dort nichts zu ändern gibt.
+
+    Bewusst im Request statt im Hintergrund: der Nutzer erfährt so gleich, ob Strava die
+    Änderung hat. In Kudos ist sie da schon gespeichert, egal was hier herauskommt.
+    """
+    if ride.strava_id is None:
+        return None
+    changes: dict = {}
+    bike_unknown = False
+    if "name" in changed:
+        changes["name"] = ride.name
+    if "indoor" in changed:
+        changes["trainer"] = bool(ride.indoor)
+    if "bike" in changed:
+        if ride.bike is None:
+            changes["gear_id"] = "none"  # so entfernt Strava das Rad
+        elif ride.bike.strava_bike_id:
+            changes["gear_id"] = ride.bike.strava_bike_id
+        else:
+            bike_unknown = True
+    if not changes and not bike_unknown:
+        return None
+
+    blocked = can_upload(ride.athlete)
+    if blocked:
+        return blocked
+    if changes:
+        try:
+            res = strava_request(
+                ride.athlete,
+                "PUT",
+                f"{STRAVA_API}/activities/{ride.strava_id}",
+                json=changes,
+                timeout=8,
+            )
+        except (requests.RequestException, StravaNotConnected):
+            logger.warning("Fahrt %s: Änderung nicht bei Strava angekommen.", ride.pk)
+            return EditOutcome.FAILED
+        if res.status_code >= 400:
+            logger.warning(
+                "Fahrt %s: Strava lehnt die Änderung ab (HTTP %s).",
+                ride.pk,
+                res.status_code,
+            )
+            return EditOutcome.FAILED
+    return EditOutcome.BIKE_UNKNOWN if bike_unknown else EditOutcome.DONE
 
 
 def _transient(res) -> str | None:

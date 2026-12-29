@@ -600,20 +600,31 @@ def attach_segment_wear(breakdown: dict, segments: list[dict]) -> dict:
     return breakdown
 
 
+def _minutes(seconds: int | None) -> int | None:
+    return round(seconds / 60) if seconds else None
+
+
+def _rounded(value: float | None) -> int | None:
+    return round(value) if value is not None else None
+
+
 def build_ride_wear_impact_prompt(ride, breakdown: dict) -> tuple[str, str]:
     """
-    Baut (system_prompt, user_prompt) für die KI-Erklärung, was eine einzelne Fahrt die
-    Komponenten gekostet hat. Wie bei den anderen Prompt-Buildern rechnet die KI nichts
+    Baut (system_prompt, user_prompt) für den einen KI-Text einer Fahrt: wie sie war und
+    was sie die Komponenten gekostet hat. Wie bei den anderen Prompt-Buildern rechnet die KI nichts
     selbst — sie erzählt die bereits von `ride_wear_breakdown()` berechneten Zahlen.
     """
     system_prompt = (
         "Du bist ein Assistent für eine Fahrrad-Wartungs-App. Du bekommst bereits fertig "
-        "berechnete Zahlen dazu, wie stark eine EINZELNE Fahrt die Komponenten eines "
-        "Fahrrads abgenutzt hat — inklusive des wetterbedingten Aufschlags gegenüber der "
-        "reinen Distanz. Erkläre dem Nutzer in 2-3 kurzen, allgemeinverständlichen Sätzen "
-        "auf Deutsch, was ihn diese Fahrt gekostet hat, und nenne dabei konkret die "
-        "Bedingung, die den Aufschlag verursacht hat (z.B. 'Regen' statt 'widrige "
-        "Bedingungen'). Nutze ausschließlich die gegebenen Zahlen — führe KEINE eigenen "
+        "berechnete Zahlen zu einer EINZELNEN Fahrt: wie sie war und wie stark sie die "
+        "Komponenten des Fahrrads abgenutzt hat — inklusive des wetterbedingten "
+        "Aufschlags gegenüber der reinen Distanz. Schreibe 3-4 kurze, "
+        "allgemeinverständliche Sätze auf Deutsch. Zuerst ein bis zwei Sätze Rückblick, "
+        "was die Fahrt besonders gemacht hat (Bedingungen, Gegenwind, Länge). Dann, was "
+        "sie die Teile gekostet hat, und nenne dabei konkret die Bedingung, die den "
+        "Aufschlag verursacht hat (z.B. 'Regen' statt 'widrige Bedingungen'). Die "
+        "Kennzahlen stehen schon über dem Text, zähle sie nicht der Reihe nach auf. Lass "
+        "weg, was nicht angegeben ist. Nutze ausschließlich die gegebenen Zahlen — führe KEINE eigenen "
         "Berechnungen durch und erfinde KEINE zusätzlichen Werte. Gab es keinen "
         "nennenswerten Aufschlag, sage das ruhig deutlich. Antworte nur mit dem Text, "
         "ohne Einleitung, ohne Anführungszeichen."
@@ -623,11 +634,27 @@ def build_ride_wear_impact_prompt(ride, breakdown: dict) -> tuple[str, str]:
     lines = [
         f"Fahrt: {ride.name}",
         f"Distanz: {breakdown.get('distance_km')} km",
-        f"Durchschnittlicher Niederschlag: {conditions.get('precipitation')} mm/h",
-        f"Durchschnittstemperatur: {conditions.get('temperature')} °C",
-        f"Durchschnittliche Windgeschwindigkeit: {conditions.get('wind_speed')} km/h",
-        "Betroffene Komponenten-Kategorien:",
     ]
+    facts = (
+        ("Dauer mit Pausen", _minutes(ride.elapsed_time), "Minuten"),
+        ("Fahrzeit", _minutes(ride.moving_time), "Minuten"),
+        ("Höhenmeter", None if ride.indoor else _rounded(ride.ascent_m), "m"),
+        ("Durchschnittliche Leistung", _rounded(ride.avg_watts), "Watt"),
+        ("Durchschnittlicher Niederschlag", conditions.get("precipitation"), "mm/h"),
+        ("Durchschnittstemperatur", conditions.get("temperature"), "°C"),
+        ("Durchschnittliche Windgeschwindigkeit", conditions.get("wind_speed"), "km/h"),
+        (
+            "Durchschnittlicher Gegenwind (negativ = Rückenwind)",
+            (ride.weather_data or {}).get("avg_headwind"),
+            "km/h",
+        ),
+    )
+    lines += [
+        f"{label}: {value} {unit}" for label, value, unit in facts if value is not None
+    ]
+    if ride.indoor:
+        lines.append("Auf der Rolle gefahren, also ohne Wetter.")
+    lines.append("Betroffene Komponenten-Kategorien:")
     for category in breakdown.get("categories", []):
         driver = category.get("dominant_driver_display") or "keine besondere Bedingung"
         lines.append(
