@@ -62,6 +62,7 @@ from .serializers import (
     ComponentSerializer,
     ComponentSlotSerializer,
     ComponentTemplateSerializer,
+    ComponentUndoReplaceSerializer,
     MaintenanceIntervalCreateSerializer,
     MaintenanceIntervalLogRequestSerializer,
     MaintenanceIntervalSerializer,
@@ -423,6 +424,27 @@ class ComponentRestoreView(ComponentActionView):
     def post(self, request, pk):
         lifecycle.restore_component(self.get_component(pk))
         return self.respond(pk)
+
+
+class ComponentUndoReplaceView(ComponentActionView):
+    """
+    POST /api/maintenance/components/{pk}/undo-replace/
+    Body: { "old_id": 7, "linked_assembly_ids"?: [3] }
+
+    Nimmt "Ersetzen" zurück: `pk` ist das neue Teil und verschwindet, `old_id` sitzt
+    wieder am selben Platz.
+    """
+
+    def post(self, request, pk):
+        body = ComponentUndoReplaceSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        new = self.get_component(pk)
+        old = self.get_component(body.validated_data["old_id"])
+        linked_to = BikeAssembly.objects.filter(
+            pk__in=body.validated_data["linked_assembly_ids"], bike=old.slot.bike
+        )
+        lifecycle.undo_replace(new, old, linked_to)
+        return self.respond(old.pk)
 
 
 class ComponentMoveView(ComponentActionView):

@@ -504,6 +504,15 @@ class ComponentMoveSerializer(ComponentActionSerializer):
     mount = serializers.BooleanField(required=False, default=True)
 
 
+class ComponentUndoReplaceSerializer(serializers.Serializer):
+    """Body für POST /components/{id}/undo-replace/."""
+
+    old_id = serializers.IntegerField()
+    linked_assembly_ids = serializers.ListField(
+        child=serializers.IntegerField(), required=False, default=list
+    )
+
+
 class ComponentCheckCreateSerializer(serializers.Serializer):
     """
     Validiert den Body für POST /components/{id}/check/ ("Prüfen/Freigeben").

@@ -31,6 +31,7 @@ from .views import (
     ComponentSlotListView,
     ComponentTemplateDetailView,
     ComponentTemplateListView,
+    ComponentUndoReplaceView,
     ComponentUnmountView,
     ComponentWeatherExplanationView,
     MaintenanceIntervalDetailView,
@@ -167,6 +168,11 @@ urlpatterns = [
         "maintenance/components/<int:pk>/restore/",
         ComponentRestoreView.as_view(),
         name="component-restore",
+    ),
+    path(
+        "maintenance/components/<int:pk>/undo-replace/",
+        ComponentUndoReplaceView.as_view(),
+        name="component-undo-replace",
     ),
     path(
         "maintenance/components/<int:pk>/move/",
