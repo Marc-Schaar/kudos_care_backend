@@ -16,6 +16,7 @@ from .api.usage import (
     ride_clock_now,
     start_of_day,
 )
+from .measurement import MeasureKind, consumed_pct
 
 if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
@@ -483,6 +484,12 @@ class ComponentTemplate(models.Model):
             "Scheibe, Zug, Flüssigkeit). Ist sie gesetzt, entscheidet die Bremse des "
             "Rads statt applicable_bike_types. Leer = kein Bremsteil."
         ),
+    )
+    measure_kind = models.CharField(
+        max_length=12,
+        choices=MeasureKind.choices,
+        default=MeasureKind.ESTIMATE,
+        help_text="Womit man den Zustand bei einer Prüfung angibt (measurement.py).",
     )
     notes = models.TextField(blank=True)
 
@@ -1239,8 +1246,19 @@ class ComponentCheck(models.Model):
         null=True,
         blank=True,
         validators=[MinValueValidator(0), MaxValueValidator(100)],
-        help_text="Geschätzter Restzustand in %, nur falls vom Komponententyp unterstützt",
+        help_text=(
+            "Restzustand in %, nur falls vom Komponententyp unterstützt. Ohne eigenes "
+            "Prüfintervall gilt danach nur noch dieser Rest der Lebensdauer."
+        ),
     )
+    # Leer = frei geschätztes Prozent von vor den Messwerten, zählt nicht für die
+    # Kalibrierung.
+    measure_kind = models.CharField(
+        max_length=12, choices=MeasureKind.choices, blank=True, default=""
+    )
+    measure_value = models.FloatField(null=True, blank=True)
+    # Was die App in dem Moment anzeigte: zeigt, ob Nutzer nur die Zahl der App abtippen.
+    shown_wear_pct = models.FloatField(null=True, blank=True)
     snooze_km = models.FloatField(
         null=True,
         blank=True,
@@ -1277,6 +1295,30 @@ class ComponentCheck(models.Model):
 
     def baseline_moment(self) -> datetime:
         return self.baseline_at or start_of_day(self.checked_at)
+
+    def limit_after_check(self, limit: float | None) -> float | None:
+        """
+        Was nach dieser Prüfung von der Lebensdauer noch übrig ist. Vorher gab es nach
+        „noch 20 %" wieder die volle Lebensdauer. Wer selbst sagt, wann er wieder prüft,
+        weiß es besser: dann bleibt die normale Grenze auf der anderen Achse.
+        """
+        if (
+            not limit
+            or self.condition_pct is None
+            or self.snooze_km
+            or self.snooze_days
+        ):
+            return limit
+        return max(round(limit * self.condition_pct / 100), 1)
+
+    @property
+    def is_worn_out(self) -> bool:
+        """0 % ohne eigenes Prüfintervall: sofort fällig, nicht erst nach der nächsten Fahrt."""
+        return self.condition_pct == 0 and not (self.snooze_km or self.snooze_days)
+
+    @property
+    def consumed_pct(self) -> float | None:
+        return consumed_pct(self.measure_kind, self.measure_value, self.condition_pct)
 
 
 class MaintenanceIntervalKind(models.TextChoices):
@@ -1505,3 +1547,59 @@ class WeatherSensitivityCoefficient(models.Model):
 
     def __str__(self):
         return self.get_category_display()
+
+
+class CalibrationStatus(models.TextChoices):
+    BLOCKED = "blocked", "Nicht genug Belege"
+    DRAFT = "draft", "Vorschlag"
+    APPLIED = "applied", "Freigegeben"
+    ROLLED_BACK = "rolled_back", "Zurückgenommen"
+
+
+class CalibrationRun(models.Model):
+    """
+    Ein Lauf von `calibrate_wear`: was die Prüfungen über das Regengewicht einer Kategorie
+    sagen. Enthält nur Summen, keine Nutzerdaten. Wirksam wird ein Vorschlag erst mit der
+    Freigabe im Admin (api/calibration.py::apply_run).
+    """
+
+    category = models.CharField(max_length=20, choices=ComponentCategory.choices)
+    status = models.CharField(max_length=12, choices=CalibrationStatus.choices)
+    old_rain = models.FloatField(help_text="Gültiges Gewicht beim Lauf.")
+    estimated_rain = models.FloatField(null=True, help_text="Was die Daten sagen.")
+    std_error = models.FloatField(null=True)
+    proposed_rain = models.FloatField(
+        null=True, help_text="Schätzung, auf einen kleinen Schritt begrenzt."
+    )
+    component_count = models.PositiveIntegerField(default=0)
+    profile_count = models.PositiveIntegerField(default=0)
+    check_count = models.PositiveIntegerField(default=0)
+    holdout_gain = models.FloatField(
+        null=True,
+        help_text="Log-Likelihood-Gewinn bei Nutzern, die nicht in die Schätzung eingingen.",
+    )
+    echoed_count = models.PositiveIntegerField(
+        default=0, help_text="Prüfungen, die fast genau die Zahl der App wiederholen."
+    )
+    blockers = models.JSONField(default=list, blank=True)
+    status_changes = models.JSONField(
+        default=dict, blank=True, help_text="Ampeln, die mit dem Vorschlag umspringen."
+    )
+    previous_calibrated_at = models.DateTimeField(null=True, blank=True)
+    previous_sample_count = models.PositiveIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    applied_at = models.DateTimeField(null=True, blank=True)
+    rolled_back_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        verbose_name = "Kalibrierungslauf"
+        verbose_name_plural = "Kalibrierungsläufe"
+
+    if TYPE_CHECKING:
+        id: int
+
+        def get_category_display(self) -> str: ...
+
+    def __str__(self):
+        return f"{self.get_category_display()} {self.created_at:%Y-%m-%d}"

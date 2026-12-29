@@ -42,6 +42,7 @@ from . import lifecycle
 from .ai_providers import generate_reviewed_text
 from .bike_assistant import suggest_models, suggest_setup
 from .history import bike_history
+from .life import life_estimate, worn_share_pct
 from .serializers import (
     AssemblyActionSerializer,
     AssemblyAddItemRequestSerializer,
@@ -450,25 +451,28 @@ class ComponentMoveView(ComponentActionView):
 class ComponentCheckView(ComponentActionView):
     """
     POST /api/maintenance/components/{pk}/check/
-    Body: { "condition_pct"?: 0-100, "snooze_km"?: float, "snooze_days"?: int, "note"?: str }
+    Body: { "condition_pct"?: 0-100, "measure_kind"?: str, "measure_value"?: float,
+            "snooze_km"?: float, "snooze_days"?: int, "note"?: str }
+    Bei einem Messwert (Kettenlehre, Restbelag) rechnet der Server `condition_pct`.
     DELETE → nimmt die letzte Prüfung zurück.
 
     Protokolliert eine Prüfung/Freigabe der Komponente ("Freigeben"). Der
     Warn-Status wird danach ab diesem Zeitpunkt neu berechnet — mit dem
-    angegebenen Snooze-Intervall, falls keins angegeben wurde mit der
-    normalen empfohlenen/individuellen Lebensdauer.
+    angegebenen Snooze-Intervall, sonst mit dem Rest der Lebensdauer laut
+    Zustand, ohne Zustandsangabe mit der ganzen.
     """
 
     def post(self, request, pk):
         component = self.get_component(pk)
-        serializer = ComponentCheckCreateSerializer(
-            data=request.data, context={"component": component}
-        )
-        serializer.is_valid(raise_exception=True)
-
         # Auf den neuesten Stand bringen: von hier an zählt die Wetter-Achse neu, die
         # Baseline darf also keine Fahrten seit dem letzten Import verschlucken.
         WeatherWearService.recompute_component(component)
+        shown = worn_share_pct(component)
+        serializer = ComponentCheckCreateSerializer(
+            data=request.data,
+            context={"component": component, "shown_wear_pct": shown},
+        )
+        serializer.is_valid(raise_exception=True)
 
         with transaction.atomic():
             ComponentCheck.objects.create(
@@ -477,6 +481,7 @@ class ComponentCheckView(ComponentActionView):
                 baseline_at=ride_clock_now(),
                 checked_at_weather_wear_km=component.weather_wear_km,
                 carried_weather_km=0.0,
+                shown_wear_pct=shown,
                 previous_notified_status=component.last_warn_notified_status,
                 **serializer.validated_data,
             )
@@ -505,6 +510,25 @@ class ComponentCheckView(ComponentActionView):
             component.save(update_fields=["last_warn_notified_status", "updated_at"])
             check.delete()
         return self.respond(pk)
+
+
+class ComponentLifeEstimateView(AthleteMixin, APIView):
+    """
+    GET /api/maintenance/components/{pk}/life-estimate/
+
+    Wie lange dieses Teil bei diesem Fahrer hält, aus seinen eigenen Prüfungen. Ein
+    Vorschlag: übernommen wird er als `custom_warn_km` per PATCH aufs Teil.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        component = get_object_or_404(
+            Component.objects.select_related("slot__template", "slot__bike"),
+            pk=pk,
+            slot__bike__athlete=self.get_athlete(),
+        )
+        return Response(life_estimate(component))
 
 
 class ComponentWeatherExplanationView(AthleteMixin, APIView):

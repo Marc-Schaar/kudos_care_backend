@@ -114,6 +114,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `ai_consent_required`; `wear-impact` gibt stattdessen die Zahlen mit
   `ai_consent_required: true`. **Die Prüfung gehört direkt vor den Anbieter-Aufruf**, Gecachtes
   bleibt lesbar. Neue KI-Endpoints brauchen dieselbe Prüfung, Tests die Einwilligung im Setup.
+  `calibration_consent_at` ist die Ausnahme ohne Dritte: sie erlaubt, Prüfungen und Fahrten für
+  die Kalibrierung aller auszuwerten (`app_maintenance/api/calibration.py`).
   **Keine KI auf Strava-Daten** (`app_dashboard/api/strava_policy.py`): Stravas API Policy
   (ab 1. Juni 2026, §5.3) verbietet Strava-Daten „directly or indirectly“ im Betrieb einer
   KI, ausdrücklich auch im Kontextfenster und für alles daraus Abgeleitete — eine
@@ -413,12 +415,18 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `MaintenanceLog` (Historie der Erledigungen), `WeatherSensitivityCoefficient`
   (Regen/Hitze/Kälte/Wind-Gewichtung je `ComponentCategory`, geseedet in Migration `0006`
   bzw. für neu hinzugekommene Kategorien in Folgemigrationen wie `0011`,
-  Basis für eine spätere Kalibrierung aus `ComponentCheck.condition_pct`-Verlauf; die
+  das Regengewicht von Antrieb und Bremsen lässt sich kalibrieren, siehe `api/calibration.py`; die
   Landing-Page rechnet ohne Anmeldung und hält eine Kopie von Formel und Startwerten in
   `kudos_care_frontend/.../app-landing/models/wear-formula.ts`, Änderungen dort nachziehen),
   `ComponentCheck` (Log eines Checks/Release, optional `condition_pct` + Snooze;
   `baseline_moment()` = ab hier zählen die km für den Warn-Status neu, plus `carried_km`
-  für km, deren Fahrten beim Trennen von Strava gelöscht wurden. Die Wetter-km bei der
+  für km, deren Fahrten beim Trennen von Strava gelöscht wurden. **`condition_pct` begrenzt,
+  was danach noch übrig ist** (`limit_after_check()`: „noch 20 %“ = 20 % der Lebensdauer ab der
+  Prüfung, 0 % = sofort fällig), außer der Nutzer legt mit `snooze_km`/`snooze_days` selbst
+  fest, wann er wieder prüft. Zustand kommt als Messwert (`measure_kind`/`measure_value`,
+  Umrechnung nur in `measurement.py`; welche Messung ein Teil hat, sagt
+  `ComponentTemplate.measure_kind`), `shown_wear_pct` hält fest, was die App dabei anzeigte.
+  Die Wetter-km bei der
   Prüfung rechnet `WeatherWearService._refresh_check_baselines()` bei jedem Recompute nach,
   sonst machten nachgetragene Vor-km ein freigegebenes Teil wieder rot.
   `previous_notified_status` merkt sich den Mail-Dedupe fürs Zurücknehmen;
@@ -636,6 +644,19 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   (kein Zahlen-Vergleich nötig) — ungültig sobald sich `warn_status_overall` seit der letzten
   Generierung geändert hat (typischerweise nach einer Freigabe via `ComponentCheckView`).
   Management-Command `recompute_weather_wear.py` (Backfill, `--dry-run`).
+  **Eigene Lebensdauer** (`api/life.py`, `GET components/<id>/life-estimate/`): Vorschlag aus den
+  Prüfungen desselben Fahrers an Teilen derselben Vorlage, ab zwei Messungen und 15 % Abweichung;
+  übernommen per PATCH als `custom_warn_km`.
+  **Kalibrierung** (`api/calibration.py`, `manage.py calibrate_wear [--category] [--dry-run]`):
+  schätzt das Regengewicht von Antrieb/Bremsen zusammen mit dem Tempo jedes Teils — getrennt
+  hielte sie einen kräftigen Fahrer für schlechtes Wetter. Hitze/Kälte/Wind bleiben Startwerte.
+  Nur Nutzer mit `Profile.calibration_consent_at`, **nie Teile mit Strava-Fahrten**, nur bekannte
+  Vorgeschichte und ≥ 95 % der km mit Wetter. Ein Lauf ändert nichts, er speichert einen
+  `CalibrationRun` (nur Summen); zum Vorschlag wird er erst ab 300 Teilen/100 Nutzern, kleiner
+  Unsicherheit und besserer Vorhersage bei ungesehenen Nutzern, höchstens ±0,2 je Lauf.
+  **Freigeben/Zurücknehmen nur als Admin-Aktion**; danach rechnet `recompute_after_calibration`
+  alle Räder neu, dadurch umgesprungene Ampeln gelten als gemeldet (sonst eine Mail-Welle).
+  Danach `wear-formula.ts` im Frontend nachziehen.
   **`api/lifecycle.py` ist die einzige Stelle für Zustandswechsel** von Teilen und
   Baugruppen: aufziehen, abnehmen, ausmustern, wiederherstellen, umziehen, Laufrad
   wechseln. Die Views rufen nur diese Funktionen auf; sie halten die Nutzungszeiträume
@@ -767,7 +788,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `slots/<id>/components/` (GET/POST), `components/<id>/` (GET/PATCH/DELETE),
   `components/<id>/mount|unmount|retire|restore|move/`, `components/<id>/check/`
   (POST/DELETE), `components/<id>/weather-explanation/`,
-  `components/<id>/check-instructions/`, `templates/`, `templates/<id>/`.
+  `components/<id>/check-instructions/`, `components/<id>/life-estimate/`, `templates/`,
+  `templates/<id>/`.
 - **`app_notifications`** — E-Mail-Versand, kein eigenes Domain-Model (keine Endpoints, kein
   `urls.py`). Dedupe-/Status-Felder für Benachrichtigungen liegen stattdessen direkt an den
   betroffenen Domain-Models (analog zu den KI-Cache-Feldern in `app_maintenance`):
@@ -1106,6 +1128,9 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
 - `app_maintenance/test_brakes.py`: Regenaufschlag am Tretlager (nur hinten, nur bei Nässe,
   Wechsel rechnet neu), Bremse je Seite setzen (vorne nie am Tretlager),
   Ableitung aus den Teilen, Katalog und Kudo bieten nur passende Bremsteile an.
+- `app_maintenance/test_calibration.py`: Messwerte → Zustand, Restlebensdauer nach der Prüfung,
+  eigene Lebensdauer; Kalibrierung an **simulierten** Teilen mit bekanntem Regengewicht, wessen
+  Daten zählen (Einwilligung, kein Strava), Sperren, Vorschau = Ergebnis, Freigabe/Rücknahme.
 - `app_maintenance/test_merge_area_twins.py`: `MergeUngroupedAreaTwinsTests` — Migration
   `0027` legt ungruppierte Alt-Plätze in den Platz ihres Bereichs zusammen; Kopplungen
   überleben, sind beide Plätze belegt, bleibt alles stehen.

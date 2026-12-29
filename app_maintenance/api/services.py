@@ -264,13 +264,42 @@ class WeatherWearService:
         return round(sum(km for _, km in rides), 1), len(rides)
 
     @staticmethod
-    def weighted_rides(component: Component) -> list[tuple[datetime, float]]:
-        """(Start, Wetter-km) jeder Fahrt in den Nutzungszeiträumen des Teils."""
+    def rides_of(component: Component):
+        """Die Fahrten in den Nutzungszeiträumen des Teils."""
         from app_dashboard.models import Ride
 
-        coeff = WeatherSensitivityCoefficient.objects.filter(
-            category=component.slot.template.category
-        ).first()
+        # Ein Q-Zweig je Nutzungszeitraum — nur Fahrten, bei denen das Teil auch
+        # wirklich am Rad war. Halboffen, damit beim Tausch A → B jede Fahrt genau
+        # einem Teil gehört.
+        window_filter = Q()
+        for start, end in component_windows(component):
+            branch = Q(start_date__gte=start)
+            if end is not None:
+                branch &= Q(start_date__lt=end)
+            window_filter |= branch
+        if not window_filter:
+            return Ride.objects.none()
+
+        return Ride.objects.filter(
+            window_filter,
+            bike_id=component.slot.bike_id,
+            distance__isnull=False,
+        ).only("distance", "weather_data", "start_date", "elapsed_time")
+
+    @staticmethod
+    def weighted_rides(
+        component: Component, coeff: WeatherSensitivityCoefficient | None = None
+    ) -> list[tuple[datetime, float]]:
+        """
+        (Start, Wetter-km) jeder Fahrt in den Nutzungszeiträumen des Teils. `coeff`
+        rechnet mit einem anderen Gewicht als dem gespeicherten (Vorschau).
+        """
+        coeff = (
+            coeff
+            or WeatherSensitivityCoefficient.objects.filter(
+                category=component.slot.template.category
+            ).first()
+        )
         if coeff is None:
             logger.warning(
                 "Keine WeatherSensitivityCoefficient fuer Kategorie %s (Komponente %s).",
@@ -280,28 +309,8 @@ class WeatherWearService:
             return []
         coeff = coefficient_for(component, coeff)
 
-        windows = component_windows(component)
-        if not windows:
-            return []
-
-        # Ein Q-Zweig je Nutzungszeitraum — nur Fahrten, bei denen das Teil auch
-        # wirklich am Rad war. Halboffen, damit beim Tausch A → B jede Fahrt genau
-        # einem Teil gehört.
-        window_filter = Q()
-        for start, end in windows:
-            branch = Q(start_date__gte=start)
-            if end is not None:
-                branch &= Q(start_date__lt=end)
-            window_filter |= branch
-
-        rides = Ride.objects.filter(
-            window_filter,
-            bike_id=component.slot.bike_id,
-            distance__isnull=False,
-        ).only("distance", "weather_data", "start_date", "elapsed_time")
-
         weighted: list[tuple[datetime, float]] = []
-        for ride in rides:
+        for ride in WeatherWearService.rides_of(component):
             distance_km = ride.distance / 1000
             multiplier = (
                 WeatherWearCalculator.ride_multiplier(
@@ -315,7 +324,10 @@ class WeatherWearService:
 
     @staticmethod
     def _refresh_check_baselines(
-        component: Component, rides: list[tuple[datetime, float]], total: float
+        component: Component,
+        rides: list[tuple[datetime, float]],
+        total: float,
+        save: bool = True,
     ) -> None:
         """
         Rechnet die Wetter-Baseline der Prüfungen aus den Fahrten nach. Als reiner
@@ -331,7 +343,22 @@ class WeatherWearService:
             baseline = round(total - ridden - (check.carried_weather_km or 0.0), 1)
             if check.checked_at_weather_wear_km != baseline:
                 check.checked_at_weather_wear_km = baseline
-                check.save(update_fields=["checked_at_weather_wear_km"])
+                if save:
+                    check.save(update_fields=["checked_at_weather_wear_km"])
+
+    @staticmethod
+    def project(component: Component, coeff: WeatherSensitivityCoefficient) -> None:
+        """
+        Setzt die Wetter-km, wie sie mit `coeff` wären, nur am Objekt im Speicher.
+        Braucht `prefetch_related("checks")`, sonst sieht `compute_wear` die alten
+        Baselines.
+        """
+        rides = WeatherWearService.weighted_rides(component, coeff)
+        total = round(sum(km for _, km in rides), 1) + (
+            component.prior_weather_km or 0.0
+        )
+        WeatherWearService._refresh_check_baselines(component, rides, total, save=False)
+        component.weather_wear_km = total
 
     @staticmethod
     def recompute_component(component: Component) -> Component:

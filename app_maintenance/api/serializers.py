@@ -22,6 +22,7 @@ from app_maintenance.models import (
     worst_of,
 )
 
+from ..measurement import CHAIN_READINGS, MeasureKind, condition_from_measure
 from .usage import (
     RideLedger,
     assembly_windows,
@@ -102,8 +103,9 @@ def compute_wear(
     `wear_km`/`wear_days` sind informative Totalwerte seit dem ersten Einbau. Der
     Warn-Status wird dagegen — falls eine Prüfung (ComponentCheck) vorliegt — ab dem
     Zeitpunkt der letzten Prüfung neu berechnet ("Freigeben"), mit dem dabei
-    angegebenen Snooze-Intervall (falls keins angegeben wurde, gilt ab der Prüfung
-    wieder die normale empfohlene/individuelle Lebensdauer).
+    angegebenen Snooze-Intervall. Ohne eigenes Intervall gilt ab der Prüfung der
+    angegebene Rest der Lebensdauer (`ComponentCheck.limit_after_check`), ohne
+    Zustandsangabe wieder die ganze.
 
     Die km kommen aus den Fahrten in den Nutzungszeiträumen des Teils (siehe
     api/usage.py) — Zeiten im Regal oder auf einem abgezogenen Laufrad zählen nicht.
@@ -154,8 +156,16 @@ def compute_wear(
             + extra_km
         )
         days_for_status = max((as_of - latest_check.checked_at).days, 0)
-        threshold_km = latest_check.snooze_km or warn_km
-        threshold_days = latest_check.snooze_days or warn_days
+        threshold_km = latest_check.snooze_km or latest_check.limit_after_check(warn_km)
+        threshold_days = latest_check.snooze_days or latest_check.limit_after_check(
+            warn_days
+        )
+        if latest_check.is_worn_out:
+            # Als verschlissen gemeldet: fällig auf der Achse, die das Teil begrenzt.
+            if threshold_km:
+                km_for_status = max(km_for_status, threshold_km)
+            elif threshold_days:
+                days_for_status = max(days_for_status, threshold_days)
     else:
         km_for_status = wear_km
         days_for_status = wear_days
@@ -275,11 +285,17 @@ class ComponentTemplateSerializer(serializers.ModelSerializer[ComponentTemplate]
             "default_in_group",
             "follows_wheel",
             "brake_types",
+            "measure_kind",
             "notes",
             "group",
             "group_name",
         ]
-        read_only_fields = ["is_system", "follows_wheel", "brake_types"]
+        read_only_fields = [
+            "is_system",
+            "follows_wheel",
+            "brake_types",
+            "measure_kind",
+        ]
 
 
 class ComponentCheckSerializer(serializers.ModelSerializer[ComponentCheck]):
@@ -292,6 +308,8 @@ class ComponentCheckSerializer(serializers.ModelSerializer[ComponentCheck]):
             "checked_at",
             "checked_at_weather_wear_km",
             "condition_pct",
+            "measure_kind",
+            "measure_value",
             "snooze_km",
             "snooze_days",
             "note",
@@ -487,12 +505,19 @@ class ComponentCheckCreateSerializer(serializers.Serializer):
     condition_pct = serializers.IntegerField(
         required=False, allow_null=True, min_value=0, max_value=100
     )
+    measure_kind = serializers.ChoiceField(
+        choices=MeasureKind.choices, required=False, allow_blank=True, default=""
+    )
+    measure_value = serializers.FloatField(
+        required=False, allow_null=True, min_value=0, max_value=10
+    )
     snooze_km = serializers.FloatField(required=False, allow_null=True, min_value=0)
     snooze_days = serializers.IntegerField(required=False, allow_null=True, min_value=0)
     note = serializers.CharField(required=False, allow_blank=True, default="")
 
     def validate(self, attrs):
         component = self.context["component"]
+        self._validate_measure(attrs, component.slot.template)
         if (
             attrs.get("condition_pct") is not None
             and not component.slot.template.supports_condition_estimate
@@ -503,6 +528,26 @@ class ComponentCheckCreateSerializer(serializers.Serializer):
                 }
             )
         return attrs
+
+    def _validate_measure(self, attrs: dict, template: ComponentTemplate) -> None:
+        """Rechnet einen Messwert in `condition_pct` um — das bestimmt der Server."""
+        kind, value = attrs["measure_kind"], attrs.get("measure_value")
+        if kind in ("", MeasureKind.ESTIMATE):
+            attrs["measure_value"] = None
+            if attrs.get("condition_pct") is None:
+                attrs["measure_kind"] = ""
+            return
+        if kind != template.measure_kind:
+            raise serializers.ValidationError(
+                {"measure_kind": "Dieses Teil wird anders gemessen."}
+            )
+        if value is None or (
+            kind == MeasureKind.CHAIN_WEAR and value not in CHAIN_READINGS
+        ):
+            raise serializers.ValidationError({"measure_value": "Ungültiger Messwert."})
+        attrs["condition_pct"] = condition_from_measure(
+            kind, value, self.context.get("shown_wear_pct")
+        )
 
 
 class ComponentSlotSerializer(serializers.ModelSerializer[ComponentSlot]):

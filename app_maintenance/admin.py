@@ -1,8 +1,10 @@
-from django.contrib import admin
+from django.contrib import admin, messages
 
+from .api import calibration
 from .models import (
     Bike,
     BikeAssembly,
+    CalibrationRun,
     Component,
     ComponentCheck,
     ComponentGroup,
@@ -257,3 +259,65 @@ class WeatherSensitivityCoefficientAdmin(admin.ModelAdmin):
     ]
     list_filter = ["category"]
     readonly_fields = ["updated_at"]
+
+
+@admin.register(CalibrationRun)
+class CalibrationRunAdmin(admin.ModelAdmin):
+    """Läufe entstehen nur über `manage.py calibrate_wear`; hier werden sie freigegeben."""
+
+    list_display = [
+        "category",
+        "status",
+        "old_rain",
+        "estimated_rain",
+        "std_error",
+        "proposed_rain",
+        "component_count",
+        "profile_count",
+        "created_at",
+    ]
+    list_filter = ["category", "status"]
+    actions = ["apply_runs", "roll_back_runs"]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return obj is None and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def _each(self, request, queryset, action, done: str) -> None:
+        for run in queryset:
+            try:
+                action(run)
+            except calibration.CalibrationError as exc:
+                self.message_user(request, f"{run}: {exc}", messages.ERROR)
+            else:
+                self.message_user(request, f"{run}: {done}", messages.SUCCESS)
+
+    @admin.action(
+        description="Vorschlag freigeben (gilt für alle Nutzer)",
+        permissions=["change"],
+    )
+    def apply_runs(self, request, queryset):
+        self._each(
+            request,
+            queryset,
+            calibration.apply_run,
+            "freigegeben, alle Räder werden neu gerechnet. Bitte wear-formula.ts im "
+            "Frontend nachziehen.",
+        )
+
+    @admin.action(
+        description="Freigabe zurücknehmen (altes Gewicht gilt wieder)",
+        permissions=["change"],
+    )
+    def roll_back_runs(self, request, queryset):
+        self._each(
+            request,
+            queryset,
+            calibration.roll_back_run,
+            "zurückgenommen, alle Räder werden neu gerechnet.",
+        )

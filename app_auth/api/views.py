@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 from app_auth.account import normalize_email, request_verification
 from app_auth.consent import (
     has_ai_consent,
+    has_calibration_consent,
     has_route_weather_consent,
     has_weather_consent,
 )
@@ -213,6 +214,7 @@ class CurrentUserView(APIView):
             "weather_consent": has_weather_consent(profile),
             "route_weather_consent": has_route_weather_consent(profile),
             "ai_consent": has_ai_consent(profile),
+            "calibration_consent": has_calibration_consent(profile),
             # Radcomputer: Upload zu Strava und private Routen brauchen eigene Rechte,
             # die erst auf Wunsch erteilt werden (siehe app_radcomputer).
             "can_upload": bool(strava and strava.has_scope("activity:write")),
@@ -278,6 +280,7 @@ class CurrentUserView(APIView):
             ("weather_consent", "weather_consent_at"),
             ("route_weather_consent", "route_weather_consent_at"),
             ("ai_consent", "ai_consent_at"),
+            ("calibration_consent", "calibration_consent_at"),
         ):
             if key not in data:
                 continue

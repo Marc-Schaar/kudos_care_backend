@@ -21,6 +21,7 @@ from .views import (
     ComponentCheckView,
     ComponentDetailView,
     ComponentGroupListView,
+    ComponentLifeEstimateView,
     ComponentListView,
     ComponentMountView,
     ComponentMoveView,
@@ -176,6 +177,11 @@ urlpatterns = [
         "maintenance/components/<int:pk>/check/",
         ComponentCheckView.as_view(),
         name="component-check",
+    ),
+    path(
+        "maintenance/components/<int:pk>/life-estimate/",
+        ComponentLifeEstimateView.as_view(),
+        name="component-life-estimate",
     ),
     path(
         "maintenance/components/<int:pk>/weather-explanation/",

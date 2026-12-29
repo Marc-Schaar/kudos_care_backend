@@ -58,6 +58,14 @@ class Profile(models.Model):
         blank=True,
         help_text="Einwilligung: Fahrt-, Rad- und Teileangaben an Gemini oder Groq.",
     )
+    calibration_consent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "Einwilligung: Prüfungen und Fahrten verbessern die Verschleiß-Rechnung für "
+            "alle. Verlässt den Server nicht."
+        ),
+    )
 
     # In der App erfasste Fahrten automatisch zu Strava hochladen, sobald Strava
     # verbunden ist. Je Fahrt abwählbar (`upload_to_strava` beim Import).

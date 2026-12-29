@@ -1,5 +1,5 @@
 """
-Einwilligungen in die Weitergabe von Nutzerdaten an Dritte.
+Einwilligungen: Weitergabe von Nutzerdaten an Dritte und Auswertung für alle.
 
 Stravas API Agreement verbietet, Daten eines Nutzers ohne ausdrückliche Einwilligung an
 Dritte zu geben. Betroffen sind drei Dinge, die sich getrennt schalten lassen:
@@ -9,6 +9,10 @@ Dritte zu geben. Betroffen sind drei Dinge, die sich getrennt schalten lassen:
   Baut auf der Wetter-Einwilligung auf und endet mit ihr. Eine GPS-Strecke verrät mehr als ein
   Startpunkt, deshalb gilt die Wetter-Einwilligung allein dafür nicht.
 - KI: Fahrtname, Datum, Kennzahlen, Rad- und Teilenamen gehen an Gemini oder Groq.
+
+Eine vierte betrifft keine Dritten: Mit `calibration_consent_at` dürfen Prüfungen und
+Fahrten in die Kalibrierung der Verschleiß-Rechnung eingehen (`calibrate_wear`), die für
+alle Nutzer gilt. Nichts davon verlässt den Server.
 
 Die Prüfung gehört direkt vor den Aufruf des Anbieters, nicht an den Anfang der View: eine
 gecachte Antwort überträgt nichts neu und bleibt deshalb auch ohne Einwilligung lesbar.
@@ -44,3 +48,7 @@ def has_route_weather_consent(profile: Profile) -> bool:
     return has_weather_consent(profile) and (
         profile.route_weather_consent_at is not None
     )
+
+
+def has_calibration_consent(profile: Profile) -> bool:
+    return profile.calibration_consent_at is not None
