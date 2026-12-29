@@ -784,15 +784,18 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   aktiven "Laufrad hinten"-Satz desselben Bikes um; ohne aktiven Satz bleibt der Slot
   ungruppiert.
   **`api/history.py` ist die einzige Quelle für den Verlauf eines Rads**
-  (`GET bikes/<id>/history/` → `{"events": [...]}`, neueste zuerst, vier Queries
-  unabhängig von der Menge). Gebaut aus dem, was ohnehin gespeichert ist — ein eigenes
+  (`GET bikes/<id>/history/` → `{"events": [...]}`, neueste zuerst, Zahl der
+  Queries unabhängig von der Menge). Gebaut aus dem, was ohnehin gespeichert ist — ein eigenes
   Ereignis-Log gibt es nicht: Einbau/Ausmustern aus `Component.installed_at`/`retired_at`,
   jede `ComponentCheck`, jedes `MaintenanceLog`, Auf-/Abziehen aus den
   `AssemblyUsagePeriod`s **nur bei `kind=assembly`** (Laufradsätze), Ausmustern einer
   Baugruppe. **Bewusst nicht** aus den `ComponentUsagePeriod`s: die enden und beginnen bei
   jedem Laufradwechsel neu, als „ein-/ausgebaut" stünden dann Ereignisse da, die nie
   passiert sind. Das Ende einer Periode am Ausmusterungstag steht nur als „ausgemustert".
-  Die Einträge sind Daten (`kind`, `title`, `where`, `condition_pct`, `note`), keine Sätze;
+  Die Einträge sind Daten (`kind`, `title`, `part`, `product`, `where`, `condition_pct`, `km`,
+  `note`), keine Sätze. **Ein Tausch ist ein Eintrag**: ausgemustert und eingebaut am selben Tag im
+  selben Platz steht als `installed` mit `replaces` (`label`, `km` samt Vor-km, `previous_km` des
+  Teils davor), damit ein älterer Client ihn weiter versteht;
   formuliert wird im Client (`shared/utils/history.ts`).
   **`api/year_stats.py`** liefert die Jahresbilanz für den Showroom
   (`GET bikes/<id>/stats/?year=`, ohne `year` das laufende, Zukunft/Unsinn → 400
@@ -1240,7 +1243,8 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   zuerst; **Kernfall** Laufradwechsel: der Reifen auf dem Laufrad bekommt neue Zeiträume,
   im Verlauf steht trotzdem nur ein „eingebaut" und das Auf-/Abziehen des Satzes; am
   selben Tag der Satz vor seinen Teilen; Ausmustern ist nicht zusätzlich „abgezogen";
-  Bereiche erzeugen kein Aufziehen; Query-Zahl wächst nicht mit den Einträgen; fremdes
+  Bereiche erzeugen kein Aufziehen; ein Tausch ist ein Eintrag mit den km des alten Teils
+  (Vor-km zählen mit, zwei Tausche am selben Tag bleiben zwei); Query-Zahl wächst nicht mit den Einträgen; fremdes
   Rad 404, Auth. Achtung beim Aufbau: eine **aktive** Baugruppe legt sich beim Speichern
   selbst einen offenen Zeitraum an — wer Zeiträume vorgeben will, legt sie geparkt an.
 - `app_maintenance/test_year_stats.py`: `BikeYearStatsTests` — nur Fahrten des Jahres,
