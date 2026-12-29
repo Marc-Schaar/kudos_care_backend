@@ -23,6 +23,9 @@ liegt die echte UTC-Zeit dann noch vor der beschrifteten Startzeit.
 Fenster sind halboffen: `start <= Fahrt < ende`. Beim Tausch A → B endet A genau dort,
 wo B beginnt, jede Fahrt gehört also genau einem Teil.
 
+Auf der **Rolle** zählt nur, was sich dort bewegt (`IndoorWear`, `counts_indoor()`): die
+Kette immer, der Hinterreifen nur auf der Reifenrolle, Bremsen und Vorderrad nie.
+
 Die **Tage-Achse bleibt bewusst außen vor**: Gummi und Dichtmilch altern auch im
 Keller, `wear_days` zählt über Parkzeiten hinweg weiter (siehe `compute_wear`).
 """
@@ -37,14 +40,51 @@ from itertools import accumulate
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
+from django.db.models import TextChoices
 from django.utils import timezone
 
 if TYPE_CHECKING:
+    from django.db.models import QuerySet
+
+    from app_dashboard.models import Ride
+
     from ..models import BikeAssembly, Component, MaintenanceInterval
 
 #: Zeitzone der Nutzer für die "Jetzt"-Angabe. Strava liefert die Ortszeit der Fahrt,
 #: den Server interessiert hier nur, wie sich "jetzt" dazu verhält.
 RIDE_CLOCK_ZONE = ZoneInfo("Europe/Berlin")
+
+#: `app_dashboard.models.IndoorMount.WHEEL_ON`: das Hinterrad läuft auf der Rolle mit.
+_WHEEL_ON = "wheel_on"
+
+
+class IndoorWear(TextChoices):
+    """Zählen Fahrten auf der Rolle für dieses Teil?"""
+
+    ALWAYS = "always", "ja"
+    WHEEL_ON = "wheel_on", "nur mit Hinterrad auf der Rolle"
+    NEVER = "never", "nein"
+
+
+def counts_indoor(wears: str, indoor: str) -> bool:
+    """Verschleißt eine Fahrt (`Ride.indoor`, leer = draußen) dieses Teil?"""
+    if not indoor or wears == IndoorWear.ALWAYS:
+        return True
+    return wears == IndoorWear.WHEEL_ON and indoor == _WHEEL_ON
+
+
+def default_indoor_wear(category: str, position: str) -> str:
+    """
+    Vorgabe aus Kategorie und Seite, für eigene Vorlagen und ganze Baugruppen. Im Katalog
+    steht der Wert je Vorlage, weil Kassette und Ritzel zum Antrieb gehören, aber am
+    Hinterrad sitzen.
+    """
+    if category in ("brakes", "suspension"):
+        return IndoorWear.NEVER
+    if category == "wheels":
+        return IndoorWear.NEVER if position == "front" else IndoorWear.WHEEL_ON
+    return IndoorWear.ALWAYS
+
 
 #: `None` als Start = seit jeher, `None` als Ende = bis heute offen.
 Window = tuple[datetime | None, datetime | None]
@@ -77,30 +117,54 @@ class RideLedger:
     Die Fahrten eines Bikes als kumulierte km — beantwortet "wie viele km liegen in
     diesem Zeitraum" in O(log n). Einmal je Request und Bike aufgebaut (siehe
     `api/serializers.py::ride_ledger`), damit die Anzahl der Teile keine Queries
-    kostet.
+    kostet. Je `IndoorWear` gibt es eine eigene Summe, weil eine Rollenfahrt nicht für
+    jedes Teil zählt.
+
+    Eine Fahrt ist `(Start, km)` oder `(Start, km, Ride.indoor)`.
     """
 
-    def __init__(self, rides: Iterable[tuple[datetime, float]] = ()):
+    def __init__(self, rides: Iterable[tuple] = ()):
         ordered = sorted(rides, key=lambda ride: ride[0])
-        self._starts = [start for start, _ in ordered]
-        self._cumulative = list(accumulate((km for _, km in ordered), initial=0.0))
+        self._starts = [ride[0] for ride in ordered]
+        self._cumulative = {
+            wears: list(
+                accumulate(
+                    (
+                        km if counts_indoor(wears, indoor[0] if indoor else "") else 0.0
+                        for _, km, *indoor in ordered
+                    ),
+                    initial=0.0,
+                )
+            )
+            for wears in IndoorWear.values
+        }
 
     @classmethod
     def for_bike(cls, bike_id: int) -> "RideLedger":
         from app_dashboard.models import Ride
 
-        rows = Ride.objects.filter(
-            bike_id=bike_id, start_date__isnull=False, distance__isnull=False
-        ).values_list("start_date", "distance")
-        return cls((start, distance / 1000) for start, distance in rows)
+        return cls.for_rides(Ride.objects.filter(bike_id=bike_id))
 
-    def km_between(self, start: datetime | None, end: datetime | None) -> float:
+    @classmethod
+    def for_rides(cls, rides: "QuerySet[Ride]") -> "RideLedger":
+        rows = rides.filter(
+            start_date__isnull=False, distance__isnull=False
+        ).values_list("start_date", "distance", "indoor")
+        return cls((start, distance / 1000, indoor) for start, distance, indoor in rows)
+
+    def km_between(
+        self,
+        start: datetime | None,
+        end: datetime | None,
+        wears: str = IndoorWear.ALWAYS,
+    ) -> float:
+        total = self._cumulative[wears]
         low = 0 if start is None else bisect_left(self._starts, start)
         high = len(self._starts) if end is None else bisect_left(self._starts, end)
-        return self._cumulative[high] - self._cumulative[low] if high > low else 0.0
+        return total[high] - total[low] if high > low else 0.0
 
-    def km_in(self, windows: Iterable[Window]) -> float:
-        return sum(self.km_between(start, end) for start, end in windows)
+    def km_in(self, windows: Iterable[Window], wears: str = IndoorWear.ALWAYS) -> float:
+        return sum(self.km_between(start, end, wears) for start, end in windows)
 
 
 def clip_windows(windows: Iterable[Window], since: datetime | None) -> list[Window]:
@@ -150,11 +214,12 @@ def component_km(
     Auf dieser Komponente gefahrene km, ohne `prior_km`. `since` ist die Baseline nach
     einer Freigabe (`ComponentCheck.baseline_moment`).
     """
-    return round(ledger.km_in(clip_windows(component_windows(component), since)), 1)
+    windows = clip_windows(component_windows(component), since)
+    return round(ledger.km_in(windows, component.slot.template.wears_indoor), 1)
 
 
 def assembly_km(assembly: "BikeAssembly", ledger: RideLedger) -> float:
-    return round(ledger.km_in(assembly_windows(assembly)), 1)
+    return round(ledger.km_in(assembly_windows(assembly), assembly.wears_indoor), 1)
 
 
 def interval_km_since_done(
@@ -169,7 +234,9 @@ def interval_km_since_done(
         if interval.assembly_id is not None
         else [(None, None)]
     )
-    ridden = ledger.km_in(clip_windows(windows, interval.km_baseline()))
+    ridden = ledger.km_in(
+        clip_windows(windows, interval.km_baseline()), interval.wears_indoor
+    )
     return round(ridden + interval.carried_km_now(), 1)
 
 

@@ -24,7 +24,7 @@ from app_maintenance.models import (
 
 from ..models import WarnLevel
 from .serializers import compute_wear
-from .usage import RideLedger, component_windows
+from .usage import RideLedger, component_windows, counts_indoor
 
 logger = logging.getLogger("my_app_debug")
 
@@ -266,7 +266,7 @@ class WeatherWearService:
     @staticmethod
     def rides_of(component: Component):
         """Die Fahrten in den Nutzungszeiträumen des Teils."""
-        from app_dashboard.models import Ride
+        from app_dashboard.models import IndoorMount, Ride
 
         # Ein Q-Zweig je Nutzungszeitraum — nur Fahrten, bei denen das Teil auch
         # wirklich am Rad war. Halboffen, damit beim Tausch A → B jede Fahrt genau
@@ -280,11 +280,15 @@ class WeatherWearService:
         if not window_filter:
             return Ride.objects.none()
 
-        return Ride.objects.filter(
+        rides = Ride.objects.filter(
             window_filter,
             bike_id=component.slot.bike_id,
             distance__isnull=False,
-        ).only("distance", "weather_data", "start_date", "elapsed_time")
+        ).only("distance", "weather_data", "start_date", "elapsed_time", "indoor")
+        # Dieselbe Regel wie im RideLedger: auf der Rolle zählt nicht jedes Teil.
+        wears = component.slot.template.wears_indoor
+        skipped = [m for m in IndoorMount.values if not counts_indoor(wears, m)]
+        return rides.exclude(indoor__in=skipped) if skipped else rides
 
     @staticmethod
     def weighted_rides(
@@ -462,7 +466,7 @@ def ride_wear_breakdown(ride) -> dict:
     for component in components:
         template = component.slot.template
         coeff = coefficients.get(template.category)
-        if coeff is None:
+        if coeff is None or not counts_indoor(template.wears_indoor, ride.indoor):
             continue
         coeff = coefficient_for(component, coeff)
 
@@ -832,7 +836,7 @@ def _intervals_on_bike(bike: Bike) -> list[MaintenanceInterval]:
     return [
         interval
         for interval in MaintenanceInterval.objects.filter(bike=bike).select_related(
-            "assembly"
+            "assembly__group", "template"
         )
         if interval.is_on_bike
     ]
@@ -1132,7 +1136,9 @@ def next_ride_forecast(bike: Bike) -> dict:
             }
         )
 
-    intervals = MaintenanceInterval.objects.filter(bike=bike).select_related("assembly")
+    intervals = MaintenanceInterval.objects.filter(bike=bike).select_related(
+        "assembly__group", "template"
+    )
     for interval in intervals:
         if not interval.is_on_bike:
             continue

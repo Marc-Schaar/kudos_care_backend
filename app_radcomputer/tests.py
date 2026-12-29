@@ -430,3 +430,63 @@ class RadcomputerLayoutSettingsTests(APITestCase):
         ]
         for body in bad:
             self.assertEqual(self.put(body).status_code, 400, body)
+
+
+class SavedWorkoutTests(APITestCase):
+    """Einmal geladene Trainings bleiben im Konto."""
+
+    URL = "/api/radcomputer/workouts/"
+
+    def setUp(self):
+        self.profile = make_profile(email="rolle@example.com")
+        self.client.force_authenticate(self.profile.user)
+
+    def save(self, file_name="sweetspot.zwo", **extra):
+        body = {"name": "Sweetspot", "file_name": file_name, "content": "<workout/>\n"}
+        return self.client.post(self.URL, {**body, **extra}, format="json")
+
+    def test_saves_the_file_unchanged_and_lists_it(self):
+        self.assertEqual(self.save().status_code, 201)
+        listed = self.client.get(self.URL).data
+        self.assertEqual([w["name"] for w in listed], ["Sweetspot"])
+        self.assertEqual(listed[0]["content"], "<workout/>\n")
+
+    def test_same_file_is_replaced_and_moves_to_the_top(self):
+        self.save("a.zwo")
+        self.save("b.erg")
+        self.assertEqual(self.save("a.zwo", name="Neu").status_code, 200)
+        listed = self.client.get(self.URL).data
+        self.assertEqual([w["file_name"] for w in listed], ["a.zwo", "b.erg"])
+        self.assertEqual(listed[0]["name"], "Neu")
+
+    def test_rejects_other_files_and_huge_ones(self):
+        self.assertEqual(self.save("training.fit").status_code, 400)
+        self.assertEqual(self.save(content="x" * 100_001).status_code, 400)
+
+    def test_limit_applies_only_to_new_files(self):
+        with patch("app_radcomputer.views.MAX_WORKOUTS", 1):
+            self.assertEqual(self.save("a.zwo").status_code, 201)
+            self.assertEqual(self.save("b.zwo").status_code, 400)
+            self.assertEqual(self.save("a.zwo").status_code, 200)
+
+    def test_belongs_to_its_owner(self):
+        workout_id = self.save().data["id"]
+        other = make_profile(email="fremd@example.com")
+        self.client.force_authenticate(other.user)
+        self.assertEqual(self.client.get(self.URL).data, [])
+        url = f"{self.URL}{workout_id}/"
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        self.client.force_authenticate(self.profile.user)
+        self.assertEqual(self.client.delete(url).status_code, 204)
+
+    def test_needs_a_login(self):
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(self.URL).status_code, 403)
+
+    def test_trainer_mount_is_a_setting(self):
+        url = "/api/radcomputer/settings/"
+        self.assertEqual(self.client.get(url).data["trainer_mount"], "direct")
+        res = self.client.put(url, {"trainer_mount": "wheel_on"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        res = self.client.put(url, {"trainer_mount": "wand"}, format="json")
+        self.assertEqual(res.status_code, 400)

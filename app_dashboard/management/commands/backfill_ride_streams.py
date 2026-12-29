@@ -120,7 +120,10 @@ class Command(BaseCommand):
     def _from_file(self, ride):
         with ride.source_file.open("rb") as handle:
             content = handle.read()
-        return parse_ride_file(content, ride.source_file.name).stream_data()
+        parsed = parse_ride_file(content, ride.source_file.name)
+        if ride.indoor:  # wie beim Import: auf der Rolle zählt kein Ort
+            parsed = parsed.without_position()
+        return parsed.stream_data()
 
     def _from_strava(self, ride):
         if not ride.strava_id or not getattr(ride.athlete, "strava_connection", None):

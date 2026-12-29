@@ -43,6 +43,7 @@ class Command(BaseCommand):
         # Start-Ziel-Gerade zurück, wie beim Import.
         rides = Ride.objects.filter(
             start_latlng__isnull=False,
+            indoor="",
             athlete__weather_consent_at__isnull=False,
         ).select_related("streams", "athlete")
 

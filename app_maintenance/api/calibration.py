@@ -120,7 +120,9 @@ def _load_part(
         )
         parts, seen = detail["contributions"], detail["conditions"]
         distance = ride.distance / 1000
-        if None not in (seen["precipitation"], seen["temperature"], seen["wind_speed"]):
+        # Auf der Rolle gibt es kein Wetter, das ist also bekannt und nicht unbekannt.
+        measured = (seen["precipitation"], seen["temperature"], seen["wind_speed"])
+        if ride.indoor or None not in measured:
             known_km += distance
         starts.append(ride.start_date)
         km.append(distance)
