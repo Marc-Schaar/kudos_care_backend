@@ -172,8 +172,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `external_id` beim Strava-Upload), `Ride.start_date_utc` (echte UTC für den Abgleich;
   NULL bei Altfahrten), `Ride.source_file` (die hochgeladene Datei, unverändert).
   `POST /api/activities/import/` (multipart: GPX/TCX/FIT aus dem Radcomputer oder vom
-  Gerät), `POST /api/activities/manual/`, `PATCH /api/activities/<id>/` (Name, Rad — ein
-  Radwechsel rechnet beide Räder neu), `DELETE /api/activities/<id>/` (nur nicht von Strava
+  Gerät), `POST /api/activities/manual/`, `PATCH /api/activities/<id>/` (Name, Rad, `indoor` — ein
+  Radwechsel rechnet beide Räder neu; liegt die Fahrt auf Strava, siehe `push_ride_edit()`), `DELETE /api/activities/<id>/` (nur nicht von Strava
   stammende Fahrten; 400 `strava_ride` sonst, weil der nächste Sync sie zurückbrächte).
   `api/ride_files.py` liest die Dateien in eine Form (`ParsedRide`), deren Punkte
   `stream_data()` in die Form von Stravas Streams bringt — Wind, Regen und Verschleiß
@@ -198,12 +198,23 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   ob eine Fahrt schon da ist**: `external_id`, sonst Startzeit ± 2 min (UTC; Altfahrten
   über Ortszeit) und Strecke ± 5 %. Beim Datei-Import → 409 `duplicate_ride`, beim
   Strava-Import → nur verknüpfen (siehe unten).
+  **`api/ride_figures.py` ist die einzige Quelle für Fahrzeit, Höhenmeter und Leistung**
+  (`Ride.moving_time`, `ascent_m`, `avg_watts`; leer = unbekannt, nie geschätzt): von Strava
+  `figures_from_strava()` (Watt nur bei `device_watts`, sonst ist es Stravas Schätzung), aus
+  Dateien die Werte der FIT-Sitzung, sonst `measure()` aus den Messreihen (2 m Hysterese wie im
+  Radcomputer). Altfahrten: Strava-Fahrten füllt der nächste Sync (`fill_missing_figures()`,
+  **nur leere dieser drei Felder**, Name und Rad bleiben, wie der Nutzer sie geändert hat),
+  eigene `manage.py backfill_ride_figures [--athlete] [--dry-run]`, gehört zum Deploy.
   **Upload zu Strava** (`api/strava_upload.py`, Model `StravaUpload` je Fahrt, Task
   `upload_ride_to_strava`): erst speichern, dann im Hintergrund hochladen (Datei →
   `POST /uploads` mit der `external_id`, Fahrt ohne Datei → `POST /activities`), mit
   Backoff nachfragen, am Ende `strava_id` setzen und Rad/Radtyp/Feed per
   `PUT /activities` nachtragen. Automatisch nach `Profile.auto_upload_to_strava`, je Fahrt
   abwählbar (`upload_to_strava`), erneut über `POST activities/<id>/strava-upload/`.
+  **Bearbeiten geht auch an Strava:** `push_ride_edit()` überträgt Name, Rad und Rolle im
+  selben Request; die Antwort nennt in `strava_update`, was daraus wurde (`done`,
+  `bike_unknown`, `scope_missing`, `strava_not_connected`, `failed`, `null` = liegt nicht dort).
+  Hier ist immer schon gespeichert; derselbe PATCH noch einmal ist der erneute Versuch.
   „duplicate of activity N" von Strava (das Gerät hat sie selbst hochgeladen) → verknüpfen
   statt Fehler. **Kein Duplikat beim Zurückmelden:** Webhook, voller Sync und Radcomputer
   laufen alle durch `sync_activity_to_db`, das zuerst `link_to_local_ride()` versucht (unter
@@ -290,6 +301,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   liefert eine gecachte KI-Zusammenfassung der Fahrt (Distanz/Dauer/Wetter/Gegenwind);
   Cache-Felder `Ride.ai_summary`/`ai_summary_generated_at`, keine Staleness-Prüfung nötig
   da Ride-Zahlen nach dem Import unveränderlich sind (anders als beim Bike-Zustandsbericht).
+  Das Frontend nutzt ihn nicht mehr (der Text aus `wear-impact/` beschreibt Fahrt und
+  Verschleiß zusammen); er bleibt für ältere Store-Apps.
   **`api/aero.py` ist die einzige Quelle für Aerodynamik** (CdA, Vergleich von
   Sitzpositionen); der Radcomputer rechnet live mit einer markierten Kopie
   (`core/aero.ts` im Frontend, dasselbe Testbeispiel 250 W/36 km/h → 0,3513). Leistungsbilanz
@@ -1296,6 +1309,8 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   Webhook vor Upload-Ende verknüpft statt zu importieren, Kopie wird entfernt,
   Webhook-`delete`/-Widerruf, und **der Kernfall Trennen: Ampel, km, Wetter-km und
   Intervall-km sind vorher und nachher identisch**.
+  `app_dashboard/test_ride_figures.py`: die drei Kennzahlen je Quelle, Stravas geschätzte Watt
+  bleiben leer, Nachfüllen ändert Name und Rad nicht, Bearbeiten samt Übertragung an Strava.
 - `app_auth/tests.py`: `CurrentUserSettingsTests` (GET/PATCH `me/`, `needs_email`,
   Nachholen der Willkommens-Mail beim ersten Setzen einer Adresse — und nur dann),
   `StravaAuthCallbackWelcomeEmailTests` (Willkommens-Mail-Trigger nur bei

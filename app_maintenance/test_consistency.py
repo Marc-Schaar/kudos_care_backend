@@ -261,11 +261,12 @@ class CachedRideTextTests(ConsistencyCase):
         self.assertEqual(ride.ai_summary, "")
         self.assertTrue(ride_wear_impact_is_stale(ride))
 
-    def test_new_name_drops_only_the_summary(self):
+    def test_new_name_drops_both_texts(self):
         ride = self.patch_ride(self.ride_with_texts(), name="Feierabend")
 
+        # Der Verschleiß-Text erzählt inzwischen auch die Fahrt und nennt ihren Namen.
         self.assertEqual(ride.ai_summary, "")
-        self.assertEqual(ride.wear_impact_summary, "Der Conti")
+        self.assertEqual(ride.wear_impact_summary, "")
 
     def test_same_values_keep_the_texts(self):
         ride = self.ride_with_texts()

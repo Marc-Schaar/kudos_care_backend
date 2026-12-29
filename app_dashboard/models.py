@@ -104,6 +104,12 @@ class Ride(models.Model):
     distance = models.FloatField(null=True, blank=True)
     start_date = models.DateTimeField(null=True, blank=True)
     elapsed_time = models.IntegerField(null=True, blank=True)
+    # Kennzahlen aus api/ride_figures.py. NULL = nicht bekannt, nie geschätzt.
+    # Fahrzeit ohne Pausen in Sekunden.
+    moving_time = models.PositiveIntegerField(null=True, blank=True)
+    ascent_m = models.FloatField(null=True, blank=True)
+    # Nur gemessene Leistung; Stravas Schätzung ohne Leistungsmesser bleibt draußen.
+    avg_watts = models.FloatField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     # Zwischengespeicherte KI-generierte Zusammenfassung der Fahrt (siehe

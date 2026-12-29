@@ -48,7 +48,7 @@ from .serializers import (
 from .services import build_ride_summary_prompt, set_indoor
 from .strava_disconnect import disconnect_strava
 from .strava_policy import ride_has_strava_data, strava_data_response
-from .strava_upload import can_upload, queue_upload
+from .strava_upload import can_upload, push_ride_edit, queue_upload
 from .tasks import (  # noqa: F401 (Celery-Registrierung)
     run_strava_sync,
     upload_ride_to_strava,
@@ -390,15 +390,14 @@ class ActivityDetailView(APIView):
             fields.append("aero_positions")
         # Die KI-Texte nennen Fahrt- und Radnamen bzw. die Teile des Rads.
         indoor_changed = data.get("indoor", ride.indoor) != ride.indoor
-        if ride.bike_id != previous_bike or indoor_changed:
-            ride.wear_impact_summary = ""
-            ride.wear_impact_generated_at = None
-            fields += ["wear_impact_summary", "wear_impact_generated_at"]
         if (
             ride.bike_id != previous_bike
             or ride.name != previous_name
             or indoor_changed
         ):
+            ride.wear_impact_summary = ""
+            ride.wear_impact_generated_at = None
+            fields += ["wear_impact_summary", "wear_impact_generated_at"]
             ride.ai_summary = ""
             ride.ai_summary_generated_at = None
             fields += ["ai_summary", "ai_summary_generated_at"]
@@ -410,6 +409,9 @@ class ActivityDetailView(APIView):
         if "bike" in data or indoor_changed:
             for bike_id in {previous_bike, ride.bike_id} - {None}:
                 recompute_weather_wear_for_bike.delay(bike_id)
+        # Was der Client schickt, geht mit, auch wenn es hier schon so stand: nach einem
+        # Fehlschlag bei Strava ist derselbe Request der erneute Versuch.
+        strava_update = push_ride_edit(ride, data.keys() & {"name", "bike", "indoor"})
         return Response(
             {
                 "id": ride.pk,
@@ -417,6 +419,7 @@ class ActivityDetailView(APIView):
                 "bike": ride.bike_id,
                 "indoor": ride.indoor,
                 "aero_positions": ride.aero_positions,
+                "strava_update": strava_update,
             }
         )
 
@@ -457,6 +460,10 @@ class ActivityDetailView(APIView):
                     round(ride.distance / 1000, 1) if ride.distance else None
                 ),
                 "elapsed_time": ride.elapsed_time,
+                "moving_time": ride.moving_time,
+                # Auf der Rolle ist die Höhe aus einer virtuellen Strecke oder Rauschen.
+                "ascent_m": None if ride.indoor else ride.ascent_m,
+                "avg_watts": ride.avg_watts,
                 "start_date": ride.start_date,
                 "bike_name": ride.bike.name if ride.bike else None,
                 "bike": ride.bike_id,

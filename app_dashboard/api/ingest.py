@@ -140,6 +140,7 @@ def ingest_file(
             start_date=start_local,
             start_date_utc=parsed.start_utc,
             elapsed_time=parsed.elapsed_s,
+            **parsed.figures,
             start_latlng=(
                 Point(first[1], first[0], srid=4326) if parsed.points else None
             ),

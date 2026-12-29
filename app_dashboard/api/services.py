@@ -31,6 +31,8 @@ from ..models import (
     StravaUpload,
     StravaUploadStatus,
 )
+from .ride_figures import FIELDS as FIGURES
+from .ride_figures import figures_from_strava
 from .ride_matching import find_matching_ride
 from .ride_rain import (
     SOURCE_ROUTE,
@@ -228,7 +230,13 @@ class StravaImportService:
         strava_id = activity_data["id"]
         if not is_cycling_activity(activity_data):
             return None
-        if Ride.objects.filter(strava_id=strava_id).exists():
+        known = (
+            Ride.objects.filter(strava_id=strava_id)
+            .only("pk", "source", "athlete_id", *FIGURES)
+            .first()
+        )
+        if known is not None:
+            fill_missing_figures(known, activity_data, profile)
             return None
         if link_to_local_ride(activity_data, profile) is not None:
             return None
@@ -271,6 +279,7 @@ class StravaImportService:
                 "start_date": activity_data.get("start_date_local"),
                 "start_date_utc": activity_data.get("start_date"),
                 "elapsed_time": activity_data.get("elapsed_time"),
+                **figures_from_strava(activity_data),
                 "athlete": profile,
                 "bike": bike,
                 "source": RideSource.STRAVA,
@@ -290,6 +299,24 @@ class StravaImportService:
 
         enrich_ride(ride, profile, stream_data)
         return ride
+
+
+def fill_missing_figures(ride: Ride, activity_data: dict, profile) -> None:
+    """
+    Trägt an einer schon importierten Fahrt nur nach, was leer ist: Fahrten von vor diesen
+    Feldern bekommen sie so beim nächsten Abgleich. Name, Rad und alles andere bleiben,
+    wie sie sind, auch wenn sie in Kudos geändert wurden. Eigene Fahrten, die nur
+    verknüpft sind, bekommen keine Strava-Werte: sie blieben sonst nach dem Trennen stehen.
+    """
+    if ride.source != RideSource.STRAVA or ride.athlete_id != profile.pk:
+        return
+    missing = {
+        key: value
+        for key, value in figures_from_strava(activity_data).items()
+        if value is not None and getattr(ride, key) is None
+    }
+    if missing:
+        Ride.objects.filter(pk=ride.pk).update(**missing)
 
 
 def enrich_ride(ride: Ride, profile, stream_data: dict | None) -> None:
