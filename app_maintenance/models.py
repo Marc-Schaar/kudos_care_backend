@@ -9,8 +9,10 @@ from django.db import models
 from app_auth.models import Profile
 
 from .api.usage import (
+    IndoorWear,
     RideLedger,
     assembly_km,
+    default_indoor_wear,
     interval_km_since_done,
     moment_for,
     ride_clock_now,
@@ -142,7 +144,12 @@ class BikeQuerySet(models.QuerySet):
         `aggregate(Sum)` — in den Listen-Serializern also einmal je Slot und
         je Intervall.
         """
-        return self.annotate(_total_distance_m=models.Sum("rides__distance"))
+        return self.annotate(
+            _total_distance_m=models.Sum("rides__distance"),
+            _indoor_distance_m=models.Sum(
+                "rides__distance", filter=models.Q(rides__indoor__gt="")
+            ),
+        )
 
 
 class Bike(models.Model):
@@ -267,6 +274,17 @@ class Bike(models.Model):
         if total_m is None:
             return None
         return total_m / 1000  # Strava liefert Meter
+
+    @property
+    def indoor_distance_km(self) -> float:
+        """Der Anteil von `total_distance_km`, der auf der Rolle gefahren wurde."""
+        if hasattr(self, "_indoor_distance_m"):
+            indoor_m = self._indoor_distance_m
+        else:
+            indoor_m = self.rides.exclude(indoor="").aggregate(
+                total=models.Sum("distance")
+            )["total"]
+        return (indoor_m or 0) / 1000
 
 
 class MountPosition(models.TextChoices):
@@ -491,6 +509,15 @@ class ComponentTemplate(models.Model):
         default=MeasureKind.ESTIMATE,
         help_text="Womit man den Zustand bei einer Prüfung angibt (measurement.py).",
     )
+    wears_indoor = models.CharField(
+        max_length=10,
+        choices=IndoorWear.choices,
+        default=IndoorWear.ALWAYS,
+        help_text=(
+            "Ob Fahrten auf der Rolle für dieses Teil zählen (api/usage.py). Bei eigenen "
+            "Vorlagen ergibt es sich aus Kategorie und Seite."
+        ),
+    )
     notes = models.TextField(blank=True)
 
     objects = ComponentTemplateQuerySet.as_manager()
@@ -506,6 +533,11 @@ class ComponentTemplate(models.Model):
 
     def __str__(self):
         return f"{self.get_category_display()} — {self.name}"
+
+    def save(self, *args, **kwargs):
+        if self.owner_id is not None:
+            self.wears_indoor = default_indoor_wear(self.category, self.position)
+        super().save(*args, **kwargs)
 
     def applies_to(self, bike_type: str) -> bool:
         """Gibt True zurück wenn diese Vorlage für den Fahrradtyp gilt."""
@@ -716,6 +748,11 @@ class BikeAssembly(models.Model):
         self.full_clean()
         super().save(*args, **kwargs)
         self.sync_usage_period(usage_at)
+
+    @property
+    def wears_indoor(self) -> str:
+        """Zählen Rollenfahrten für die Laufleistung der Baugruppe? (api/usage.py)"""
+        return default_indoor_wear(self.group.category, self.group.position)
 
     def compute_km(self, ledger: RideLedger | None = None) -> float:
         """Gefahrene km MIT dieser Baugruppe — Summe über ihre Zeiten am Rad."""
@@ -1411,6 +1448,15 @@ class MaintenanceInterval(models.Model):
     def is_on_bike(self) -> bool:
         """Intervalle einer geparkten/ausgemusterten Baugruppe betreffen das Rad nicht."""
         return self.assembly_id is None or self.assembly.is_active
+
+    @property
+    def wears_indoor(self) -> str:
+        """Kette ölen zählt auch auf der Rolle, Bremse entlüften nicht (api/usage.py)."""
+        if self.template is not None:
+            return self.template.wears_indoor
+        if self.assembly is not None:
+            return self.assembly.wears_indoor
+        return IndoorWear.ALWAYS
 
     def km_baseline(self) -> datetime | None:
         """Ab wann die km zählen. None = noch nie erledigt, also alle Fahrten."""

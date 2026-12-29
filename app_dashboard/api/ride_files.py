@@ -15,7 +15,7 @@ eine Obergrenze für Größe und Punktzahl, und jede Zeitangabe wird geprüft.
 """
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from io import BytesIO
@@ -48,10 +48,24 @@ class ParsedRide:
     #: Je Punkt in `points`, `None` wo der Wert fehlt. Fehlt ein Schlüssel, hat die
     #: Datei den Wert nie.
     extras: dict[str, list[float | None]] = field(default_factory=dict)
+    #: Dasselbe für alle Messpunkte, auch die ohne Position (Rolle).
+    all_offsets: list[int] = field(default_factory=list)
+    all_extras: dict[str, list[float | None]] = field(default_factory=dict)
+
+    def without_position(self) -> "ParsedRide":
+        """Dieselbe Fahrt ohne Ort: auf der Rolle zählt nur, was gemessen wurde."""
+        return replace(self, points=[], offsets=[], extras={})
 
     def stream_data(self) -> dict | None:
         if len(self.points) < 2:
-            return None
+            # Rolle: keine Strecke, aber vielleicht Leistung.
+            if self.points or "watts" not in self.all_extras:
+                return None
+            return {
+                "latlng": {"data": []},
+                "time": {"data": list(self.all_offsets)},
+                **{k: {"data": list(v)} for k, v in self.all_extras.items()},
+            }
         data = {
             "latlng": {"data": [[lat, lon] for lat, lon in self.points]},
             "time": {"data": list(self.offsets)},
@@ -143,6 +157,13 @@ def _assemble(kind: str, samples: list[_Sample], summary: dict) -> ParsedRide:
     points: list[tuple[float, float]] = []
     offsets: list[int] = []
     extras: dict[str, list[float | None]] = {key: [] for key in EXTRA_STREAMS}
+    all_offsets = [
+        max(0, int(round((s.time - start).total_seconds()))) for s in samples
+    ]
+    all_extras = {
+        key: [_plausible(attr, getattr(s, attr)) for s in samples]
+        for key, attr in EXTRA_STREAMS.items()
+    }
     for s in samples:
         if s.lat is None or s.lon is None:
             continue
@@ -175,8 +196,15 @@ def _assemble(kind: str, samples: list[_Sample], summary: dict) -> ParsedRide:
         name=(summary.get("name") or "").strip()[:255],
         points=points,
         offsets=offsets,
-        extras={k: v for k, v in extras.items() if any(x is not None for x in v)},
+        extras=_measured(extras),
+        all_offsets=all_offsets,
+        all_extras=_measured(all_extras),
     )
+
+
+def _measured(streams: dict[str, list[float | None]]) -> dict:
+    """Nur die Reihen, in denen überhaupt etwas steht."""
+    return {k: v for k, v in streams.items() if any(x is not None for x in v)}
 
 
 #: Was außerhalb liegt, ist ein Messfehler oder ein Ausreißer der Datei, kein Wert.

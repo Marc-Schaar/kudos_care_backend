@@ -50,15 +50,10 @@ class DisconnectResult:
 
 
 def _ledger(bike_id: int, *, without_strava: bool) -> RideLedger:
-    rides = Ride.objects.filter(
-        bike_id=bike_id, start_date__isnull=False, distance__isnull=False
-    )
+    rides = Ride.objects.filter(bike_id=bike_id)
     if without_strava:
         rides = rides.exclude(source=RideSource.STRAVA)
-    return RideLedger(
-        (start, distance / 1000)
-        for start, distance in rides.values_list("start_date", "distance")
-    )
+    return RideLedger.for_rides(rides)
 
 
 def freeze_wear_without_strava(profile: Profile) -> None:
@@ -69,8 +64,10 @@ def freeze_wear_without_strava(profile: Profile) -> None:
         everything = _ledger(bike.pk, without_strava=False)
         remaining = _ledger(bike.pk, without_strava=True)
 
-        components = Component.objects.filter(slot__bike=bike).prefetch_related(
-            "periods", "checks"
+        components = (
+            Component.objects.filter(slot__bike=bike)
+            .select_related("slot__template")
+            .prefetch_related("periods", "checks")
         )
         for component in components:
             lost = component_km(component, everything) - component_km(
@@ -94,7 +91,7 @@ def freeze_wear_without_strava(profile: Profile) -> None:
 
         intervals = (
             MaintenanceInterval.objects.filter(bike=bike)
-            .select_related("assembly")
+            .select_related("assembly__group", "template")
             .prefetch_related("assembly__periods")
         )
         for interval in intervals:

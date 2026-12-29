@@ -49,6 +49,11 @@ class RadcomputerSettings(models.Model):
         DUCK = "duck"  # Quietscheente
         LASER = "laser"
 
+    class TrainerMount(models.TextChoices):
+        # Wie das Rad auf der Rolle steht; geht je Fahrt als `Ride.indoor` mit.
+        DIRECT = "direct"
+        WHEEL_ON = "wheel_on"
+
     class MapStyle(models.TextChoices):
         # OSM-Standard, CyclOSM (Radwege, Belag, Radinfrastruktur), OpenTopoMap
         # (Höhenlinien und Schummerung, für Gravel/MTB). Alle ohne API-Schlüssel.
@@ -99,6 +104,9 @@ class RadcomputerSettings(models.Model):
     # höchstens vier, die erste ist die Grundposition. Schlüssel aus AERO_POSITION_KEYS
     # (serializers.py), Namen frei. Leer = Vorgabe des Clients.
     aero_positions = models.JSONField(default=list, blank=True)
+    trainer_mount = models.CharField(
+        max_length=10, choices=TrainerMount.choices, default=TrainerMount.DIRECT
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -152,3 +160,37 @@ class SavedPlace(models.Model):
     def __str__(self) -> str:
         # Bewusst ohne Namen: __str__ landet in Admin, Logs und Fehlermeldungen.
         return f"Ort {self.id}"
+
+
+class SavedWorkout(models.Model):
+    """
+    Eine einmal geladene Trainingsdatei (ZWO, ERG, MRC), zum Wiederverwenden.
+
+    Gespeichert wird die Datei selbst, nicht die berechneten Watt: die Vorgaben sind
+    meist Anteile der FTP und sollen beim nächsten Mal mit der dann gültigen FTP
+    gerechnet werden. Gelesen wird sie nur im Client (`workout-parsers.ts`).
+    """
+
+    profile = models.ForeignKey(
+        Profile, on_delete=models.CASCADE, related_name="saved_workouts"
+    )
+    name = models.CharField(max_length=120)
+    file_name = models.CharField(max_length=160)
+    content = models.TextField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    if TYPE_CHECKING:
+        id: int
+
+    class Meta:
+        ordering = ["-updated_at", "-id"]
+        verbose_name = "Gespeichertes Training"
+        verbose_name_plural = "Gespeicherte Trainings"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["profile", "file_name"], name="uniq_workout_file_per_profile"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Training {self.id}"

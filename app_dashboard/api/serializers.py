@@ -8,7 +8,7 @@ from app_auth.models import StravaConnection
 from app_maintenance.models import Bike
 from app_radcomputer.serializers import RIDE_SPORT_TYPES
 
-from ..models import Ride, RideSource, StravaUpload
+from ..models import IndoorMount, Ride, RideSource, StravaUpload
 from .aero import validate_markers
 
 
@@ -43,6 +43,7 @@ class RideSerializer(serializers.ModelSerializer[Ride]):
             "strava_id",
             "source",
             "device_name",
+            "indoor",
             "name",
             "distance",
             "start_date",
@@ -126,6 +127,9 @@ class RideImportSerializer(StravaOptionsMixin):
     """`POST activities/import/` — eine Datei aus dem Radcomputer oder vom Gerät."""
 
     aero_positions = AeroPositionsField(required=False)
+    indoor = serializers.ChoiceField(
+        choices=IndoorMount.choices, required=False, allow_blank=True
+    )
 
     file = serializers.FileField()
     source = serializers.ChoiceField(
@@ -164,10 +168,13 @@ class ManualRideSerializer(StravaOptionsMixin):
 
 
 class RideUpdateSerializer(serializers.Serializer):
-    """`PATCH activities/<id>/` — Name und Rad. Alles andere kommt aus der Aufzeichnung."""
+    """`PATCH activities/<id>/` — Name, Rad, Rolle. Alles andere kommt aus der Aufzeichnung."""
 
     name = serializers.CharField(required=False, max_length=255)
     bike = _BikeField(required=False, allow_null=True)
+    indoor = serializers.ChoiceField(
+        choices=IndoorMount.choices, required=False, allow_blank=True
+    )
     # Nachträglich zuordnen: ein erkannter Positionswechsel oder eine Korrektur.
     aero_positions = AeroPositionsField(required=False)
 

@@ -104,6 +104,8 @@ BIKE_PREFETCH = (
     "slots__components__checks",
     "slots__components__periods",
     "intervals__assembly__periods",
+    "intervals__assembly__group",
+    "intervals__template",
 )
 
 
@@ -1140,6 +1142,7 @@ def _assembly_prefetch(athlete: Profile) -> tuple:
         "slots__components__checks",
         "slots__components__periods",
         "intervals__logs",
+        "intervals__template",
         "periods",
         "linked_assemblies",
         "linked_components",

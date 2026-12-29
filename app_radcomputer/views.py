@@ -31,10 +31,11 @@ from app_auth.profiles import (
 )
 
 from .crypto import InvalidToken
-from .models import RadcomputerSettings, SavedPlace
+from .models import RadcomputerSettings, SavedPlace, SavedWorkout
 from .serializers import (
     RadcomputerSettingsSerializer,
     SavedPlaceSerializer,
+    SavedWorkoutSerializer,
 )
 
 logger = logging.getLogger("my_app_debug")
@@ -222,6 +223,54 @@ class SavedPlaceDetailView(RadcomputerView):
     def delete(self, request, place_id: int):
         place = get_object_or_404(SavedPlace, id=place_id, profile=self.get_athlete())
         place.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# --- Gespeicherte Trainings ---------------------------------------------------------------
+
+MAX_WORKOUTS = 50
+
+
+class SavedWorkoutListView(RadcomputerView):
+    """
+    GET  /api/radcomputer/workouts/  — alle Trainings samt Inhalt, zuletzt benutzte zuerst
+                                       (der Client hält sie für die Fahrt ohne Netz vor).
+    POST /api/radcomputer/workouts/  — {name, file_name, content}; dieselbe Datei wird
+                                       ersetzt und rückt nach oben. 201 bzw. 200.
+    """
+
+    def get(self, request):
+        workouts = SavedWorkout.objects.filter(profile=self.get_athlete())
+        return Response(SavedWorkoutSerializer(workouts, many=True).data)
+
+    def post(self, request):
+        profile = self.get_athlete()
+        serializer = SavedWorkoutSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        mine = SavedWorkout.objects.filter(profile=profile)
+        known = mine.filter(file_name=data["file_name"]).exists()
+        if not known and mine.count() >= MAX_WORKOUTS:
+            return _error(f"Höchstens {MAX_WORKOUTS} Trainings speicherbar.", 400)
+        workout, created = SavedWorkout.objects.update_or_create(
+            profile=profile,
+            file_name=data["file_name"],
+            defaults={"name": data["name"], "content": data["content"]},
+        )
+        return Response(
+            SavedWorkoutSerializer(workout).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class SavedWorkoutDetailView(RadcomputerView):
+    """DELETE /api/radcomputer/workouts/<id>/"""
+
+    def delete(self, request, workout_id: int):
+        get_object_or_404(
+            SavedWorkout, id=workout_id, profile=self.get_athlete()
+        ).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

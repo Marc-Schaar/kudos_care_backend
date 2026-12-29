@@ -186,6 +186,14 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `RideFileStorage` unter `RIDE_FILES_ROOT`: ohne URL, nie ausgeliefert, mit der Fahrt
   gelöscht (`signals.py`). Darum führt `RideSerializer` seine Felder ausdrücklich und
   `RideAdmin` blendet die Datei aus.
+  **Rollenfahrten:** `Ride.indoor` (`IndoorMount`: `direct` = Direktantrieb, `wheel_on` =
+  Hinterrad auf der Rolle, leer = draußen), beim Import aus dem Radcomputer mitgeschickt. Die
+  Position wird dann verworfen (kein Wetter, kein Wohnort), die Messreihen bleiben am
+  `RideStream`, Aero lässt sie aus. Von Strava kommt nur „Rolle“ (`trainer` oder `VirtualRide`),
+  der Aufbau aus `RadcomputerSettings.trainer_mount` (`services.indoor_mount()`). `PATCH
+  activities/<id>/` mit `indoor` korrigiert es: `set_indoor()` verwirft das Wetter oder holt es
+  nach. **`add_weather()` fragt für Rollenfahrten nie ab**, `recompute_wind` lässt sie aus. Welche
+  Teile sie verschleißen, regelt `app_maintenance/api/usage.py`.
   **`api/ride_matching.py::find_matching_ride()` ist die einzige Stelle, die entscheidet,
   ob eine Fahrt schon da ist**: `external_id`, sonst Startzeit ± 2 min (UTC; Altfahrten
   über Ortszeit) und Strecke ± 5 %. Beim Datei-Import → 409 `duplicate_ride`, beim
@@ -486,6 +494,13 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Kategorie braucht, über `bike_coefficients()`: dort und in `ride_wear_breakdown` gilt der
   Wert des am stärksten betroffenen Teils. Ein Wechsel von/zu `rim_bb` rechnet das Rad sofort
   neu; Bestandsräder brauchen nach dem Deploy einmal `recompute_weather_wear`.
+  **Rolle:** `ComponentTemplate.wears_indoor` (`IndoorWear`: `always` | `wheel_on` = nur auf der
+  Reifenrolle | `never`) und `usage.counts_indoor()` sind die einzige Regel, für welche Teile eine
+  Fahrt mit `Ride.indoor` zählt: Antrieb immer, Kassette/Hinterrad nur `wheel_on`, Vorderrad,
+  Bremsen, Federung nie. Gelesen in `RideLedger` (eine Summe je Wert), `rides_of()` und
+  `ride_wear_breakdown()`; wer km je Teil zählt, muss `wears` mitgeben. Intervalle nehmen den Wert
+  ihrer Vorlage, sonst der Baugruppe; eigene Vorlagen leiten ihn aus Kategorie und Seite ab. Neue
+  Katalogteile brauchen ihn in der Migration. Das Rad liefert `indoor_distance_km` als Anteil.
   **`api/usage.py` ist die einzige Quelle dafür, wann ein Teil am Rad war und wie viele
   km darauf fallen** (analog zu `app_dashboard/api/wind.py`). Die Regel ist ein Satz:
   **eine Fahrt gehört den Teilen, die zu ihrem Startzeitpunkt am Rad waren.** km werden
@@ -869,7 +884,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Nachkommastellen (~1 km) gerundet, bevor sie rausgehen; das ist zugleich der
   Cache-Schlüssel (10 min, Djangos Default-Cache). Open-Meteo-Ausfall → 502, wird nicht
   gecacht. Koordinaten nie loggen. Der Radcomputer fragt alle 10 min bzw. 5 km neu.
-  Dazu zwei Models, beide per CASCADE am `Profile` (Kontolöschung räumt sie mit
+  Dazu drei Models, alle per CASCADE am `Profile` (Kontolöschung räumt sie mit
   ab): `RadcomputerSettings` (1:1, explizite Felder mit Choices/Bereichen statt JSON —
   einzige Ausnahme `data_pages`, die frei belegten Datenseiten als
   `[{name, fields: [...]}]`: Seitenzahl und Felder sind frei, der Serializer prüft nur
@@ -887,6 +902,10 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Eindeutigkeit stellt die View her; `__str__` und Logs nennen nur die Id, nicht
   entschlüsselbare Einträge werden übersprungen und geloggt statt die Liste zu sprengen.
   Kein Admin für beide.
+  Dazu `SavedWorkout` (geladene Trainingsdateien, `GET|POST workouts/`, `DELETE workouts/<id>/`,
+  max. 50, nur `.zwo`/`.erg`/`.mrc` bis 100.000 Zeichen, gleicher Dateiname ersetzt): der
+  Inhalt liegt unverändert da, gelesen wird er nur im Client. `RadcomputerSettings.trainer_mount` =
+  Aufbau der Rolle, Vorgabe für `Ride.indoor`.
 - **`app_billing`** — Kudos Pro (Plan: `kudos_care_frontend/docs/plaene/monetarisierung.md`).
   `Entitlement` je Profil: `source` (`web`|`apple`|`google`|`grant`), `status`,
   `expires_at` (leer = unbefristet), `external_id` (Paddle `sub_…`, eindeutig je Quelle),
@@ -1098,6 +1117,9 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   `app_notifications.tasks.check_component_warnings_for_bike` aus, aber nicht bei Fehlschlag),
   `WeatherWearParkedAssemblyTests` (Fahrten aus einer Parkphase zählen nicht mit, ohne
   Parklücke zählt alles seit Einbau, ein geparkter Satz sammelt nichts Neues).
+- `app_maintenance/test_indoor.py`: Rollenfahrten zählen auf km-, Wetter-, Fahrt- und
+  Intervall-Rechnung für dieselben Teile, Trennen von Strava ändert keine Zahl, Import und
+  Korrektur (`indoor`), kein Wetter für virtuelle Orte.
 - `app_maintenance/test_usage_periods.py`: reine Fenster-Arithmetik aus `api/usage.py`
   (`SimpleTestCase`, keine DB — im Stil von `app_dashboard/test_wind.py`): `RideLedgerTests`
   (halboffene Fenster, Summen über mehrere Fenster), `ClipWindowsTests` (Baseline nach

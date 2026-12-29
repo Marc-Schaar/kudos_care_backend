@@ -2,7 +2,7 @@ import re
 
 from rest_framework import serializers
 
-from .models import RadcomputerSettings
+from .models import RadcomputerSettings, SavedWorkout
 
 MAX_DATA_PAGES = 8
 MAX_FIELDS_PER_PAGE = 8
@@ -33,6 +33,7 @@ class RadcomputerSettingsSerializer(serializers.ModelSerializer):
             "map_style",
             "data_pages",
             "aero_positions",
+            "trainer_mount",
             "updated_at",
         ]
         read_only_fields = ["updated_at"]
@@ -101,6 +102,24 @@ class RadcomputerSettingsSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError("Unbekanntes Feldformat.")
             pages.append({"name": name.strip(), "fields": fields})
         return pages
+
+
+#: Trainingsdateien sind wenige kB groß; mehr ist keine.
+MAX_WORKOUT_CHARS = 100_000
+
+
+class SavedWorkoutSerializer(serializers.ModelSerializer):
+    content = serializers.CharField(max_length=MAX_WORKOUT_CHARS, trim_whitespace=False)
+
+    class Meta:
+        model = SavedWorkout
+        fields = ["id", "name", "file_name", "content", "updated_at"]
+        read_only_fields = ["updated_at"]
+
+    def validate_file_name(self, value: str) -> str:
+        if not value.lower().endswith((".zwo", ".erg", ".mrc")):
+            raise serializers.ValidationError("Nur .zwo, .erg und .mrc.")
+        return value
 
 
 class SavedPlaceSerializer(serializers.Serializer):

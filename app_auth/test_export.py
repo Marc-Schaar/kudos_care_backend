@@ -20,7 +20,7 @@ from app_maintenance.models import (
     ComponentSlot,
     ComponentTemplate,
 )
-from app_radcomputer.models import RadcomputerSettings, SavedPlace
+from app_radcomputer.models import RadcomputerSettings, SavedPlace, SavedWorkout
 
 URL = "/api/auth/export/"
 
@@ -64,6 +64,9 @@ class DataExportTests(APITestCase):
         place.data = {"name": "Zuhause", "lat": 50.0, "lon": 7.0}
         place.save()
         RadcomputerSettings.objects.create(profile=self.profile)
+        SavedWorkout.objects.create(
+            profile=self.profile, name="Sweetspot", file_name="s.zwo", content="<x/>"
+        )
 
         other = make_profile(strava_athlete_id=9090)
         Ride.objects.create(name="Fremde Fahrt", athlete=other)
@@ -88,6 +91,7 @@ class DataExportTests(APITestCase):
         self.assertEqual([b["name"] for b in data["bikes"]], ["Renner"])
         self.assertEqual(data["components"][0]["brand"], "KMC")
         self.assertTrue(data["component_usage_periods"])
+        self.assertEqual(data["saved_workouts"][0]["name"], "Sweetspot")
         self.assertIsNotNone(data["radcomputer_settings"])
 
         [ride] = data["rides"]

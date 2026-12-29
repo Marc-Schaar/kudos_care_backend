@@ -17,4 +17,12 @@ urlpatterns = [
         views.SavedPlaceDetailView.as_view(),
         name="radcomputer-place-detail",
     ),
+    path(
+        "workouts/", views.SavedWorkoutListView.as_view(), name="radcomputer-workouts"
+    ),
+    path(
+        "workouts/<int:workout_id>/",
+        views.SavedWorkoutDetailView.as_view(),
+        name="radcomputer-workout-detail",
+    ),
 ]

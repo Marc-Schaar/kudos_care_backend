@@ -286,6 +286,7 @@ class ComponentTemplateSerializer(serializers.ModelSerializer[ComponentTemplate]
             "follows_wheel",
             "brake_types",
             "measure_kind",
+            "wears_indoor",
             "notes",
             "group",
             "group_name",
@@ -295,6 +296,7 @@ class ComponentTemplateSerializer(serializers.ModelSerializer[ComponentTemplate]
             "follows_wheel",
             "brake_types",
             "measure_kind",
+            "wears_indoor",
         ]
 
 
@@ -329,7 +331,9 @@ class ComponentUsagePeriodSerializer(serializers.ModelSerializer[ComponentUsageP
         ledger = self.context.get("ledger")
         if ledger is None:
             return 0.0
-        return round(ledger.km_between(obj.started_at, obj.ended_at), 1)
+        return round(
+            ledger.km_between(obj.started_at, obj.ended_at, self.context["wears"]), 1
+        )
 
 
 class ComponentSerializer(serializers.ModelSerializer[Component]):
@@ -423,7 +427,12 @@ class ComponentSerializer(serializers.ModelSerializer[Component]):
 
     def get_periods(self, obj: Component):
         return ComponentUsagePeriodSerializer(
-            obj.periods.all(), many=True, context={"ledger": self._ledger(obj)}
+            obj.periods.all(),
+            many=True,
+            context={
+                "ledger": self._ledger(obj),
+                "wears": obj.slot.template.wears_indoor,
+            },
         ).data
 
     def _get_wear(self, obj: Component) -> dict:
@@ -668,6 +677,8 @@ class BikeSerializer(serializers.ModelSerializer[Bike]):
     # Womit Bild und Katalog rechnen, auch wenn nichts angegeben ist (Bike.brakes).
     brakes = serializers.DictField(child=serializers.CharField(), read_only=True)
     total_distance_km = serializers.SerializerMethodField()
+    # Davon auf der Rolle, wo z.B. der Vorderreifen nicht mitzählt.
+    indoor_distance_km = serializers.FloatField(read_only=True)
     slots = serializers.SerializerMethodField()
 
     warn_status = serializers.SerializerMethodField()
@@ -686,6 +697,7 @@ class BikeSerializer(serializers.ModelSerializer[Bike]):
             "rear_brake",
             "brakes",
             "total_distance_km",
+            "indoor_distance_km",
             "warn_status",
             "slots",
             "created_at",
@@ -714,6 +726,8 @@ class BikeListSerializer(serializers.ModelSerializer[Bike]):
     # Womit Bild und Katalog rechnen, auch wenn nichts angegeben ist (Bike.brakes).
     brakes = serializers.DictField(child=serializers.CharField(), read_only=True)
     total_distance_km = serializers.SerializerMethodField()
+    # Davon auf der Rolle, wo z.B. der Vorderreifen nicht mitzählt.
+    indoor_distance_km = serializers.FloatField(read_only=True)
     warn_status = serializers.SerializerMethodField()
 
     class Meta:
@@ -730,6 +744,7 @@ class BikeListSerializer(serializers.ModelSerializer[Bike]):
             "rear_brake",
             "brakes",
             "total_distance_km",
+            "indoor_distance_km",
             "warn_status",
         ]
         read_only_fields = ["strava_bike_id"]
