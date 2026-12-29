@@ -698,7 +698,9 @@ class WeatherService:
             response.raise_for_status()
             return response.json()
         except requests.exceptions.RequestException as e:
-            logger.error("Wetterdaten-Abruf fehlgeschlagen (%s, %s): %s", lat, lon, e)
+            # Ohne Koordinaten: der Startpunkt ist oft die Wohnadresse, und auch der Text
+            # der Exception enthält sie (als Teil der URL).
+            logger.error("Wetterdaten-Abruf fehlgeschlagen: %s", type(e).__name__)
             return None
 
     @staticmethod

@@ -87,7 +87,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `athlete_id` (`null` ohne Strava), `strava_connected`, `email`, `login_email`,
   `email_verified`, `has_password`, `auto_upload_to_strava`, `email_notifications_enabled`,
   `rider_weight_kg` (Aero-Auswertung, freiwillig, `null` löscht),
-  `needs_email`, die Einwilligungen und `can_upload`/`private_routes`; `PATCH me/`
+  `needs_email`, die Einwilligungen, `ask_for_weather` und `can_upload`/`private_routes`; `PATCH me/`
   (`UserSettingsSerializer`) schreibt `email` an den Django-`User`, alles andere ans
   `Profile`. Wird zum ersten Mal eine Adresse gesetzt und `welcome_email_sent_at`
   ist noch leer, wird die bei der Erstanmeldung ins Leere gelaufene Willkommens-Mail
@@ -114,6 +114,12 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `ai_consent_required`; `wear-impact` gibt stattdessen die Zahlen mit
   `ai_consent_required: true`. **Die Prüfung gehört direkt vor den Anbieter-Aufruf**, Gecachtes
   bleibt lesbar. Neue KI-Endpoints brauchen dieselbe Prüfung, Tests die Einwilligung im Setup.
+  **Nach dem Wetter fragt die Startseite** nach der ersten Fahrt (`app_auth/weather_prompt.py`,
+  `ask_for_weather` in `me/`); „Nicht jetzt" ist `PATCH me/ {weather_prompt_declined: true}` und
+  gilt 30 Tage, das zweite Nein und jeder Widerruf für immer. **Zustimmen holt das Wetter alter
+  Fahrten nach** (`app_dashboard/api/weather_backfill.py`, Task `backfill_ride_weather`): in
+  Häppchen, die sich selbst weiterreichen, je Konto eine Kette (`Profile.weather_backfill_at`),
+  Einwilligung vor jeder Fahrt neu gelesen, Verschleiß erst am Ende neu gerechnet.
   `calibration_consent_at` ist die Ausnahme ohne Dritte: sie erlaubt, Prüfungen und Fahrten für
   die Kalibrierung aller auszuwerten (`app_maintenance/api/calibration.py`).
   **Keine KI auf Strava-Daten** (`app_dashboard/api/strava_policy.py`): Stravas API Policy
@@ -1093,6 +1099,9 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
 - `app_dashboard/test_ride_rain.py`: Zuordnung der 15-Minuten-Werte, fehlende Werte gelten
   als unbekannt statt trocken, Stunden-Fallback nach Fahrtanteil, Streckenpunkte nur mit
   eigener Einwilligung und gerundet, keine Koordinaten im Log.
+- `app_dashboard/test_weather_backfill.py`: Zustimmen startet genau eine Kette, Widerruf mittendrin
+  stoppt sie vor der nächsten Abfrage, nichts ohne Einwilligung, Häppchen und Ausfall von
+  Open-Meteo, keine Koordinaten im Log. `app_auth/test_weather_prompt.py`: wann gefragt wird.
 - `app_dashboard/test_road_wetness.py`: Regenstufen, Verdunstung (jeder Treiber trocknet
   schneller, fehlende Werte rechnen vorsichtig), Guss vor dem Start zählt an grauen Tagen und
   nicht bei Sonne, kurzer Schauer zählt mit seiner Dauer plus nasser Straße, `before`-Block
