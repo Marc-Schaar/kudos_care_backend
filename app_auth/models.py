@@ -67,6 +67,13 @@ class Profile(models.Model):
         ),
     )
 
+    # Die Wetterfrage auf der Startseite (app_auth/weather_prompt.py).
+    weather_prompts_declined = models.PositiveSmallIntegerField(default=0)
+    weather_prompt_declined_at = models.DateTimeField(null=True, blank=True)
+    # Gesetzt, solange das Wetter alter Fahrten nachgeholt wird; Sperre und
+    # Lebenszeichen zugleich (app_dashboard/api/weather_backfill.py).
+    weather_backfill_at = models.DateTimeField(null=True, blank=True, editable=False)
+
     # In der App erfasste Fahrten automatisch zu Strava hochladen, sobald Strava
     # verbunden ist. Je Fahrt abwählbar (`upload_to_strava` beim Import).
     auto_upload_to_strava = models.BooleanField(default=True)

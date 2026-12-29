@@ -111,7 +111,8 @@ class DataExportTests(APITestCase):
         for secret in ("geheim-access", "geheim-refresh", "ciphertext", "password"):
             self.assertNotIn(secret, body)
         self.assertNotIn("Fremde Fahrt", body)
-        self.assertNotIn("9090", body)
+        # Mit Feldnamen: die nackte Zahl steht auch mal in einem Zeitstempel.
+        self.assertNotIn('"athlete_id": 9090', body)
 
     def test_account_without_rides_or_strava(self):
         profile = make_profile()

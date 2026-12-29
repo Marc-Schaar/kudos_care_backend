@@ -31,8 +31,14 @@ from app_auth.strava_oauth import (
     link_strava,
     login_with_strava,
 )
+from app_auth.weather_prompt import (
+    decline_weather,
+    should_ask_for_weather,
+    stop_asking_for_weather,
+)
 from app_billing.entitlements import has_pro
 from app_billing.paddle import cancel_web_subscriptions
+from app_dashboard.api.weather_backfill import start_weather_backfill
 from app_notifications.tasks import send_welcome_email_task
 
 from .account_views import deliver_link
@@ -91,6 +97,7 @@ class StravaAuthCallbackView(APIView):
         ):
             profile.weather_consent_at = timezone.now()
             profile.save(update_fields=["weather_consent_at"])
+            start_weather_backfill(profile)
 
         login(request, profile.user)
 
@@ -213,6 +220,9 @@ class CurrentUserView(APIView):
             "needs_email": not email,
             "weather_consent": has_weather_consent(profile),
             "route_weather_consent": has_route_weather_consent(profile),
+            "ask_for_weather": should_ask_for_weather(profile),
+            # Das Wetter alter Fahrten wird gerade nachgeholt.
+            "weather_backfill_running": profile.weather_backfill_at is not None,
             "ai_consent": has_ai_consent(profile),
             "calibration_consent": has_calibration_consent(profile),
             # Radcomputer: Upload zu Strava und private Routen brauchen eigene Rechte,
@@ -276,6 +286,7 @@ class CurrentUserView(APIView):
             profile.email_notifications_enabled = data["email_notifications_enabled"]
             profile.save(update_fields=["email_notifications_enabled"])
 
+        had_weather = has_weather_consent(profile)
         for key, field in (
             ("weather_consent", "weather_consent_at"),
             ("route_weather_consent", "route_weather_consent_at"),
@@ -290,6 +301,13 @@ class CurrentUserView(APIView):
             elif not data[key]:
                 setattr(profile, field, None)
             profile.save(update_fields=[field])
+
+        if has_weather_consent(profile) and not had_weather:
+            start_weather_backfill(profile)
+        elif had_weather and not has_weather_consent(profile):
+            stop_asking_for_weather(profile)
+        if data.get("weather_prompt_declined"):
+            decline_weather(profile)
 
         # Bei Erstanmeldung ohne hinterlegte E-Mail lief die Willkommens-Mail ins
         # Leere (send_templated_email gibt dann still False zurueck). Sobald zum

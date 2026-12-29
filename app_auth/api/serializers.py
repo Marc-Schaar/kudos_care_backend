@@ -20,6 +20,8 @@ class UserSettingsSerializer(serializers.Serializer):
     email_notifications_enabled = serializers.BooleanField(required=False)
     weather_consent = serializers.BooleanField(required=False)
     route_weather_consent = serializers.BooleanField(required=False)
+    # „Nicht jetzt" auf der Karte der Startseite; `false` bewirkt nichts.
+    weather_prompt_declined = serializers.BooleanField(required=False)
     ai_consent = serializers.BooleanField(required=False)
     calibration_consent = serializers.BooleanField(required=False)
     auto_upload_to_strava = serializers.BooleanField(required=False)
