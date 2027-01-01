@@ -35,12 +35,18 @@ from app_maintenance.api.services import (
 )
 from app_maintenance.api.tasks import recompute_weather_wear_for_bike
 from app_notifications.services import send_disconnect_confirmation
+from app_wahoo.connect import remember_deleted
 from core.region import written_for
 
 from ..models import Ride, RideSource, StravaUpload, StravaUploadStatus
 from .aero import localized, ride_aero
 from .bulk_import import already_here
 from .ingest import DuplicateRide, IngestResult, ingest_file, ingest_manual
+from .partner_policy import (
+    no_ai_response,
+    ride_from_partner,
+    strava_sharing_response,
+)
 from .ride_files import RideFileError, parse_ride_file
 from .ride_picture import ride_picture
 from .ride_rain import ride_precipitation
@@ -57,11 +63,6 @@ from .serializers import (
 )
 from .services import build_ride_summary_prompt, set_indoor
 from .strava_disconnect import disconnect_strava
-from .strava_policy import (
-    ride_has_strava_data,
-    strava_data_response,
-    strava_sharing_response,
-)
 from .strava_upload import can_upload, push_ride_edit, queue_upload
 from .tasks import (  # noqa: F401 (Celery-Registrierung)
     run_strava_sync,
@@ -220,6 +221,18 @@ class ActivityStravaUploadView(APIView):
         if ride.source == RideSource.STRAVA:
             return Response(
                 {"error": _("Diese Fahrt kommt von Strava."), "code": "strava_ride"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if ride.source == RideSource.WAHOO:
+            # Wahoo Data nicht an Dritte (`partner_policy.py`).
+            return Response(
+                {
+                    "error": _(
+                        "Diese Fahrt kommt von Wahoo. Zu Strava schickt sie die "
+                        "Wahoo-App, wenn du dort beides verbindest."
+                    ),
+                    "code": "wahoo_ride",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
         serializer = RideStravaUploadSerializer(data=request.data)
@@ -492,6 +505,8 @@ class ActivityDetailView(APIView):
             )
         bike_id = ride.bike_id
         still_on_strava = ride.strava_id is not None
+        if ride.source == RideSource.WAHOO:
+            remember_deleted(profile, ride.external_id)
         ride.delete()
         if bike_id:
             recompute_weather_wear_for_bike.delay(bike_id)
@@ -659,8 +674,8 @@ class ActivitySummaryView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        if ride_has_strava_data(ride):
-            return strava_data_response()
+        if ride_from_partner(ride):
+            return no_ai_response()
 
         force_refresh = request.query_params.get("refresh") == "true"
         if (
@@ -743,7 +758,7 @@ class ActivityPictureView(APIView):
             id=id,
             athlete__user=request.user,
         )
-        if ride_has_strava_data(ride):
+        if ride.source == RideSource.STRAVA:
             return strava_sharing_response()
         return Response(ride_picture(ride))
 
@@ -789,7 +804,7 @@ class ActivityWearImpactView(APIView):
         attach_segment_wear(breakdown, segments)
 
         # Die Zahlen rechnet die App selbst, nur der Erzähltext ginge an eine KI.
-        if ride_has_strava_data(ride):
+        if ride_from_partner(ride):
             return Response(
                 {
                     "breakdown": breakdown,

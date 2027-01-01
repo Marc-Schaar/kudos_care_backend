@@ -154,7 +154,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Einwilligung vor jeder Fahrt neu gelesen, Verschleiß erst am Ende neu gerechnet.
   `calibration_consent_at` ist die Ausnahme ohne Dritte: sie erlaubt, Prüfungen und Fahrten für
   die Kalibrierung aller auszuwerten (`app_maintenance/api/calibration.py`).
-  **Keine KI auf Strava-Daten** (`app_dashboard/api/strava_policy.py`): Stravas API Policy
+  **Keine KI auf Daten von Strava und Wahoo** (`PARTNER_SOURCES`, `app_dashboard/api/partner_policy.py`,
+  dort auch Wahoos Regeln): Stravas API Policy
   (ab 1. Juni 2026, §5.3) verbietet Strava-Daten „directly or indirectly“ im Betrieb einer
   KI, ausdrücklich auch im Kontextfenster und für alles daraus Abgeleitete — eine
   Einwilligung ändert daran nichts. Strava-Daten = Fahrten mit `source=strava`; eine im
@@ -165,7 +166,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   **An Dritte geht davon nichts** (§2.3, §5.10), auch nicht mit Zustimmung oder auf
   „Teilen“: wer etwas öffentlich macht, fragt `OwnRides`.
   Beim Trennen verschwinden die Fahrten, ihre km stecken aber im Übertrag: darum setzt
-  `strava_disconnect.py` `Component.has_strava_history`, und die Sperre bleibt.
+  `ride_removal.py` `Component.has_partner_history`, und die Sperre bleibt.
   **Diese Prüfung steht vor dem Cache**, anders als die Einwilligung: ein gespeicherter
   Text dazu ist selbst abgeleitete Strava-Daten. Migration `app_maintenance/0033` hat die
   vorhandenen gelöscht. Neue KI-Endpoints brauchen diese Prüfung ebenso. Kudo (Rad-Assistent)
@@ -206,7 +207,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   bleiben auf `wind_source="none"` (Strecke sichtbar, keine Einfärbung), bis
   `recompute_wind` gelaufen ist — der Backfill gehört zu jedem Deploy dieser Änderung.**
   **Fahrten ohne Strava.** `Ride.source` (`RideSource`: `strava` | `recorder` | `file` |
-  `manual` | `apple_health` | `health_connect`, Model-Default bewusst `manual` — eine fälschlich als `strava` markierte Fahrt
+  `manual` | `apple_health` | `health_connect` | `wahoo`, Model-Default bewusst `manual` — eine fälschlich als `strava` markierte Fahrt
   würde beim Trennen gelöscht), `Ride.strava_id` nullable (NULL = nicht auf Strava),
   `Ride.external_id` (UUID vom Client, eindeutig je Athlet — Idempotenzschlüssel und
   `external_id` beim Strava-Upload), `Ride.start_date_utc` (echte UTC für den Abgleich;
@@ -252,8 +253,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   ob eine Fahrt schon da ist**: `external_id`, sonst Startzeit ± 2 min (UTC; Altfahrten
   über Ortszeit) und Strecke ± 5 %. Beim Datei-Import → 409 `duplicate_ride`, beim
   Strava-Import → nur verknüpfen (siehe unten).
-  **Aus den Gesundheitsdaten des Telefons** (`HEALTH_SOURCES`) kommt oft eine zweite Aufzeichnung derselben
-  Fahrt, weil die Uhr mitläuft. Für sie gilt zusätzlich `find_overlapping_ride()`: liegt die halbe kürzere
+  **Was von selbst kommt** (`AUTOMATIC_SOURCES`: Gesundheitsdaten des Telefons und Wahoo), ist oft eine zweite
+  Aufzeichnung derselben Fahrt, weil Uhr oder ELEMNT mitlaufen. Für sie gilt zusätzlich `find_overlapping_ride()`: liegt die halbe kürzere
   Fahrt in einer vorhandenen, ist es dieselbe. Bei einer Datei, die jemand aussucht, rät der Import nicht.
   Die Store-App liest die Gesundheitsdaten und schickt eine TCX, der Server spricht nie mit Apple oder Google;
   `device_name` nennt die App oder Uhr, aus der die Fahrt kommt.
@@ -286,7 +287,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `updates.authorized=false`): Stravas API Policy verlangt, über die API bezogene Daten zu
   löschen → Fahrten mit `source=strava` weg, eigene bleiben (nur entknüpft), Zugriff bei
   Strava widerrufen, Bestätigung per Mail (`strava_disconnected.html`, Pflicht laut Policy).
-  **Der Verschleiß bleibt exakt stehen** (`api/strava_disconnect.py`): vorher je Teil
+  **Der Verschleiß bleibt exakt stehen** (`api/ride_removal.py`, auch für Wahoo): vorher je Teil
   `prior_km`/`prior_weather_km` um den Strava-Anteil erhöht, und — sonst würde eine fällige
   Kette wieder grün — `ComponentCheck.carried_km` (km nach der letzten Prüfung) und
   `MaintenanceInterval.carried_km` (km seit der letzten Erledigung, gebunden an
@@ -882,7 +883,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   als Seite für Käufer, `GET pass/<token>/` ohne Konto, gedrosselt, `noindex`. Er sagt nichts
   über den Menschen (keine Notizen, Fahrten, Zeiten; Rahmennummer nur die letzten vier
   Zeichen) und **nichts aus Strava**: km und Ampel eines Teils stehen nur da, wenn in seinen
-  Zeiten am Rad keine Strava-Fahrt liegt (`strava_policy.OwnRides`). Deshalb ist auch der Name
+  Zeiten am Rad keine Strava-Fahrt liegt (`partner_policy.OwnRides`). Deshalb ist auch der Name
   eines Strava-Rads kein Titel, der Verkäufer trägt Marke und Modell ein. Unbekannt ist immer
   `None`, nie 0. Neue Felder auf dem Pass brauchen beide Prüfungen. Verkäufer-Endpoints:
   `bikes/<id>/pass/` (GET legt nichts an, PATCH), `…/pass/link/`, `…/pass/handover/`.
@@ -1049,6 +1050,21 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   max. 50, nur `.zwo`/`.erg`/`.mrc` bis 100.000 Zeichen, gleicher Dateiname ersetzt): der
   Inhalt liegt unverändert da, gelesen wird er nur im Client. `RadcomputerSettings.trainer_mount` =
   Aufbau der Rolle, Vorgabe für `Ride.indoor`.
+- **`app_wahoo`** — Wahoo Cloud API (Einrichtung: `docs/einrichtung/wahoo.md` im Frontend). Ohne
+  `WAHOO_CLIENT_ID`/`_SECRET`/`_WEBHOOK_TOKEN` antwortet `GET /api/wahoo/` mit `available: false`, und die
+  App zeigt nichts davon. Immer frei, nie Pro: das Agreement (§7) verbietet, dafür Geld zu nehmen.
+  **Tokens** liegen verschlüsselt (`FIELD_ENCRYPTION_KEYS`), erneuert wird nur in `client.access_token()`
+  unter Zeilensperre: Wahoo wechselt beide Tokens, und mit der ersten Anfrage verfällt das alte Paar.
+  Lehnt Wahoo ab, steht `needs_reconnect`, und niemand fragt dort weiter.
+  **Neue Fahrten** meldet der Webhook. Er ist nicht signiert, deshalb zählen daraus nur die Ids; das
+  Training holt `import_wahoo_workout` mit dem Token des Nutzers (`importer.py`: FIT-Datei, sonst die
+  Zahlen der Zusammenfassung; `external_id` aus der Id des Trainings). **Alte Fahrten** (`history.py`)
+  gehen seitenweise durch, jede Seite ein Auftrag. Wahoo zählt Anfragen **je App**, nicht je Nutzer
+  (freigegeben 5.000 am Tag): ist es voll, steht in `history_resume_at`, wann es weitergeht.
+  **Trennen** (`DELETE /api/wahoo/?rides=keep|delete`): der Nutzer entscheidet, ob die Fahrten bleiben
+  (§8 des Agreements erlaubt das Behalten nur mit seiner Zustimmung); beim Löschen bleibt der
+  Verschleiß stehen. Was er einzeln löscht, merkt sich `deleted_rides`, sonst käme es mit den alten
+  Fahrten zurück. Zu Strava schickt Kudos Care Wahoo-Fahrten nie (400 `wahoo_ride`).
 - **`app_billing`** — Kudos Pro (Plan: `kudos_care_frontend/docs/plaene/monetarisierung.md`).
   `Entitlement` je Profil: `source` (`web`|`apple`|`google`|`grant`), `status`,
   `expires_at` (leer = unbefristet), `external_id` (Paddle `sub_…`, eindeutig je Quelle),
@@ -1090,6 +1106,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
 "api/"          -> app_maintenance      (/api/maintenance/*)
 "api/radcomputer/" -> app_radcomputer  (/api/radcomputer/upload|activities|routes|wind|settings|places|live/*)
 "api/live/<token>/" -> app_radcomputer  (geteilte Fahrt, ohne Konto)
+"api/wahoo/"    -> app_wahoo        (Stand, authorize/, connect/, history/, webhook/)
 "api/billing/"  -> app_billing      (/api/billing/status/, /api/billing/paddle/webhook/)
 ```
 
@@ -1193,7 +1210,8 @@ Grounding-Kontingent, siehe `app_maintenance` oben),
 `GROQ_API_KEY`, `GROQ_MODEL`, `BILLING_ENFORCED` (Default `False`; erst `True`, wenn Pro
 verkauft wird), `PADDLE_ENV` (`sandbox`|`production`), `PADDLE_CLIENT_TOKEN` (öffentlich, für
 den Browser), `PADDLE_PRICE_MONTHLY`/`PADDLE_PRICE_YEARLY` (Preis-Ids `pri_…`),
-`PADDLE_WEBHOOK_SECRET`, `PADDLE_API_KEY` (Kündigen bei Kontolöschung), `FIELD_ENCRYPTION_KEYS` (kommagetrennte Fernet-Schlüssel
+`PADDLE_WEBHOOK_SECRET`, `PADDLE_API_KEY` (Kündigen bei Kontolöschung), `WAHOO_CLIENT_ID`,
+`WAHOO_CLIENT_SECRET`, `WAHOO_WEBHOOK_TOKEN` (selbst gewählt, steht auch im Portal von Wahoo), `FIELD_ENCRYPTION_KEYS` (kommagetrennte Fernet-Schlüssel
 für `app_radcomputer/crypto.py`, der erste verschlüsselt, alle entschlüsseln → Rotation;
 **ohne `DEBUG` Pflicht**, lokal aus `SECRET_KEY` abgeleitet; geht er verloren, sind die
 gespeicherten Orte unlesbar — gehört ins Backup der `.env`), `EMAIL_BACKEND` (Default Djangos SMTP-Backend),
@@ -1462,12 +1480,14 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   Rides und Komponenten, Session ist danach weg, fremde Athleten bleiben unberührt).
   `app_auth/test_export.py`: Datenexport enthält alles vom Konto (Fahrten mit Strecke und
   Stream, entschlüsselte Orte), keine Tokens/Geheimtexte und nichts von anderen Konten.
-  `app_dashboard/test_strava_policy.py`: keine KI-Texte zu Strava-Fahrten (auch nicht aus
+  `app_dashboard/test_partner_policy.py`: keine KI-Texte zu Strava-Fahrten (auch nicht aus
   dem Cache), wohl aber zu hochgeladenen Radcomputer-Fahrten; Teile/Rad nur blockiert, wenn
   eine Strava-Fahrt in ihren Zeiträumen liegt; Migration `0033` löscht nur Betroffenes.
   `app_dashboard/test_strava_deleted.py`: auf Strava Gelöschtes wird entfernt bzw.
   entknüpft, der Backfill löscht nur bei 404 auf Streams **und** Aktivität.
   Den Webhook samt Rückfrage bei Strava deckt `test_strava_roundtrip.py` ab.
+- `app_wahoo/tests.py`: `FakeWahoo` spielt die Cloud API samt wechselnden Tokens und Anfragelimit;
+  Verbinden nur aus der eigenen Sitzung, Webhook, Import, alte Fahrten, Trennen mit stehendem Verschleiß.
 - `app_billing/tests.py`: ohne `BILLING_ENFORCED` hat jeder Pro; gültig/abgelaufen/gekündigt/
   pausiert; Pro-Endpoints → 403 `pro_required`, freie bleiben frei, erst der zweite
   Laufradsatz ist Pro; Webhook nur mit gültiger, frischer Signatur, Kündigung zum

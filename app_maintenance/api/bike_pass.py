@@ -5,8 +5,8 @@ Gelesen wird er ohne Konto, von jedem mit dem Link. Deshalb gilt strenger als so
 
 - **Keine Person.** Weder Name des Verkäufers noch Notizen, Fahrten, Orte oder Uhrzeiten.
   Die Rahmennummer nur mit ihren letzten vier Zeichen.
-- **Nichts aus Strava** (`strava_policy.py`, „An Dritte"). Die km und die Ampel eines Teils
-  stehen nur da, wenn in seinen Zeiten am Rad keine Strava-Fahrt liegt. Sonst bleibt, was
+- **Nichts aus Strava oder Wahoo** (`partner_policy.py`, „An Dritte"). Die km und die Ampel eines Teils
+  stehen nur da, wenn in seinen Zeiten am Rad keine Fahrt von dort liegt. Sonst bleibt, was
   der Besitzer selbst weiß: Teil, Datum, Messwert der letzten Prüfung. Den Kilometerstand
   des Rads kann der Verkäufer von Hand angeben, er heißt dann auch so.
 - **Nur behaupten, was belegt ist.** `km` ist `None` statt 0, wenn es unbekannt ist, und
@@ -18,9 +18,9 @@ from typing import TypedDict
 
 from django.utils import timezone
 
+from app_dashboard.api.partner_policy import OwnRides
 from app_dashboard.api.road_wetness import ride_wetness
-from app_dashboard.api.strava_policy import OwnRides
-from app_dashboard.models import Ride, RideSource
+from app_dashboard.models import PARTNER_SOURCES, Ride
 
 from ..measurement import MeasureKind
 from ..models import (
@@ -359,7 +359,7 @@ def _recorded(bike: Bike) -> dict | None:
     Anzahl der Fahrten: daraus ließe sich ablesen, wann jemand unterwegs war.
     """
     rides = Ride.objects.filter(bike=bike, distance__gt=0).exclude(
-        source=RideSource.STRAVA
+        source__in=PARTNER_SOURCES
     )
     total = wet = with_weather = 0.0
     for ride in rides.only(

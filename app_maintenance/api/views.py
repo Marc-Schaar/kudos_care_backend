@@ -18,10 +18,10 @@ from app_auth.consent import ai_consent_required_response, has_ai_consent
 from app_auth.models import Profile
 from app_auth.profiles import in_own_units, profile_for
 from app_billing.entitlements import HasPro, has_pro, pro_required_response
-from app_dashboard.api.strava_policy import (
-    component_has_strava_data,
-    components_have_strava_data,
-    strava_data_response,
+from app_dashboard.api.partner_policy import (
+    component_has_partner_data,
+    components_have_partner_data,
+    no_ai_response,
 )
 from app_maintenance.catalog import stored_name
 from app_maintenance.models import (
@@ -594,8 +594,8 @@ class ComponentWeatherExplanationView(AthleteMixin, APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        if component_has_strava_data(component):
-            return strava_data_response()
+        if component_has_partner_data(component):
+            return no_ai_response()
 
         force_refresh = request.query_params.get("refresh") == "true"
         is_stale = (
@@ -673,8 +673,8 @@ class ComponentCheckInstructionsView(AthleteMixin, APIView):
             Component, pk=pk, slot__bike__athlete=self.get_athlete()
         )
 
-        if component_has_strava_data(component):
-            return strava_data_response()
+        if component_has_partner_data(component):
+            return no_ai_response()
 
         wear = compute_wear(component)
 
@@ -845,8 +845,8 @@ class BikeConditionReportView(AthleteMixin, APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        if components_have_strava_data(bike, mounted):
-            return strava_data_response()
+        if components_have_partner_data(bike, mounted):
+            return no_ai_response()
 
         force_refresh = request.query_params.get("refresh") == "true"
         if (

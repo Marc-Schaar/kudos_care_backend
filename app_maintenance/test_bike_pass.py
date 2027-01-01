@@ -206,7 +206,7 @@ class NothingFromStravaTests(PassScenario):
 
     def test_disconnected_strava_still_counts_as_strava(self):
         Component.objects.filter(pk=self.tire.pk).update(
-            has_strava_history=True, prior_km=4321
+            has_partner_history=True, prior_km=4321
         )
         sheet = self.sheet()
         self.assertIsNone(self.part_on(sheet, "Reifen vorne")["mounted"]["km"])

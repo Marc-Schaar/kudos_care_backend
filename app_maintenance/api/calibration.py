@@ -11,7 +11,7 @@ Nur Regen: Hitze, Kälte und Wind wirken zu selten und zu schwach, um sie aus ge
 Zuständen abzulesen. Die Formel bleibt `WeatherWearCalculator`.
 
 Wessen Daten zählen: nur Nutzer mit `calibration_consent_at`, und **keine Teile mit
-Strava-Fahrten** (`component_has_strava_data`). Gespeichert werden nur Summen.
+Fahrten von Strava oder Wahoo** (`component_has_partner_data`). Gespeichert werden nur Summen.
 
 Ein Lauf ändert nichts. Wirksam wird er mit `apply_run()` (Aktion im Admin), zurück geht
 es mit `roll_back_run()`.
@@ -28,7 +28,7 @@ import numpy as np
 from django.db import transaction
 from django.utils import timezone
 
-from app_dashboard.api.strava_policy import component_has_strava_data
+from app_dashboard.api.partner_policy import component_has_partner_data
 from app_maintenance.models import (
     Bike,
     CalibrationRun,
@@ -102,7 +102,7 @@ def _load_part(
         (c for c in component.checks.all() if c.consumed_pct is not None),
         key=lambda c: c.baseline_moment(),
     )
-    if not checks or component_has_strava_data(component):
+    if not checks or component_has_partner_data(component):
         return None
 
     # Regengewicht 1 liefert den nackten Regenfaktor. Der Tretlager-Aufschlag kommt

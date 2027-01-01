@@ -20,6 +20,12 @@ STRAVA_CLIENT_ID = os.environ.get("STRAVA_CLIENT_ID")
 STRAVA_CLIENT_SECRET = os.environ.get("STRAVA_CLIENT_SECRET")
 STRAVA_VERIFY_TOKEN = os.environ.get("STRAVA_VERIFY_TOKEN")
 
+# Wahoo (app_wahoo): Schlüssel aus dem Entwicklerportal, das Webhook-Token legt man dort
+# selbst fest. Fehlt eins davon, zeigt die App Wahoo gar nicht erst an.
+WAHOO_CLIENT_ID = os.environ.get("WAHOO_CLIENT_ID", "")
+WAHOO_CLIENT_SECRET = os.environ.get("WAHOO_CLIENT_SECRET", "")
+WAHOO_WEBHOOK_TOKEN = os.environ.get("WAHOO_WEBHOOK_TOKEN", "")
+
 # Kudos Pro (app_billing). Solange BILLING_ENFORCED aus ist, hat jeder Pro.
 BILLING_ENFORCED = os.environ.get("BILLING_ENFORCED", "False").lower() == "true"
 PADDLE_ENV = os.environ.get("PADDLE_ENV", "sandbox")  # "sandbox" | "production"
@@ -185,6 +191,7 @@ INSTALLED_APPS = [
     "app_notifications",
     "app_radcomputer",
     "app_billing",
+    "app_wahoo",
 ]
 
 MIDDLEWARE = [

@@ -21,11 +21,11 @@ from django.test import override_settings
 from rest_framework import status
 
 from app_auth.models import StravaConnection
-from app_dashboard.api.services import StravaImportService
-from app_dashboard.api.strava_policy import (
-    component_has_strava_data,
-    components_have_strava_data,
+from app_dashboard.api.partner_policy import (
+    component_has_partner_data,
+    components_have_partner_data,
 )
+from app_dashboard.api.services import StravaImportService
 from app_dashboard.api.strava_upload import (
     UploadOutcome,
     link_ride_to_strava,
@@ -570,15 +570,15 @@ class DisconnectTests(StravaTestCase):
         self.client.delete("/api/strava/connection/?confirm=true")
 
         tire = Component.objects.get(pk=self.tire.pk)
-        self.assertTrue(component_has_strava_data(tire))
-        self.assertTrue(components_have_strava_data(self.bike, [tire]))
+        self.assertTrue(component_has_partner_data(tire))
+        self.assertTrue(components_have_partner_data(self.bike, [tire]))
 
     def test_part_without_strava_km_stays_free_for_ai(self, revoke):
         self.ride(500, source=RideSource.RECORDER)
         self.client.delete("/api/strava/connection/?confirm=true")
 
         tire = Component.objects.get(pk=self.tire.pk)
-        self.assertFalse(component_has_strava_data(tire))
+        self.assertFalse(component_has_partner_data(tire))
 
     def test_a_new_check_or_done_starts_from_zero_again(self, revoke):
         self.ride(1500)
