@@ -21,6 +21,7 @@ import logging
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Iterator
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from django.contrib.gis.geos import GEOSGeometry
@@ -79,6 +80,20 @@ def _places(profile: Profile) -> list[dict[str, Any]]:
             continue
         places.append({"id": place.pk, "created_at": _value(place.created_at), **data})
     return places
+
+
+def _devices(profile: Profile) -> list[dict[str, Any]]:
+    """
+    Angemeldete Geräte. Die volle Adresse und die Schlüssel sind Zugangsdaten zum Gerät,
+    deshalb nur, bei welchem Dienst es gemeldet ist.
+    """
+    return [
+        {
+            "service": urlsplit(device.endpoint).hostname,
+            "created_at": _value(device.created_at),
+        }
+        for device in profile.push_subscriptions.all()
+    ]
 
 
 def account_data(profile: Profile) -> dict[str, Any]:
@@ -151,6 +166,7 @@ def account_data(profile: Profile) -> dict[str, Any]:
             _row(radcomputer, skip=("profile",)) if radcomputer is not None else None
         ),
         "saved_places": _places(profile),
+        "message_devices": _devices(profile),
         "saved_workouts": _rows(profile.saved_workouts.all(), skip=("profile",)),
         "pro_entitlements": _rows(profile.entitlements.all(), skip=("profile",)),
     }

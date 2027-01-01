@@ -60,6 +60,11 @@
   "it": "Non è stato inserito nessun indirizzo."
  },
  {
+  "de": "Diese Zeitzone kennen wir nicht.",
+  "en": "We don’t know this time zone.",
+  "it": "Non conosciamo questo fuso orario."
+ },
+ {
   "de": "Mindestens eine Einstellung angeben.",
   "en": "Provide at least one setting.",
   "it": "Indica almeno un’impostazione."
@@ -998,6 +1003,16 @@
   "it": "Nella posizione «{slot}» c’è già un componente. Smontalo prima."
  },
  {
+  "de": "Ungültiger Schlüssel.",
+  "en": "Invalid key.",
+  "it": "Chiave non valida."
+ },
+ {
+  "de": "Dieser Browser wird für Nachrichten nicht unterstützt.",
+  "en": "This browser isn’t supported for notifications.",
+  "it": "Questo browser non è supportato per le notifiche."
+ },
+ {
   "de": "Willkommen bei Kudos Care",
   "en": "Welcome to Kudos Care",
   "it": "Ti diamo il benvenuto in Kudos Care"
@@ -1148,6 +1163,81 @@
   "it": "raffiche {speed}"
  },
  {
+  "de": "Norden",
+  "en": "north",
+  "it": "nord"
+ },
+ {
+  "de": "Nordosten",
+  "en": "northeast",
+  "it": "nord-est"
+ },
+ {
+  "de": "Osten",
+  "en": "east",
+  "it": "est"
+ },
+ {
+  "de": "Südosten",
+  "en": "southeast",
+  "it": "sud-est"
+ },
+ {
+  "de": "Süden",
+  "en": "south",
+  "it": "sud"
+ },
+ {
+  "de": "Südwesten",
+  "en": "southwest",
+  "it": "sud-ovest"
+ },
+ {
+  "de": "Westen",
+  "en": "west",
+  "it": "ovest"
+ },
+ {
+  "de": "Nordwesten",
+  "en": "northwest",
+  "it": "nord-ovest"
+ },
+ {
+  "de": "Am Rad ist nichts überfällig.",
+  "en": "Nothing on the bike is overdue.",
+  "it": "Sulla bici niente è oltre il limite."
+ },
+ {
+  "de": "Gutes Radwetter {span}",
+  "en": "Good riding weather {span}",
+  "it": "Tempo ideale per la bici {span}"
+ },
+ {
+  "de": "Die Tage danach werden schlechter.",
+  "en": "The days after that get worse.",
+  "it": "Nei giorni dopo il tempo peggiora."
+ },
+ {
+  "de": "Überfällig: {names}.",
+  "en": "Overdue: {names}.",
+  "it": "Oltre il limite: {names}."
+ },
+ {
+  "de": "Trocken, {span}.",
+  "en": "Dry, {span}.",
+  "it": "Asciutto, {span}."
+ },
+ {
+  "de": "Wohl trocken, {span}.",
+  "en": "Probably dry, {span}.",
+  "it": "Probabilmente asciutto, {span}."
+ },
+ {
+  "de": "Fahr zuerst nach {direction}, dann schiebt dich der Wind nach Hause.",
+  "en": "Head {direction} first and the wind will push you home.",
+  "it": "Parti verso {direction}: al ritorno il vento ti spinge."
+ },
+ {
   "de": "Erwartet eine Liste von Positionen.",
   "en": "Expected a list of positions.",
   "it": "Prevista una lista di posizioni."
@@ -1272,6 +1362,21 @@
   "it": "Il codice vale 15 minuti. Inseriscilo solo in Kudos Care e non dirlo a nessuno, nemmeno al telefono."
  },
  {
+  "de": "Nächste Fahrt voraussichtlich %(day)s",
+  "en": "Next ride probably %(day)s",
+  "it": "Prossima uscita prevista: %(day)s"
+ },
+ {
+  "de": "dann",
+  "en": "then",
+  "it": "poi"
+ },
+ {
+  "de": "%(bike)s öffnen",
+  "en": "Open %(bike)s",
+  "it": "Apri %(bike)s"
+ },
+ {
   "de": "Kudos Care schickt diese Mail, weil du Benachrichtigungen eingeschaltet hast. Abschalten oder die Adresse ändern kannst du in der App unter „Konto“.",
   "en": "Kudos Care sends this email because you switched notifications on. You can switch them off or change the address in the app under “Account”.",
   "it": "Kudos Care ti manda questa email perché hai attivato le notifiche. Puoi disattivarle o cambiare indirizzo nell’app, in «Account»."
@@ -1292,21 +1397,6 @@
   "it": "A giudicare da come pedali di solito, presto sarai di nuovo in sella. Con quell’uscita questi componenti arrivano al limite. Meglio dare un’occhiata prima."
  },
  {
-  "de": "Nächste Fahrt voraussichtlich %(day)s",
-  "en": "Next ride probably %(day)s",
-  "it": "Prossima uscita prevista: %(day)s"
- },
- {
-  "de": "dann",
-  "en": "then",
-  "it": "poi"
- },
- {
-  "de": "%(bike)s öffnen",
-  "en": "Open %(bike)s",
-  "it": "Apri %(bike)s"
- },
- {
   "de": "Ist ein Teil noch gut, tipp in der App am Teil auf „Prüfen“. Dann zählt die Grenze ab heute neu.",
   "en": "If a part is still good, tap “Check” on it in the app. The limit then starts again from today.",
   "it": "Se un componente è ancora buono, tocca «Controlla» nell’app. Il limite riparte allora da oggi."
@@ -1320,6 +1410,11 @@
   "de": "Diese Teile sind seit gestern nah an oder über ihre Grenze gekommen, auch ohne neue Fahrt: Reifen und Dichtmilch altern mit der Zeit.",
   "en": "Since yesterday these parts have come close to or over their limit, even without a new ride: tires and sealant age with time.",
   "it": "Da ieri questi componenti sono vicini o oltre il limite, anche senza una nuova uscita: copertoni e lattice invecchiano con il tempo."
+ },
+ {
+  "de": "Mit deiner nächsten Fahrt werden auch diese Teile fällig.",
+  "en": "Your next ride will bring these parts to their limit, too.",
+  "it": "Con la prossima uscita anche questi componenti arriveranno al limite."
  },
  {
   "de": "Du hast nachgesehen und das Teil ist noch gut? Tipp in der App am Teil auf „Prüfen“. Dann zählt die Grenze ab heute neu.",

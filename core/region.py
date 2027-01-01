@@ -161,6 +161,28 @@ def full_date(value: date) -> str:
     return text.lower() if language == "it" else text
 
 
+def _hour(hour: int) -> tuple[str, str]:
+    """15 -> ("3", "PM"); nur für Uhren mit zwölf Stunden."""
+    return str(hour % 12 or 12), "AM" if hour % 24 < 12 else "PM"
+
+
+def clock_span(start: int, end: int) -> str:
+    """
+    Zeitraum in vollen Stunden, mit Präposition, weil sie im Italienischen zum Artikel
+    gehört: `von 12 bis 18 Uhr`, `from 9 AM to 2 PM`, `from 12:00 to 18:00`, `dalle 12 alle 18`.
+    """
+    language = current_language()
+    if language == "de":
+        return f"von {start} bis {end} Uhr"
+    if language == "it":
+        return f"dalle {start} alle {end}"
+    if _units.get() != Units.US:
+        return f"from {start:02}:00 to {end:02}:00"
+    (first, half), (last, other) = _hour(start), _hour(end)
+    begin = first if half == other else f"{first}{NBSP}{half}"
+    return f"from {begin} to {last}{NBSP}{other}"
+
+
 # --- KI-Texte ---------------------------------------------------------------------------
 
 _ANSWER_LANGUAGES = {

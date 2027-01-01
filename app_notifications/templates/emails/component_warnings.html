@@ -26,6 +26,12 @@
 </table>
 {% endfor %}
 
+{% if predicted %}
+<h1 class="next">{% translate "Vor deiner nächsten Fahrt" %}</h1>
+<p class="lede">{% translate "Mit deiner nächsten Fahrt werden auch diese Teile fällig." %}</p>
+{% include "emails/_predicted_bikes.html" with groups=predicted %}
+{% endif %}
+
 <p class="hint">
   {% blocktranslate trimmed %}
     Du hast nachgesehen und das Teil ist noch gut? Tipp in der App am Teil auf „Prüfen“.

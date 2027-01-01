@@ -1,3 +1,5 @@
+from zoneinfo import available_timezones
+
 from django.conf import settings
 from django.utils.translation import gettext as _
 from rest_framework import serializers
@@ -36,6 +38,13 @@ class UserSettingsSerializer(serializers.Serializer):
 
     language = serializers.ChoiceField(choices=settings.LANGUAGES, required=False)
     units = serializers.ChoiceField(choices=Units.choices, required=False)
+    timezone = serializers.CharField(max_length=64, required=False)
+    ride_tips_enabled = serializers.BooleanField(required=False)
+
+    def validate_timezone(self, value):
+        if value not in available_timezones():
+            raise serializers.ValidationError(_("Diese Zeitzone kennen wir nicht."))
+        return value
 
     def validate(self, attrs):
         if not attrs:

@@ -306,13 +306,13 @@ class GrantProCommandTests(TestCase):
 class PredictionMailIsProTests(TestCase):
     @patch("app_maintenance.api.services.get_predicted_unsafe_bikes", return_value=[])
     def test_only_pro_profiles_are_forecast(self, predict):
-        from app_notifications.tasks import check_bike_unsafe_predictions
+        from app_notifications.testing import next_morning
 
         free = make_profile(email="frei@example.org")
         pro = make_profile(email="pro@example.org")
         grant(pro)
 
-        check_bike_unsafe_predictions()
+        next_morning()
 
         checked = [call.args[0].pk for call in predict.call_args_list]
         self.assertIn(pro.pk, checked)

@@ -151,6 +151,7 @@ def _sample_context() -> dict:
                 "groups": warning_groups,
                 "headline": warning_headline(warning_groups),
                 "immediate": True,
+                "predicted": prediction_groups,
             },
         ),
         "bike_unsafe_predictions.html": (

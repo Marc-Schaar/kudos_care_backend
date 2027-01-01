@@ -17,10 +17,7 @@ from app_maintenance.api.services import WeatherWearService, ride_wear_impact_is
 from app_maintenance.models import Component, MaintenanceInterval, WarnLevel
 from app_maintenance.test_part_lifecycle import RAINY, P, WheelScenario
 from app_notifications.presentation import wear_line
-from app_notifications.tasks import (
-    check_bike_unsafe_predictions,
-    check_component_warnings,
-)
+from app_notifications.testing import already_told, next_morning
 
 
 class ConsistencyCase(WheelScenario):
@@ -185,6 +182,7 @@ class NotificationTests(ConsistencyCase):
             self.ride(100, days_ago=days)
         self.patch_tire(installed_at=str(self.days_ago(20)), custom_warn_km=450)
         # Auf „bald fällig" steht das Teil schon; hier geht es um die Vorhersage.
+        already_told(self.profile)
         for offset in range(4):
 
             class LaterDate(date):
@@ -193,18 +191,18 @@ class NotificationTests(ConsistencyCase):
                     return date.today() + timedelta(days=offset)
 
             with patch.object(dashboard_services, "date", LaterDate):
-                check_bike_unsafe_predictions()
+                next_morning()
 
         self.assertEqual(len(mail.outbox), 1)
 
     def test_undoing_a_check_does_not_mail_again(self):
         self.ride(self.limit + 10)
-        check_component_warnings()
+        next_morning()
         self.assertEqual(len(mail.outbox), 1)
 
         self.check_tire()
         self.client.delete(f"{P}/components/{self.tire.id}/check/")
-        check_component_warnings()
+        next_morning()
 
         self.assertEqual(len(mail.outbox), 1)
 
@@ -213,12 +211,12 @@ class NotificationTests(ConsistencyCase):
             bike=self.bike, label="Kette ölen", interval_km=50
         )
         self.ride(100)
-        check_component_warnings()
+        next_morning()
         self.assertEqual(len(mail.outbox), 1)
 
         self.post(f"{P}/intervals/{interval.id}/log/")
         self.client.delete(f"{P}/intervals/{interval.id}/log/")
-        check_component_warnings()
+        next_morning()
 
         self.assertEqual(len(mail.outbox), 1)
 

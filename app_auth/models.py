@@ -82,6 +82,11 @@ class Profile(models.Model):
     language = models.CharField(max_length=2, default="de")
     units = models.CharField(max_length=6, choices=Units.choices, default=Units.METRIC)
 
+    # Wann beim Nutzer Morgen ist, für die Nachricht am Tag (app_notifications/daily.py).
+    timezone = models.CharField(max_length=64, default="Europe/Berlin")
+    # „Heute lohnt es sich": kommt nur als Nachricht auf ein angemeldetes Gerät, nie als Mail.
+    ride_tips_enabled = models.BooleanField(default=True)
+
     # In der App erfasste Fahrten automatisch zu Strava hochladen, sobald Strava
     # verbunden ist. Je Fahrt abwählbar (`upload_to_strava` beim Import).
     auto_upload_to_strava = models.BooleanField(default=True)
