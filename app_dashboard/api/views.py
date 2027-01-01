@@ -39,12 +39,15 @@ from core.region import written_for
 
 from ..models import Ride, RideSource, StravaUpload, StravaUploadStatus
 from .aero import localized, ride_aero
+from .bulk_import import already_here
 from .ingest import DuplicateRide, IngestResult, ingest_file, ingest_manual
 from .ride_files import RideFileError, parse_ride_file
 from .ride_picture import ride_picture
 from .ride_rain import ride_precipitation
+from .ride_sport import OTHER
 from .ride_window import ride_window
 from .serializers import (
+    ImportCheckSerializer,
     ManualRideSerializer,
     RideImportSerializer,
     RideSerializer,
@@ -294,12 +297,15 @@ class StravaConnectionView(APIView):
 class ActivityImportView(APIView):
     """
     POST /api/activities/import/  multipart: file, source?, external_id?, bike?, name?,
-                                  timezone?, indoor? (direct | wheel_on)
+                                  timezone?, indoor? (direct | wheel_on), bulk?,
+                                  any_sport?
 
     Eine Fahrt aus dem Radcomputer (`source=recorder`) oder als GPX/TCX/FIT-Datei
     (`source=file`). 201 mit der neuen Fahrt; 200 mit der vorhandenen, wenn diese
     `external_id` schon importiert ist; 409 `duplicate_ride`, wenn dieselbe Fahrt
     schon da ist (etwa von Strava, weil das Gerät sie selbst hochgeladen hat).
+    400 `not_cycling`, wenn die Datei eine andere Sportart nennt; mit `any_sport` gilt sie
+    trotzdem. `bulk` (eine von vielen, `bulk_import.py`) geht nie zu Strava.
     """
 
     parser_classes = [MultiPartParser]
@@ -321,6 +327,16 @@ class ActivityImportView(APIView):
                 {"error": exc.message, "code": exc.code},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if parsed.sport == OTHER and not data["any_sport"]:
+            return Response(
+                {
+                    "error": _("Laut Datei war das keine Radfahrt."),
+                    "code": "not_cycling",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if data["bulk"]:
+            data["upload_to_strava"] = False
         try:
             result = ingest_file(
                 profile,
@@ -333,7 +349,8 @@ class ActivityImportView(APIView):
                 name=data.get("name", ""),
                 client_zone=data.get("timezone") or None,
                 aero_positions=data.get("aero_positions"),
-                indoor=data.get("indoor", ""),
+                indoor=data.get("indoor"),
+                bulk=data["bulk"],
             )
         except DuplicateRide as exc:
             return Response(
@@ -345,6 +362,24 @@ class ActivityImportView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
         return _ride_created_response(result, profile, data)
+
+
+class ActivityImportCheckView(APIView):
+    """
+    POST /api/activities/import/check/  {rides: [{external_id, start, distance_m?}, ...]}
+
+    Vor dem Mitbringen vieler Fahrten: welche davon sind schon da? Antwort
+    `{known: [external_id, ...]}`. So nennt die App die richtige Zahl, bevor sie etwas
+    hochlädt, und nach einem Abbruch geht es dort weiter, wo es aufhörte.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = ImportCheckSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        known = already_here(profile_for(request), serializer.validated_data["rides"])
+        return Response({"known": [str(external_id) for external_id in known]})
 
 
 class ActivityManualView(APIView):

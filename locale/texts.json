@@ -325,6 +325,11 @@
   "it": "Il file TCX non contiene attività."
  },
  {
+  "de": "Die Datei enthält keine aufgezeichnete Fahrt.",
+  "en": "The file doesn’t contain a recorded ride.",
+  "it": "Il file non contiene un’uscita registrata."
+ },
+ {
   "de": "Die Datei ist kein gültiges XML.",
   "en": "The file is not valid XML.",
   "it": "Il file non è un XML valido."
@@ -423,6 +428,11 @@
   "de": "Trennen muss bestätigt werden (?confirm=true). Dabei werden alle Fahrten gelöscht, die von Strava kommen.",
   "en": "Disconnecting has to be confirmed (?confirm=true). All rides that come from Strava are deleted.",
   "it": "Lo scollegamento va confermato (?confirm=true). Tutte le uscite provenienti da Strava vengono eliminate."
+ },
+ {
+  "de": "Laut Datei war das keine Radfahrt.",
+  "en": "According to the file, this was not a bike ride.",
+  "it": "Secondo il file non era un’uscita in bici."
  },
  {
   "de": "Diese Fahrt kommt von Strava. Lösche sie dort, sonst käme sie beim nächsten Abgleich zurück.",

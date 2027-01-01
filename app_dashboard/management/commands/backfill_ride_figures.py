@@ -12,6 +12,7 @@ eingetragene haben keine.
 from django.core.management.base import BaseCommand
 from django.db.models import Q
 
+from app_dashboard import ride_source
 from app_dashboard.api.ride_figures import FIELDS, measure
 from app_dashboard.api.ride_files import RideFileError, parse_ride_file
 from app_dashboard.models import Ride, RideSource
@@ -67,8 +68,7 @@ class Command(BaseCommand):
 
     def _figures(self, ride: Ride) -> dict:
         if ride.source_file:
-            with ride.source_file.open("rb") as handle:
-                return parse_ride_file(handle.read(), ride.source_file.name).figures
+            return parse_ride_file(*ride_source.read(ride)).figures
         stream = getattr(ride, "streams", None)
         if stream is None or not stream.time_series:
             return {}

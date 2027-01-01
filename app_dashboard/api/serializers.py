@@ -11,6 +11,10 @@ from app_radcomputer.serializers import RIDE_SPORT_TYPES
 
 from ..models import IndoorMount, Ride, RideSource, StravaUpload
 from .aero import validate_markers
+from .ride_outline import outline
+
+#: Was die Fahrtenliste vom Wetter braucht (`ride-insights.ts` im Frontend).
+LISTED_WEATHER = ("time", "precipitation", "temperature_2m", "ride_rain")
 
 
 class StravaAuthSerializer(serializers.Serializer):
@@ -64,6 +68,22 @@ class RideSerializer(serializers.ModelSerializer[Ride]):
         ]
 
     strava_upload_status = serializers.SerializerMethodField()
+    track = serializers.SerializerMethodField()
+    weather_data = serializers.SerializerMethodField()
+
+    def get_track(self, ride: Ride) -> str | None:
+        """Nur die Form: die Liste zeichnet sie 48 px groß, nicht auf eine Karte."""
+        return outline(ride.track)
+
+    def get_weather_data(self, ride: Ride) -> dict | None:
+        """Nur, woraus die Liste „nass“ und die Temperatur liest."""
+        if ride.weather_data is None:
+            return None
+        return {
+            key: ride.weather_data[key]
+            for key in LISTED_WEATHER
+            if key in ride.weather_data
+        }
 
     def get_strava_upload_status(self, ride: Ride) -> str | None:
         """`pending`/`processing`/`done`/`failed`, `None` ohne Upload."""
@@ -146,9 +166,25 @@ class RideImportSerializer(StravaOptionsMixin):
     bike = _BikeField(required=False, allow_null=True)
     name = serializers.CharField(required=False, allow_blank=True, max_length=255)
     timezone = serializers.CharField(required=False, allow_blank=True, max_length=64)
+    # Eine von vielen aus einem Archiv (`bulk_import.py`).
+    bulk = serializers.BooleanField(default=False)
+    # „Trotzdem speichern“, obwohl die Datei eine andere Sportart nennt.
+    any_sport = serializers.BooleanField(default=False)
 
     def validate_timezone(self, value):
         return _validate_zone(value)
+
+
+class _FoundRideSerializer(serializers.Serializer):
+    external_id = serializers.UUIDField()
+    start = serializers.DateTimeField()
+    distance_m = serializers.FloatField(required=False, allow_null=True, min_value=0)
+
+
+class ImportCheckSerializer(serializers.Serializer):
+    """`POST activities/import/check/` — welche dieser Fahrten sind schon da?"""
+
+    rides = _FoundRideSerializer(many=True, allow_empty=False, max_length=500)
 
 
 class ManualRideSerializer(StravaOptionsMixin):

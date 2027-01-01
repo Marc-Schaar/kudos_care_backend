@@ -226,6 +226,20 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `RideFileStorage` unter `RIDE_FILES_ROOT`: ohne URL, nie ausgeliefert, mit der Fahrt
   gelöscht (`signals.py`). Darum führt `RideSerializer` seine Felder ausdrücklich und
   `RideAdmin` blendet die Datei aus.
+  Abgelegt wird sie gepackt, lesen und schreiben geht nur über `ride_source.py` (Altfahrten liegen
+  noch ungepackt da).
+  **Ganze Archive** (`api/bulk_import.py`): das Frontend sucht die Radfahrten auf dem Gerät heraus und schickt
+  sie einzeln, aber mit `bulk=true`. Dann legt der Import die Fahrt nur an (Messreihe auf 2.000 Punkte
+  ausgedünnt, nie zu Strava), und `settle_later()` rechnet Verschleiß und Wetter **einmal**, 45 s nachdem
+  die letzte angekommen ist (Task `settle_bulk_import`, ältere Aufträge merken, dass sie überholt sind).
+  `POST /api/activities/import/check/` sagt vorher für bis zu 500 Fahrten, welche schon da sind, mit
+  denselben Regeln wie `find_matching_ride()` und zwei Abfragen.
+  **Nur Radfahrten:** nennt die Datei eine andere Sportart (`api/ride_sport.py`, im Frontend kopiert nach
+  `ride-sport.ts`), kommt 400 `not_cycling`; `any_sport=true` nimmt sie trotzdem. Tagesprotokolle und
+  Einstellungen von Garmin sind auch FIT: 400 `not_an_activity`.
+  **Die Fahrtenliste trägt nur einen Umriss** (`api/ride_outline.py`) und vom Wetter nur, was die Zeile braucht
+  (`LISTED_WEATHER`): nach einem Archiv sind das schnell tausend Fahrten. Strecke und Wetter in voller Länge
+  liefert die einzelne Fahrt.
   **Rollenfahrten:** `Ride.indoor` (`IndoorMount`: `direct` = Direktantrieb, `wheel_on` =
   Hinterrad auf der Rolle, leer = draußen), beim Import aus dem Radcomputer mitgeschickt. Die
   Position wird dann verworfen (kein Wetter, kein Wohnort), die Messreihen bleiben am

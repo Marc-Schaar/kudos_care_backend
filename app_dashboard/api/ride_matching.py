@@ -68,7 +68,7 @@ def find_matching_ride(
         for ride in rides.filter(time_filter).only(
             "id", "distance", "start_date", "start_date_utc", "strava_id", "source"
         )
-        if _same_distance(ride.distance, distance_m)
+        if same_distance(ride.distance, distance_m)
     ]
     if not candidates:
         return None
@@ -84,7 +84,7 @@ def _as_uuid(value) -> uuid.UUID | None:
         return None
 
 
-def _same_distance(a: float | None, b: float | None) -> bool:
+def same_distance(a: float | None, b: float | None) -> bool:
     if a is None or b is None:
         # Ohne Strecke auf einer Seite entscheidet die Zeit allein — eine Rolle ohne
         # Distanz, die zur selben Minute startet, ist dieselbe Fahrt.

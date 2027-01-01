@@ -25,6 +25,7 @@ import fitdecode
 from django.utils.translation import gettext as _
 
 from .ride_figures import measure
+from .ride_sport import UNKNOWN, kind_of, sounds_indoor
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_POINTS = 200_000
@@ -56,6 +57,10 @@ class ParsedRide:
     all_extras: dict[str, list[float | None]] = field(default_factory=dict)
     #: Fahrzeit, Höhenmeter, Leistung (`ride_figures.FIELDS`).
     figures: dict[str, float | int | None] = field(default_factory=dict)
+    #: `ride_sport`: "cycling", "other" oder "" (sagt die Datei nicht).
+    sport: str = UNKNOWN
+    #: Die Datei selbst sagt „Rolle“ oder „virtuell“.
+    indoor: bool = False
 
     def without_position(self) -> "ParsedRide":
         """Dieselbe Fahrt ohne Ort: auf der Rolle zählt nur, was gemessen wurde."""
@@ -134,7 +139,7 @@ def detect_format(content: bytes, filename: str = "") -> str | None:
         return "gpx"
     if b"<trainingcenterdatabase" in head:
         return "tcx"
-    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    ext = filename.rsplit(".", 1)[-1].lower()
     return ext if ext in ("gpx", "tcx", "fit") else None
 
 
@@ -209,6 +214,8 @@ def _assemble(kind: str, samples: list[_Sample], summary: dict) -> ParsedRide:
         extras=_measured(extras),
         all_offsets=all_offsets,
         all_extras=_measured(all_extras),
+        sport=kind_of(summary.get("sport")),
+        indoor=sounds_indoor(summary.get("sport"), summary.get("sub_sport")),
     )
 
 
@@ -363,15 +370,16 @@ def _parse_gpx(content: bytes):
                 _("Die Datei enthält zu viele Punkte."), code="too_many_points"
             )
 
-    name = ""
+    name = sport = ""
     for trk in _iter(root, "trk"):
         name = _child_text(trk, "name") or ""
+        sport = _child_text(trk, "type") or ""
         break
     if not name:
         for meta in _iter(root, "metadata"):
             name = _child_text(meta, "name") or ""
             break
-    return samples, {"name": name}
+    return samples, {"name": name, "sport": sport}
 
 
 def _parse_tcx(content: bytes):
@@ -408,7 +416,10 @@ def _parse_tcx(content: bytes):
             )
 
     laps = _children(activity, "Lap")
-    summary: dict = {"name": _child_text(activity, "Notes") or ""}
+    summary: dict = {
+        "name": _child_text(activity, "Notes") or "",
+        "sport": activity.get("Sport") or "",
+    }
     if laps:
         summary["start"] = _parse_time(laps[0].get("StartTime"))
         times = [_float(_child_text(lap, "TotalTimeSeconds")) for lap in laps]
@@ -438,6 +449,7 @@ def _fit_time(value) -> datetime | None:
 def _parse_fit(content: bytes):
     samples: list[_Sample] = []
     summary: dict = {}
+    file_type = None
     try:
         with fitdecode.FitReader(
             BytesIO(content),
@@ -456,7 +468,16 @@ def _parse_fit(content: bytes):
                                 _("Die Datei enthält zu viele Punkte."),
                                 code="too_many_points",
                             )
+                elif frame.name == "file_id":
+                    file_type = _fit_value(frame, "type")
+                elif frame.name == "sport" and "sport" not in summary:
+                    summary["sport"] = _fit_value(frame, "sport")
+                    summary["sub_sport"] = _fit_value(frame, "sub_sport")
                 elif frame.name == "session" and "start" not in summary:
+                    for key in ("sport", "sub_sport"):
+                        value = _fit_value(frame, key)
+                        if value is not None:
+                            summary[key] = value
                     summary["start"] = _fit_time(_fit_value(frame, "start_time"))
                     elapsed = _fit_value(frame, "total_elapsed_time")
                     if elapsed is not None:
@@ -469,6 +490,11 @@ def _parse_fit(content: bytes):
         raise
     except Exception:
         raise RideFileError(_("Die FIT-Datei ist beschädigt oder unvollständig."))
+    # Ein Archiv von Garmin ist voll davon: Schlaf, Puls, Einstellungen, geplante Strecken.
+    if file_type not in (None, "activity") and "start" not in summary:
+        raise RideFileError(
+            _("Die Datei enthält keine aufgezeichnete Fahrt."), code="not_an_activity"
+        )
     if summary.get("start") is None:
         summary.pop("start", None)
     return samples, summary

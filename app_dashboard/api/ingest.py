@@ -25,16 +25,22 @@ from datetime import timezone as dt_timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.contrib.gis.geos import LineString, Point
-from django.core.files.base import ContentFile
 from django.db import transaction
 
 from app_auth.models import Profile
 from app_maintenance.models import Bike
 
+from .. import ride_source
 from ..models import Ride, RideSource
+from .bulk_import import settle_later, thin
 from .ride_files import ParsedRide
 from .ride_matching import find_matching_ride
-from .services import GeoSimplifyService, enrich_ride
+from .services import (
+    GeoSimplifyService,
+    enrich_ride,
+    save_stream,
+    usual_mount,
+)
 
 logger = logging.getLogger("my_app_debug")
 
@@ -95,17 +101,24 @@ def ingest_file(
     name: str = "",
     client_zone: str | None = None,
     aero_positions: list | None = None,
-    indoor: str = "",
+    indoor: str | None = None,
+    bulk: bool = False,
 ) -> IngestResult:
     """
-    Legt eine Fahrt aus einer Datei an.  `aero_positions` sind die Positionsmarken aus
-    dem Radcomputer (Sekunden ab Start), schon geprüft (`aero.validate_markers`). Wirft `DuplicateRide`, wenn dieselbe Fahrt mit
-    anderer `external_id` schon da ist (etwa von Strava, weil der Garmin sie selbst
-    hochgeladen hat).
+    Legt eine Fahrt aus einer Datei an. `aero_positions` sind die Positionsmarken aus
+    dem Radcomputer (Sekunden ab Start), schon geprüft (`aero.validate_markers`). Wirft
+    `DuplicateRide`, wenn dieselbe Fahrt mit anderer `external_id` schon da ist (etwa von
+    Strava, weil der Garmin sie selbst hochgeladen hat).
 
     `indoor` (`IndoorMount`): auf der Rolle. Koordinaten aus der Datei zählen dann nicht —
     sie wären die Wohnadresse, und das Wetter draußen hat die Kette nicht nass gemacht.
+    `None` heißt: der Client weiß es nicht, dann gilt, was in der Datei steht.
+
+    `bulk`: eine von vielen aus einem Archiv. Wetter und Verschleiß rechnet
+    `bulk_import.py` danach für alle zusammen.
     """
+    if indoor is None:
+        indoor = usual_mount(profile) if parsed.indoor else ""
     if indoor:
         parsed = parsed.without_position()
     first = parsed.points[0] if parsed.points else (None, None)
@@ -149,14 +162,16 @@ def ingest_file(
             indoor=indoor,
         )
         ride.save()
-        ride.source_file.save(
-            f"fahrt.{parsed.format}", ContentFile(content), save=False
-        )
+        ride_source.store(ride, content, parsed.format)
         ride.save(update_fields=["source_file"])
 
     # Wetter & Co. nach dem Commit: Open-Meteo kann dauern, und die Fahrt soll
     # auch dann stehen, wenn das Wetter ausfällt.
-    _enrich_safely(ride, profile, parsed.stream_data())
+    if bulk:
+        save_stream(ride, thin(parsed.stream_data()), None)
+        settle_later(profile, ride)
+    else:
+        _enrich_safely(ride, profile, parsed.stream_data())
     return IngestResult(ride, created=True)
 
 
