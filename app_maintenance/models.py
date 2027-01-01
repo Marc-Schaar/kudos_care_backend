@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy as _lazy
 
@@ -185,6 +186,12 @@ class Bike(models.Model):
     rear_brake = models.CharField(
         max_length=12, choices=BrakeType.choices, blank=True, default=""
     )
+    # Steht im Rad-Pass nur mit den letzten vier Zeichen: genug, um am Rad zu vergleichen,
+    # zu wenig, um sich mit der Nummer als Besitzer auszugeben.
+    frame_number = models.CharField(max_length=40, blank=True, default="")
+    # Tage, an denen das Rad über den Rad-Pass den Besitzer gewechselt hat (ISO-Datum).
+    # Wandert bei jeder Übergabe mit (api/handover.py).
+    handovers = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1113,6 +1120,11 @@ class Component(models.Model):
         help_text="warn_status_overall zum Zeitpunkt der letzten Warn-E-Mail.",
     )
 
+    # Vom Vorbesitzer übernommen, ohne dass dessen km mitkommen durften (Strava-Daten,
+    # api/handover.py). Bis zu diesem Zeitpunkt ist die Laufleistung unbekannt. Die Ampel
+    # rechnet erst wieder in km, wenn danach einmal geprüft wurde.
+    km_gap_at = models.DateTimeField(null=True, blank=True)
+
     # Beim Trennen von Strava gehen die km der gelöschten Fahrten in `prior_km` über.
     # Sie bleiben aus Strava-Daten abgeleitet, also gilt die KI-Sperre weiter
     # (app_dashboard/api/strava_policy.py), auch wenn keine Strava-Fahrt mehr da ist.
@@ -1178,6 +1190,12 @@ class Component(models.Model):
             if self.custom_warn_days is not None
             else self.slot.template.warn_days
         )
+
+    def km_unknown_since(self, latest_check: "ComponentCheck | None") -> bool:
+        """Fehlen die km, nach denen die Ampel rechnen müsste? (`km_gap_at`)"""
+        if self.km_gap_at is None:
+            return False
+        return latest_check is None or latest_check.baseline_moment() < self.km_gap_at
 
     def collects_km(self) -> bool:
         """Sammelt das Teil gerade km? Montiert — und die Baugruppe ist am Rad."""
@@ -1448,6 +1466,9 @@ class MaintenanceInterval(models.Model):
     # dieselbe ist (`carried_km_baseline`): nach „Erledigt" zählt das Intervall neu.
     carried_km = models.FloatField(default=0.0)
     carried_km_baseline = models.DateTimeField(null=True, blank=True)
+    # Wie `Component.km_gap_at`: bis hierhin sind die km unbekannt, nach dem nächsten
+    # „Erledigt" zählt das Intervall wieder normal.
+    km_gap_at = models.DateTimeField(null=True, blank=True)
     notes = models.TextField(blank=True)
     # Dedupe für die Warn-Mail wie `Component.last_warn_notified_status`. „Erledigt“ leert
     # es (lifecycle.log_interval_done), damit der nächste Durchlauf wieder meldet.
@@ -1499,6 +1520,13 @@ class MaintenanceInterval(models.Model):
             return self.km_baseline_at
         return start_of_day(self.last_done_at) if self.last_done_at else None
 
+    def km_is_unknown(self) -> bool:
+        """Fehlen die km seit der letzten Erledigung? (`km_gap_at`)"""
+        if self.km_gap_at is None:
+            return False
+        baseline = self.km_baseline()
+        return baseline is None or baseline < self.km_gap_at
+
     def carried_km_now(self) -> float:
         """Der Übertrag, solange er zur aktuellen Baseline gehört."""
         if not self.carried_km or self.carried_km_baseline != self.km_baseline():
@@ -1525,7 +1553,7 @@ class MaintenanceInterval(models.Model):
         `extra_km` rechnet eine geschätzte nächste Fahrt drauf, wie bei `compute_wear`.
         """
         ratios: list[float] = []
-        if self.interval_km:
+        if self.interval_km and not self.km_is_unknown():
             ratios.append((self.km_since_done(ledger) + extra_km) / self.interval_km)
         days = self.days_since_done(as_of)
         if self.interval_days and days is not None:
@@ -1543,7 +1571,10 @@ class MaintenanceInterval(models.Model):
         `as_of` projiziert die Tage-Achse (Default: heute), `extra_km` die km-Achse —
         zusammen die Fahrt-Vorhersage (Dashboard-Prognose, app_notifications).
         """
-        return warn_status_from_ratio(self.usage_ratio(ledger, as_of, extra_km))
+        status = warn_status_from_ratio(self.usage_ratio(ledger, as_of, extra_km))
+        if status == WarnLevel.OK and self.interval_km and self.km_is_unknown():
+            return WarnLevel.UNKNOWN
+        return status
 
 
 class MaintenanceLog(models.Model):
@@ -1571,6 +1602,70 @@ class MaintenanceLog(models.Model):
 
     def __str__(self):
         return f"{self.interval.label} erledigt {self.done_at}"
+
+
+class BikePass(models.Model):
+    """
+    Der Rad-Pass: die Geschichte eines Rads als Seite, die jeder mit dem Link lesen kann.
+    Was darauf steht, baut `api/bike_pass.py` bei jedem Aufruf aus den Wartungsdaten; hier
+    liegen nur die Angaben des Verkäufers und der Stand des Links.
+
+    Lesen und Übernehmen sind zweierlei: der Link (`token`) zeigt den Pass und darf in die
+    Anzeige, für die Übernahme braucht es zusätzlich den Übergabe-Schlüssel
+    (`api/handover.py`).
+    """
+
+    bike = models.OneToOneField(
+        Bike, on_delete=models.CASCADE, related_name="bike_pass"
+    )
+    title = models.CharField(
+        max_length=80,
+        blank=True,
+        default="",
+        help_text="Marke und Modell, wie sie auf dem Pass stehen. Leer = Name des Rads.",
+    )
+    declared_km = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Kilometerstand laut Verkäufer, von Hand angegeben.",
+    )
+    declared_at = models.DateField(null=True, blank=True)
+    with_cellar = models.BooleanField(
+        default=False,
+        help_text="Gehören geparkte Laufräder und Ersatzteile zum Verkauf?",
+    )
+    token = models.CharField(max_length=32, unique=True, null=True, blank=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+    handover_nonce = models.CharField(max_length=32, blank=True, default="")
+    handover_until = models.DateTimeField(null=True, blank=True)
+    handed_over_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Rad-Pass"
+        verbose_name_plural = "Rad-Pässe"
+
+    def __str__(self):
+        return f"Rad-Pass: {self.bike.name}"
+
+    @property
+    def shown_title(self) -> str:
+        """
+        Der Name eines Rads aus Strava ist selbst eine Angabe aus Strava und darf nicht an
+        Dritte (strava_policy.py); dann muss der Verkäufer ihn eintragen.
+        """
+        if self.title:
+            return self.title
+        return "" if self.bike.strava_bike_id else self.bike.name
+
+    @property
+    def handover_is_open(self) -> bool:
+        return bool(
+            self.handover_nonce
+            and self.handover_until
+            and self.handover_until > timezone.now()
+        )
 
 
 class WeatherSensitivityCoefficient(models.Model):

@@ -162,6 +162,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Zusammenfassung → 403 `strava_data_no_ai`, `wear-impact` → Zahlen mit
   `strava_data: true`; Wetter-Erklärung, Prüfanleitung und Zustandsbericht prüfen, ob eine
   Strava-Fahrt in den Nutzungszeiträumen der Teile liegt (eine vor dem Einbau zählt nicht).
+  **An Dritte geht davon nichts** (§2.3, §5.10), auch nicht mit Zustimmung oder auf
+  „Teilen“: wer etwas öffentlich macht, fragt `OwnRides`.
   Beim Trennen verschwinden die Fahrten, ihre km stecken aber im Übertrag: darum setzt
   `strava_disconnect.py` `Component.has_strava_history`, und die Sperre bleibt.
   **Diese Prüfung steht vor dem Cache**, anders als die Einwilligung: ein gespeicherter
@@ -851,6 +853,24 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   selben Platz steht als `installed` mit `replaces` (`label`, `km` samt Vor-km, `previous_km` des
   Teils davor), damit ein älterer Client ihn weiter versteht;
   formuliert wird im Client (`shared/utils/history.ts`).
+  Jeder Eintrag trägt `on_time`: entstand er binnen `ON_TIME_DAYS` oder erst später? (`created_at`
+  gegen das Datum, None wenn es sich nicht sagen lässt.)
+  **Rad-Pass** (`BikePass`, `api/bike_pass.py`, `api/pass_views.py`): die Geschichte eines Rads
+  als Seite für Käufer, `GET pass/<token>/` ohne Konto, gedrosselt, `noindex`. Er sagt nichts
+  über den Menschen (keine Notizen, Fahrten, Zeiten; Rahmennummer nur die letzten vier
+  Zeichen) und **nichts aus Strava**: km und Ampel eines Teils stehen nur da, wenn in seinen
+  Zeiten am Rad keine Strava-Fahrt liegt (`strava_policy.OwnRides`). Deshalb ist auch der Name
+  eines Strava-Rads kein Titel, der Verkäufer trägt Marke und Modell ein. Unbekannt ist immer
+  `None`, nie 0. Neue Felder auf dem Pass brauchen beide Prüfungen. Verkäufer-Endpoints:
+  `bikes/<id>/pass/` (GET legt nichts an, PATCH), `…/pass/link/`, `…/pass/handover/`.
+  **Übergabe** (`api/handover.py`, `POST pass/<token>/claim/ {secret}`): der Link allein genügt
+  nicht, der Schlüssel gilt 7 Tage und einmal. Der Käufer bekommt eine **Kopie** samt Verlauf,
+  die Fahrten bleiben beim Verkäufer, ihre km stecken als Übertrag in den Teilen (wie beim
+  Trennen von Strava). Teile und Intervalle mit Strava-Fahrten kommen ohne km an:
+  `km_gap_at` heißt „bis hierhin unbekannt", `compute_wear` und `MaintenanceInterval.status`
+  sagen dann `unknown` statt grün, bis nach der Übernahme einmal geprüft bzw. erledigt wurde
+  (`km_gap` in der API). Wer ein Feld an Teil, Prüfung oder Intervall ergänzt, entscheidet
+  hier, ob es mitgeht. `Bike.handovers` merkt die Tage der Besitzerwechsel.
   **`api/year_stats.py`** liefert die Jahresbilanz für den Showroom
   (`GET bikes/<id>/stats/?year=`, ohne `year` das laufende, Zukunft/Unsinn → 400
   `invalid_year`): km, Fahrten, nasse Fahrten (`WET_MM_PER_HOUR`, Kopie des Frontend-Werts
@@ -1147,7 +1167,7 @@ gespeicherten Orte unlesbar — gehört ins Backup der `.env`), `EMAIL_BACKEND` 
 `EMAIL_HOST` (Default `smtp-relay.brevo.com`), `EMAIL_PORT` (Default `587`),
 `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` (Default `True`),
 `DEFAULT_FROM_EMAIL` (Default = `EMAIL_HOST_USER`), `EMAIL_TIMEOUT` (Default `10` s; Konto-Mails
-gehen synchron im Request raus), `THROTTLE_AUTH_LOGIN`/`THROTTLE_AUTH_EMAIL`/`THROTTLE_DATA_EXPORT` (Default
+gehen synchron im Request raus), `THROTTLE_AUTH_LOGIN`/`THROTTLE_AUTH_EMAIL`/`THROTTLE_DATA_EXPORT`, `THROTTLE_BIKE_PASS` (60/min), `THROTTLE_BIKE_CLAIM` (10/min) (Default
 `10/min`/`5/min`/`10/hour`), `RIDE_FILES_ROOT` (Default `<BASE_DIR>/ride_files`; die Originaldateien
 selbst erfasster Fahrten — **nie in ein ausgeliefertes Verzeichnis legen**, gehört ins
 Backup), `FRONTEND_URL` (Basis für die Links in E-Mails; **ohne `DEBUG` Pflicht** — fehlt der Wert, bricht der Start mit `ImproperlyConfigured` ab. Vorher griff still `http://localhost:3000`, wodurch **jede Produktions-Mail auf den Rechner des Empfängers verlinkte**; aufgefallen ist das erst an echten Mails. Dev-Default ist jetzt `http://localhost:4200`, wo `ng serve` läuft), `MAINTENANCE_EMAIL_CHECK_HOUR` (Default `7`, Stunde **beim Nutzer**, ab der die Nachricht am Morgen kommt). Die AI-Keys werden nur für die optionale
@@ -1317,6 +1337,8 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   `as_of`-Projektion der Tage-Achse, `unknown` ohne Grenzen), `MaintenanceIntervalLogViewTests`
   (`/log/` setzt Baseline zurück + hängt `MaintenanceLog` an, explizite Werte,
   Athleten-Scoping, Ad-hoc-Intervall anlegen/löschen).
+- `app_maintenance/test_bike_pass.py`: öffentlicher Pass ohne Person und ohne Strava-Zahlen,
+  Übergabe-Schlüssel, und dass Ampel, km und Wetter-km beim Käufer genau so stehen wie vorher.
 - `app_maintenance/test_history.py`: `BikeHistoryTests` — Einbau/Prüfung/Pflege neueste
   zuerst; **Kernfall** Laufradwechsel: der Reifen auf dem Laufrad bekommt neue Zeiträume,
   im Verlauf steht trotzdem nur ein „eingebaut" und das Auf-/Abziehen des Satzes; am

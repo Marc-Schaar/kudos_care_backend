@@ -870,7 +870,8 @@ def interval_due(
     `as_of` verschiebt die Tage-, `extra_km` die km-Achse. Die Zeile baut
     `app_notifications.presentation.interval_line()` daraus.
     """
-    km = interval.km_since_done(ledger) + extra_km if interval.interval_km else None
+    counts_km = bool(interval.interval_km) and not interval.km_is_unknown()
+    km = interval.km_since_done(ledger) + extra_km if counts_km else None
     days = interval.days_since_done(as_of) if interval.interval_days else None
     return {
         "status": interval.status(ledger, as_of=as_of, extra_km=extra_km),

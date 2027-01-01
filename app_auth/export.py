@@ -102,6 +102,7 @@ def account_data(profile: Profile) -> dict[str, Any]:
         AssemblyUsagePeriod,
         Bike,
         BikeAssembly,
+        BikePass,
         Component,
         ComponentCheck,
         ComponentSlot,
@@ -134,6 +135,9 @@ def account_data(profile: Profile) -> dict[str, Any]:
             _row(connection, skip=("profile",)) if connection is not None else None
         ),
         "bikes": _rows(Bike.objects.filter(athlete=profile)),
+        "bike_passes": _rows(
+            BikePass.objects.filter(bike__athlete=profile), skip=("handover_nonce",)
+        ),
         "assemblies": [
             {
                 **_row(assembly),

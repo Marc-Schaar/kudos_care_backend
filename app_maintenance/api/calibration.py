@@ -173,6 +173,7 @@ def collect_parts(coeff: WeatherSensitivityCoefficient) -> list[PartData]:
             # Unbekannte Vorgeschichte: dieselben km bedeuten dann etwas anderes.
             prior_km__isnull=True,
             prior_weather_km__isnull=True,
+            km_gap_at__isnull=True,
         )
         .distinct()
         .select_related("slot__template", "slot__bike")
