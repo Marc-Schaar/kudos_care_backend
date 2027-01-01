@@ -59,12 +59,23 @@ class RideSource(models.TextChoices):
     Woher eine Fahrt stammt. Entscheidet, was beim Trennen von Strava passiert: Stravas
     API Policy verlangt, über die API bezogene Daten dann zu löschen (`strava`); alles
     andere hat der Nutzer selbst erfasst und bleibt.
+
+    `apple_health` und `health_connect`: die Gesundheitsdaten des Telefons, in denen
+    andere Apps und Uhren ihre Fahrten ablegen. Die Store-App liest sie dort und baut
+    daraus eine Datei.
     """
 
     STRAVA = "strava", "Strava-Import"
     RECORDER = "recorder", "Radcomputer"
     FILE = "file", "Datei-Import"
     MANUAL = "manual", "Manuell"
+    APPLE_HEALTH = "apple_health", "Apple Health"
+    HEALTH_CONNECT = "health_connect", "Health Connect"
+
+
+#: Kommen von selbst und oft ein zweites Mal: die Uhr zeichnet mit auf, was schon der
+#: Radcomputer aufzeichnet (`api/ride_matching.py::find_overlapping_ride`).
+HEALTH_SOURCES = (RideSource.APPLE_HEALTH, RideSource.HEALTH_CONNECT)
 
 
 class Ride(models.Model):
@@ -74,7 +85,7 @@ class Ride(models.Model):
     # Default bewusst `manual`, nicht `strava`: eine fälschlich als `strava`
     # markierte Fahrt würde beim Trennen gelöscht, eine fälschlich lokale nur behalten.
     source = models.CharField(
-        max_length=10, choices=RideSource.choices, default=RideSource.MANUAL
+        max_length=20, choices=RideSource.choices, default=RideSource.MANUAL
     )
     # Vom Client beim Aufzeichnen bzw. Import vergeben. Dient als Idempotenzschlüssel
     # (ein erneut gesendeter Upload legt keine zweite Fahrt an) und geht als
@@ -152,6 +163,7 @@ class Ride(models.Model):
     # Aufzeichnungsgerät laut Strava („Garmin Edge 530“). Stravas API Policy §4.4
     # verlangt, Daten von Garmin-Geräten als solche zu kennzeichnen. Nur die
     # Detail-Abfrage (Webhook) liefert es; der Voll-Sync liest die Listenansicht.
+    # Bei `HEALTH_SOURCES` die App oder Uhr, die aufgezeichnet hat.
     device_name = models.CharField(max_length=120, blank=True, default="")
     athlete = models.ForeignKey(
         Profile,
