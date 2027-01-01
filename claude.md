@@ -341,6 +341,10 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   direkt nach dem Speichern am Lenker: das Teil, das das Wetter am meisten getroffen hat, und
   was am Rad ansteht, `new` = erst durch diese Fahrt. Rechnet die noch nicht von Celery
   nachgezogenen Wetter-km selbst dazu, damit die Antwort vor und nach dem Task gleich ist.
+  `GET /api/activities/<id>/picture/` (`api/ride_picture.py`, frei) liefert, was das Bild der
+  Fahrt zum Teilen braucht: Höhenprofil über die Strecke (gleiche Abstände, damit eine Pause
+  oben kein Plateau wird), höchster Punkt, Form der Strecke, UTC-Zeiten, Rad. Gezeichnet wird im
+  Browser. Fahrten aus Strava: 403 `strava_data_private` (§5.10, `strava_sharing_response()`).
   Endpoint `GET /api/activities/<id>/summary/?refresh=true`
   liefert eine gecachte KI-Zusammenfassung der Fahrt (Distanz/Dauer/Wetter/Gegenwind);
   Cache-Felder `Ride.ai_summary`/`ai_summary_generated_at`, keine Staleness-Prüfung nötig

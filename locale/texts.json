@@ -365,6 +365,11 @@
   "it": "Le regole di Strava non consentono testi dell’IA sui dati di Strava. I numeri calcolati restano."
  },
  {
+  "de": "Diese Fahrt kommt von Strava. Stravas Regeln erlauben nicht, sie von hier aus mit anderen zu teilen.",
+  "en": "This ride comes from Strava. Strava’s rules don’t allow sharing it with others from here.",
+  "it": "Questa uscita proviene da Strava. Le regole di Strava non consentono di condividerla con altri da qui."
+ },
+ {
   "de": "Radfahrt",
   "en": "Ride",
   "it": "Uscita in bici"

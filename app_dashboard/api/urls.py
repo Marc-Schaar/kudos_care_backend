@@ -8,6 +8,7 @@ from .views import (
     ActivityImportView,
     ActivityListView,
     ActivityManualView,
+    ActivityPictureView,
     ActivityStravaUploadView,
     ActivitySummaryView,
     ActivityWearImpactView,
@@ -56,6 +57,11 @@ urlpatterns = [
         "activities/<int:id>/after-ride/",
         ActivityAfterRideView.as_view(),
         name="activity-after-ride",
+    ),
+    path(
+        "activities/<int:id>/picture/",
+        ActivityPictureView.as_view(),
+        name="activity-picture",
     ),
     path(
         "activities/<int:id>/wear-impact/",
