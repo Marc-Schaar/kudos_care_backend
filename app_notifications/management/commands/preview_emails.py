@@ -119,7 +119,11 @@ def _sample_context() -> dict:
         "welcome.html": ("Willkommen bei Kudos Care", {"strava_connected": False}),
         "verify_email.html": (
             "Konto bei Kudos Care anlegen",
-            {"new_account": True, "link_url": "https://example.com/login/link?token=x"},
+            {
+                "new_account": True,
+                "link_url": "https://example.com/login/link?token=x",
+                "code": "482 913",
+            },
         ),
         "strava_disconnected.html": (
             "Strava ist von Kudos Care getrennt",
@@ -127,7 +131,11 @@ def _sample_context() -> dict:
         ),
         "login_link.html": (
             "Dein Anmeldelink für Kudos Care",
-            {"reset": False, "link_url": "https://example.com/login/link?token=x"},
+            {
+                "reset": False,
+                "link_url": "https://example.com/login/link?token=x",
+                "code": "482 913",
+            },
         ),
         "component_warnings.html": (
             warning_subject(warning_groups),

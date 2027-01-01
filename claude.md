@@ -76,6 +76,13 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Opt-out; die Links zeigen auf `FRONTEND_URL/app/login/link`. Drosselung: DRF
   `ScopedRateThrottle` (`auth_login`, `auth_email`) plus höchstens 3 Links je Adresse in
   15 min (`PER_ADDRESS_LIMIT`, still verworfen).
+  **Code neben dem Link** (`app_auth/login_code.py`): der Link öffnet sich im Standardbrowser,
+  nicht dort, wo jemand gerade eine Fahrt speichern will (Bluefy, Store-App, anderes Gerät).
+  `email-link/` antwortet deshalb mit einer `request`-Id, die Mail trägt sechs Ziffern,
+  `email-code/ {request, code}` meldet genau dieses Fenster an. Gespeichert ist nur der HMAC
+  (`LoginCode`), 15 min, 5 Versuche je Anfrage, 6 Codes je Konto und Stunde. Die Zähler
+  stehen in der Datenbank: der Default-Cache ist je Prozess ein eigener. Link und Code
+  verbrauchen sich gegenseitig (`account_state()`).
   **Strava** (`app_auth/strava_oauth.py`): `POST /api/strava/auth/` meldet mit Strava an
   (legt bei Bedarf Konto + Verbindung an), `POST /api/strava/connect/` hängt Strava an das
   eingeloggte Konto. Ein Strava-Konto, das schon einem anderen Kudos-Konto gehört → 409
@@ -900,6 +907,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `strava_not_connected`). Der Upload zu Strava braucht `activity:write`; der Login fragt es
   mit an, Strava lässt es aber abwählen — fehlt es in `StravaConnection.scope`, meldet der
   Import `strava_upload.status = scope_missing` und das Frontend holt die Erlaubnis nach.
+  **Ohne Konto:** nur `wind/` antwortet auch Gästen, mit `consent=1` (die Einwilligung steht auf
+  dem Gerät) und gedrosselt (`guest_wind`); mit Konto zählt allein die im Konto.
   `GET wind/?lat=&lon=` liefert den **aktuellen** Wind am Standort (Open-Meteo-Forecast,
   `speed_kmh`/`gusts_kmh`/`direction_deg` meteorologisch = woher, wie `api/wind.py`), aus
   demselben Abruf außerdem `temperature_c` und `precipitation_mm` (Summe der letzten
@@ -980,7 +989,8 @@ Django Built-in `User` (kein `AUTH_USER_MODEL`-Override), 1:1 verknüpft mit `Pr
 optional daran eine `StravaConnection`. Drei Wege hinein, alle enden in `login()`; danach
 findet jede View das Profil über `request.user`:
 - **E-Mail-Link** (`/api/auth/email-link/` → Mail → `/app/login/link?token=…` im Frontend →
-  `/api/auth/email-link/confirm/`), legt bei Bedarf das Konto an.
+  `/api/auth/email-link/confirm/`), legt bei Bedarf das Konto an. Dieselbe Mail trägt einen
+  Code für `/api/auth/email-code/`.
 - **Passwort** (`/api/auth/login/`), nur mit bestätigter Adresse.
 - **Strava-OAuth** (`code` → `POST /api/strava/auth/`): tauscht Token, findet das Konto über
   die `StravaConnection` oder legt `User`+`Profile`+Verbindung an. Ist schon jemand

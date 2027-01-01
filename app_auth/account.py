@@ -20,6 +20,7 @@ Ausstellungszeitpunkt. Die erste Anmeldung ändert beides, danach passt der Toke
 mehr.
 """
 
+import hashlib
 import logging
 import time
 from dataclasses import dataclass
@@ -81,6 +82,12 @@ def _fingerprint(profile: Profile) -> dict:
         "l": last_login.isoformat() if last_login else "",
         "v": profile.verified_email or "",
     }
+
+
+def account_state(profile: Profile) -> str:
+    """Derselbe Stand als kurzer Wert, für den Code neben dem Link (`login_code.py`)."""
+    state = _fingerprint(profile)
+    return hashlib.sha256(f"{state['l']}|{state['v']}".encode()).hexdigest()
 
 
 def make_link_token(profile: Profile, purpose: str, email: str = "") -> str:

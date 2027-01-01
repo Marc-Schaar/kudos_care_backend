@@ -2,6 +2,7 @@ from django.conf import settings
 from django.urls import path
 
 from .account_views import (
+    EmailCodeView,
     EmailLinkConfirmView,
     EmailLinkView,
     PasswordLoginView,
@@ -23,6 +24,7 @@ urlpatterns = [
         EmailLinkConfirmView.as_view(),
         name="auth-email-link-confirm",
     ),
+    path("auth/email-code/", EmailCodeView.as_view(), name="auth-email-code"),
     path("auth/login/", PasswordLoginView.as_view(), name="auth-login"),
     path("auth/password/", PasswordView.as_view(), name="auth-password"),
     path("auth/export/", DataExportView.as_view(), name="auth-export"),

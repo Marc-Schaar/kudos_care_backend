@@ -281,13 +281,14 @@ REST_FRAMEWORK = {
         # Wie SessionAuthentication; Sessions aus dem App-Header ohne CSRF-Prüfung.
         "app_auth.app_session.AppSessionAuthentication",
     ],
-    # Nur die Anmelde-Endpoints drosseln (ScopedRateThrottle je View, siehe
+    # Nur einzelne Endpoints drosseln, vor allem die Anmeldung (ScopedRateThrottle, siehe
     # app_auth/api/account_views.py): Passwort-Raten und Mail-Bombing über
     # „Link schicken". Der Zähler liegt im Default-Cache.
     "DEFAULT_THROTTLE_RATES": {
         "auth_login": os.getenv("THROTTLE_AUTH_LOGIN", "10/min"),
         "auth_email": os.getenv("THROTTLE_AUTH_EMAIL", "5/min"),
         "data_export": os.getenv("THROTTLE_DATA_EXPORT", "10/hour"),
+        "guest_wind": os.getenv("THROTTLE_GUEST_WIND", "60/hour"),
     },
 }
 

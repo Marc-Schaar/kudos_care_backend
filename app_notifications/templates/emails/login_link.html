@@ -20,6 +20,8 @@
   <tr><td class="cta-cell" bgcolor="#c8f060"><a class="cta" href="{{ link_url }}">{% if reset %}Anmelden und Passwort festlegen{% else %}Anmelden{% endif %}</a></td></tr>
 </table>
 
+{% include "emails/_login_code.html" %}
+
 <p class="hint">
   Der Link gilt 15 Minuten und nur einmal. Falls der Knopf nicht funktioniert, kopiere
   diese Adresse in den Browser:<br>
