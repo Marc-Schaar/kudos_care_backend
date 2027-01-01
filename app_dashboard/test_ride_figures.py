@@ -16,7 +16,7 @@ from app_dashboard.api.ride_figures import figures_from_strava, measure
 from app_dashboard.api.ride_files import _fit_figures, parse_ride_file
 from app_dashboard.api.services import StravaImportService
 from app_dashboard.models import Ride, RideSource, RideStream
-from app_dashboard.ride_file_samples import make_gpx, make_tcx
+from app_dashboard.ride_file_samples import BONN_TRACK, make_gpx, make_tcx
 from app_dashboard.test_strava_roundtrip import START, StravaTestCase, response
 from app_maintenance.api.services import build_ride_wear_impact_prompt
 from app_maintenance.models import Bike
@@ -94,6 +94,17 @@ class FileFiguresTests(SimpleTestCase):
 
     def test_tcx_distance(self):
         self.assertEqual(parse_ride_file(make_tcx(START)).figures["moving_time"], 900)
+
+    def test_tcx_without_movement_uses_the_lap_time(self):
+        """Acht Sekunden ausprobiert und sieben Minuten gestanden: acht Sekunden Fahrzeit."""
+        here = [BONN_TRACK[0]] * 3
+        content = make_tcx(START, points=here, step_s=230, lap_distance=8.0)
+        content = content.replace(b"<DistanceMeters>500.0<", b"<DistanceMeters>8.0<")
+        content = content.replace(b"<DistanceMeters>1000.0<", b"<DistanceMeters>8.0<")
+        content = content.replace(b"Seconds>900<", b"Seconds>8<")
+        ride = parse_ride_file(content)
+        self.assertEqual(ride.elapsed_s, 460)
+        self.assertEqual(ride.figures["moving_time"], 8)
 
     def test_fit_session_values(self):
         class Frame:
