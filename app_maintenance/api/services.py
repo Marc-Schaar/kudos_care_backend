@@ -924,19 +924,22 @@ def _entry_status(entry: dict) -> str:
     return entry["wear"]["warn_status_overall"]
 
 
-def _due_entries(bike: Bike) -> Iterator[dict]:
-    """Alles am Rad, was bald fällig oder überfällig ist, ob schon gemeldet oder nicht."""
-    alerting = (WarnLevel.WARN, WarnLevel.CRITICAL)
+def _mounted_parts(bike: Bike) -> list[tuple[ComponentSlot, Component]]:
+    """Die Teile, die gerade am Rad sind, mit allem, was `compute_wear` liest."""
     slots = (
         ComponentSlot.objects.on_bike(bike)
         .select_related("template")
         .prefetch_related("components__periods", "components__checks")
     )
+    mounted = [(slot, slot.mounted_component) for slot in slots]
+    return [(slot, comp) for slot, comp in mounted if comp is not None]
+
+
+def _due_entries(bike: Bike) -> Iterator[dict]:
+    """Alles am Rad, was bald fällig oder überfällig ist, ob schon gemeldet oder nicht."""
+    alerting = (WarnLevel.WARN, WarnLevel.CRITICAL)
     ledger = RideLedger.for_bike(bike.pk)
-    for slot in slots:
-        comp = slot.mounted_component
-        if comp is None:
-            continue
+    for slot, comp in _mounted_parts(bike):
         wear = compute_wear(comp, ledger)
         if wear["warn_status_overall"] in alerting:
             yield {"bike": bike, "slot": slot, "component": comp, "wear": wear}
@@ -957,6 +960,118 @@ def overdue_names(bike: Bike) -> list[str]:
         for entry in _due_entries(bike)
         if _entry_status(entry) == WarnLevel.CRITICAL
     ]
+
+
+def after_ride(ride) -> dict:
+    """
+    Was eine eben gespeicherte Fahrt fürs Rad heißt, knapp genug für den Lenker: das Teil,
+    dem das Wetter am meisten zugesetzt hat, und was am Rad jetzt ansteht. `new` heißt, erst
+    diese Fahrt hat es über die Grenze geschoben.
+
+    Die Aufschlüsselung je Teil bleibt `ride_wear_breakdown()` auf der Seite der Fahrt.
+    """
+    breakdown = ride_wear_breakdown(ride)
+    parts = [
+        {
+            **part,
+            "category": entry["category"],
+            "extra_pct": entry["extra_pct"],
+            "driver": entry["dominant_driver"],
+        }
+        for entry in breakdown["categories"]
+        for part in entry["components"]
+    ]
+    # Innerhalb einer Kategorie ist der Aufschlag gleich: dann das Teil, das früher dran ist.
+    hit = max(
+        parts,
+        key=lambda part: (part["extra_km"], part["share_of_life_pct"] or 0),
+        default=None,
+    )
+    return {
+        "bike_id": ride.bike_id,
+        "distance_km": breakdown["distance_km"],
+        "precipitation": breakdown.get("conditions", {}).get("precipitation"),
+        "weather_known": bool(ride.weather_data),
+        "part_count": breakdown["component_count"],
+        "hardest_hit": (
+            {
+                "name": hit["name"],
+                "counted_km": hit["effective_km"],
+                "extra_pct": hit["extra_pct"],
+                "driver": hit["driver"],
+            }
+            if hit and hit["extra_km"] > 0
+            else None
+        ),
+        "due": (
+            _due_after_ride(ride, {part["id"]: part["effective_km"] for part in parts})
+            if ride.bike_id
+            else []
+        ),
+    }
+
+
+def _due_after_ride(ride, counted_km: dict[int, float]) -> list[dict]:
+    """
+    Was am Rad fällig ist, das Dringendste zuerst, mit dem Vergleich zum Stand ohne diese
+    Fahrt. Die Wetter-km rechnet Celery erst nach dem Speichern nach (`enrich_ride`); hier
+    zählen sie schon mit, damit die Antwort nicht davon abhängt, wer schneller war.
+    """
+    from app_dashboard.models import Ride  # inline: Cross-App, siehe Architektur-Notiz
+
+    rides = Ride.objects.filter(bike_id=ride.bike_id)
+    now, before = RideLedger.for_rides(rides), RideLedger.for_rides(
+        rides.exclude(pk=ride.pk)
+    )
+    due: list[dict] = []
+
+    def add(key: str, title: str, status: str, status_before: str) -> None:
+        if status in (WarnLevel.WARN, WarnLevel.CRITICAL):
+            due.append(
+                {
+                    "key": key,
+                    "title": title,
+                    "status": status,
+                    "new": status != status_before,
+                }
+            )
+
+    for slot, comp in _mounted_parts(ride.bike):
+        with_ride, without_ride = _weather_km_around(comp, ride, counted_km)
+        comp.weather_wear_km = with_ride
+        status = compute_wear(comp, now)["warn_status_overall"]
+        comp.weather_wear_km = without_ride
+        status_before = compute_wear(comp, before)["warn_status_overall"]
+        add(f"part-{comp.pk}", slot.display_name, status, status_before)
+    for interval in _intervals_on_bike(ride.bike):
+        add(
+            f"interval-{interval.pk}",
+            interval.display_label,
+            interval.status(now),
+            interval.status(before),
+        )
+    return sorted(
+        due, key=lambda item: (item["status"] != WarnLevel.CRITICAL, not item["new"])
+    )
+
+
+def _weather_km_around(
+    component: Component, ride, counted_km: dict[int, float]
+) -> tuple[float | None, float | None]:
+    """Die Wetter-km des Teils mit und ohne diese Fahrt (siehe `_due_after_ride`)."""
+    stored, km = component.weather_wear_km, counted_km.get(component.pk)
+    check = component.checks.first()
+    if (
+        stored is None
+        or km is None
+        # Vor der letzten Prüfung gefahren: dann zählt die Fahrt für den Stand nicht.
+        or (check is not None and ride.start_date < check.baseline_moment())
+    ):
+        return stored, stored
+    computed_at = component.weather_wear_computed_at
+    if computed_at is not None and computed_at >= ride.created_at:
+        return stored, stored - km
+    return stored + km, stored
 
 
 def get_predicted_unsafe_bikes(profile: Profile) -> list[dict]:
@@ -989,13 +1104,7 @@ def get_predicted_unsafe_bikes(profile: Profile) -> list[dict]:
         predicted_date = rhythm.next_ride
         predicted_km = rhythm.median_km or 0.0
 
-        slots = (
-            ComponentSlot.objects.on_bike(bike)
-            .select_related("template")
-            .prefetch_related("components__periods", "components__checks")
-        )
-        mounted = [(slot, slot.mounted_component) for slot in slots]
-        mounted = [(slot, comp) for slot, comp in mounted if comp is not None]
+        mounted = _mounted_parts(bike)
         intervals = _intervals_on_bike(bike)
         if not mounted and not intervals:
             continue

@@ -335,6 +335,10 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   auch dann zurück, wenn die KI ausfällt (`ai_unavailable: true` statt 503) — der
   Erzähltext ist die Zugabe, die Zahlen sind die Aussage. `?numbers_only=true` fragt nie
   eine KI (Zahlen plus höchstens gültiger Cache); damit lädt die Fahrt-Seite von selbst.
+  `GET /api/activities/<id>/after-ride/` (`after_ride()`, **frei**, kein Pro) ist die Antwort
+  direkt nach dem Speichern am Lenker: das Teil, das das Wetter am meisten getroffen hat, und
+  was am Rad ansteht, `new` = erst durch diese Fahrt. Rechnet die noch nicht von Celery
+  nachgezogenen Wetter-km selbst dazu, damit die Antwort vor und nach dem Task gleich ist.
   Endpoint `GET /api/activities/<id>/summary/?refresh=true`
   liefert eine gecachte KI-Zusammenfassung der Fahrt (Distanz/Dauer/Wetter/Gegenwind);
   Cache-Felder `Ride.ai_summary`/`ai_summary_generated_at`, keine Staleness-Prüfung nötig

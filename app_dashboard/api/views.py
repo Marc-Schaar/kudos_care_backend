@@ -27,6 +27,7 @@ from app_auth.profiles import (
 from app_billing.entitlements import HasPro
 from app_maintenance.api.ai_providers import generate_reviewed_text, get_ai_provider
 from app_maintenance.api.services import (
+    after_ride,
     attach_segment_wear,
     build_ride_wear_impact_prompt,
     ride_wear_breakdown,
@@ -663,6 +664,24 @@ class ActivitySummaryView(APIView):
                 "cached": False,
             }
         )
+
+
+class ActivityAfterRideView(APIView):
+    """
+    GET /api/activities/{id}/after-ride/
+
+    Der Satz nach dem Speichern: welches Teil das Wetter am meisten gekostet hat und was am
+    Rad jetzt ansteht (`after_ride()`). Gehört zur Ampel und ist deshalb frei; die Rechnung
+    je Teil (`wear-impact/`) bleibt Pro.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, id):
+        ride = get_object_or_404(
+            Ride.objects.select_related("bike"), id=id, athlete__user=request.user
+        )
+        return Response(after_ride(ride))
 
 
 class ActivityWearImpactView(APIView):
