@@ -18,6 +18,7 @@ Die Prüfung gehört direkt vor den Aufruf des Anbieters, nicht an den Anfang de
 gecachte Antwort überträgt nichts neu und bleibt deshalb auch ohne Einwilligung lesbar.
 """
 
+from django.utils.translation import gettext as _
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -29,7 +30,7 @@ AI_CONSENT_REQUIRED_CODE = "ai_consent_required"
 def ai_consent_required_response() -> Response:
     return Response(
         {
-            "error": "Für KI-Texte brauchen wir erst deine Einwilligung.",
+            "error": _("Für KI-Texte brauchen wir erst deine Einwilligung."),
             "code": AI_CONSENT_REQUIRED_CODE,
         },
         status=status.HTTP_403_FORBIDDEN,

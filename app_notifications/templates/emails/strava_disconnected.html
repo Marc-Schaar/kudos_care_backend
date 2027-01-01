@@ -1,29 +1,34 @@
 {% extends "emails/base_email.html" %}
+{% load i18n %}
 
-{% block title %}Strava getrennt{% endblock %}
+{% block title %}{% translate "Strava getrennt" %}{% endblock %}
 
 {% block content %}
-<h1>Strava ist getrennt</h1>
+<h1>{% translate "Strava ist getrennt" %}</h1>
 <p class="lede">
-  Kudos Care hat keinen Zugriff mehr auf dein Strava-Konto. Wie von Strava verlangt,
-  haben wir alle Daten gelöscht, die wir von dort bekommen haben.
+  {% blocktranslate trimmed %}
+    Kudos Care hat keinen Zugriff mehr auf dein Strava-Konto. Wie von Strava verlangt,
+    haben wir alle Daten gelöscht, die wir von dort bekommen haben.
+  {% endblocktranslate %}
 </p>
 
 <table role="presentation" class="bike" width="100%" cellpadding="0" cellspacing="0">
   <tr class="line">
     <td class="line-cell" width="40" valign="top"><span class="remaining status-ok">&#10003;</span></td>
     <td class="line-cell">
-      <span class="line-name">{{ deleted_rides }} Fahrt{{ deleted_rides|pluralize:"en" }} von Strava gelöscht</span><br>
-      <span class="hint">Mit Karte, Wetter und Verlauf. Auf Strava selbst ist nichts gelöscht.</span>
+      <span class="line-name">{% blocktranslate count n=deleted_rides %}{{ n }} Fahrt von Strava gelöscht{% plural %}{{ n }} Fahrten von Strava gelöscht{% endblocktranslate %}</span><br>
+      <span class="hint">{% translate "Mit Karte, Wetter und Verlauf. Auf Strava selbst ist nichts gelöscht." %}</span>
     </td>
   </tr>
   <tr class="line">
     <td class="line-cell" width="40" valign="top"><span class="remaining status-ok">&#10003;</span></td>
     <td class="line-cell">
-      <span class="line-name">Verschleiß bleibt erhalten</span><br>
+      <span class="line-name">{% translate "Verschleiß bleibt erhalten" %}</span><br>
       <span class="hint">
-        Die Kilometer, die deine Teile auf diesen Fahrten gesammelt haben, zählen weiter
-        mit. Kette, Reifen und Intervalle stehen genau da, wo sie vorher standen.
+        {% blocktranslate trimmed %}
+          Die Kilometer, die deine Teile auf diesen Fahrten gesammelt haben, zählen weiter
+          mit. Kette, Reifen und Intervalle stehen genau da, wo sie vorher standen.
+        {% endblocktranslate %}
       </span>
     </td>
   </tr>
@@ -31,19 +36,21 @@
   <tr class="line">
     <td class="line-cell" width="40" valign="top"><span class="remaining status-ok">&#10003;</span></td>
     <td class="line-cell">
-      <span class="line-name">{{ kept_rides }} eigene Fahrt{{ kept_rides|pluralize:"en" }} behalten</span><br>
-      <span class="hint">Die hast du in Kudos Care aufgezeichnet oder importiert; sie sind nur nicht mehr mit Strava verknüpft.</span>
+      <span class="line-name">{% blocktranslate count n=kept_rides %}{{ n }} eigene Fahrt behalten{% plural %}{{ n }} eigene Fahrten behalten{% endblocktranslate %}</span><br>
+      <span class="hint">{% translate "Die hast du in Kudos Care aufgezeichnet oder importiert. Sie sind nur nicht mehr mit Strava verknüpft." %}</span>
     </td>
   </tr>
   {% endif %}
 </table>
 
 <table role="presentation" class="actions" cellpadding="0" cellspacing="0">
-  <tr><td class="cta-cell" bgcolor="#c8f060"><a class="cta" href="{{ frontend_url }}/app/dashboard">Kudos Care öffnen</a></td></tr>
+  <tr><td class="cta-cell" bgcolor="#c8f060"><a class="cta" href="{{ frontend_url }}/app/dashboard">{% translate "Kudos Care öffnen" %}</a></td></tr>
 </table>
 {% endblock %}
 
 {% block footer %}
-Diese Bestätigung bekommst du, weil Strava von deinem Kudos-Care-Konto getrennt wurde.
-Du kannst Strava jederzeit wieder verbinden.
+{% blocktranslate trimmed %}
+  Diese Bestätigung bekommst du, weil Strava von deinem Kudos-Care-Konto getrennt wurde.
+  Du kannst Strava jederzeit wieder verbinden.
+{% endblocktranslate %}
 {% endblock %}

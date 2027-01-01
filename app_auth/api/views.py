@@ -5,6 +5,7 @@ from django.db import transaction
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 from django.utils.decorators import method_decorator
+from django.utils.translation import gettext as _
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -104,7 +105,7 @@ class StravaAuthCallbackView(APIView):
         return Response(
             {
                 "status": "success",
-                "message": "Erfolgreich mit Strava verbunden!",
+                "message": _("Erfolgreich mit Strava verbunden!"),
                 "athlete": {
                     "id": grant.athlete_id,
                     "firstname": grant.athlete_data.get("firstname", ""),
@@ -148,8 +149,10 @@ class StravaConnectView(APIView):
         except StravaAccountInUse:
             return Response(
                 {
-                    "error": "Dieses Strava-Konto ist schon mit einem anderen "
-                    "Kudos-Care-Konto verbunden.",
+                    "error": _(
+                        "Dieses Strava-Konto ist schon mit einem anderen "
+                        "Kudos-Care-Konto verbunden."
+                    ),
                     "code": "strava_account_in_use",
                 },
                 status=status.HTTP_409_CONFLICT,
@@ -157,8 +160,10 @@ class StravaConnectView(APIView):
         except StravaAlreadyConnected:
             return Response(
                 {
-                    "error": "Dein Konto ist schon mit einem anderen Strava-Konto "
-                    "verbunden. Trenne es zuerst.",
+                    "error": _(
+                        "Dein Konto ist schon mit einem anderen Strava-Konto "
+                        "verbunden. Trenne es zuerst."
+                    ),
                     "code": "strava_already_connected",
                 },
                 status=status.HTTP_409_CONFLICT,
@@ -231,6 +236,10 @@ class CurrentUserView(APIView):
             "private_routes": bool(strava and strava.has_scope("read_all")),
             # Kudos Pro (app_billing). Ohne BILLING_ENFORCED immer true.
             "pro": has_pro(profile),
+            # Für Mails. Die App vergleicht beides mit ihrer Oberfläche und meldet, was
+            # abweicht.
+            "language": profile.language,
+            "units": profile.units,
         }
 
     @method_decorator(ensure_csrf_cookie)
@@ -238,7 +247,7 @@ class CurrentUserView(APIView):
         profile = self._profile(request)
         if profile is None:
             return Response(
-                {"error": "Nicht eingeloggt"}, status=status.HTTP_401_UNAUTHORIZED
+                {"error": _("Nicht eingeloggt")}, status=status.HTTP_401_UNAUTHORIZED
             )
         return Response(self._payload(profile))
 
@@ -246,7 +255,7 @@ class CurrentUserView(APIView):
         profile = self._profile(request)
         if profile is None:
             return Response(
-                {"error": "Nicht eingeloggt"}, status=status.HTTP_401_UNAUTHORIZED
+                {"error": _("Nicht eingeloggt")}, status=status.HTTP_401_UNAUTHORIZED
             )
 
         serializer = UserSettingsSerializer(data=request.data)
@@ -258,7 +267,7 @@ class CurrentUserView(APIView):
         if data.get("route_weather_consent") and not weather_stays_on:
             return Response(
                 {
-                    "error": "Dafür muss zuerst das Wetter eingeschaltet sein.",
+                    "error": _("Dafür muss zuerst das Wetter eingeschaltet sein."),
                     "code": "weather_consent_required",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -277,6 +286,11 @@ class CurrentUserView(APIView):
         if "auto_upload_to_strava" in data:
             profile.auto_upload_to_strava = data["auto_upload_to_strava"]
             profile.save(update_fields=["auto_upload_to_strava"])
+
+        if region := data.keys() & {"language", "units"}:
+            for field in region:
+                setattr(profile, field, data[field])
+            profile.save(update_fields=sorted(region))
 
         if "rider_weight_kg" in data:
             profile.rider_weight_kg = data["rider_weight_kg"]
@@ -347,14 +361,16 @@ class CurrentUserView(APIView):
         profile = self._profile(request)
         if profile is None:
             return Response(
-                {"error": "Nicht eingeloggt"}, status=status.HTTP_401_UNAUTHORIZED
+                {"error": _("Nicht eingeloggt")}, status=status.HTTP_401_UNAUTHORIZED
             )
 
         if request.query_params.get("confirm") != "true":
             return Response(
                 {
-                    "error": "Löschen muss bestätigt werden (?confirm=true). Alle "
-                    "Fahrten, Bikes und Komponenten werden dabei entfernt.",
+                    "error": _(
+                        "Löschen muss bestätigt werden (?confirm=true). Alle "
+                        "Fahrten, Bikes und Komponenten werden dabei entfernt."
+                    ),
                     "code": "confirmation_required",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -364,8 +380,10 @@ class CurrentUserView(APIView):
         if not cancel_web_subscriptions(profile):
             return Response(
                 {
-                    "error": "Dein Pro-Abo ließ sich gerade nicht kündigen, deshalb ist "
-                    "das Konto noch da. Bitte versuch es später noch einmal.",
+                    "error": _(
+                        "Dein Pro-Abo ließ sich gerade nicht kündigen, deshalb ist "
+                        "das Konto noch da. Bitte versuch es später noch einmal."
+                    ),
                     "code": "subscription_cancel_failed",
                 },
                 status=status.HTTP_502_BAD_GATEWAY,

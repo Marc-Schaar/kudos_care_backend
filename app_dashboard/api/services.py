@@ -1,6 +1,7 @@
 import logging
 import statistics
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from datetime import date as dt_date
@@ -22,6 +23,7 @@ from app_auth.models import Profile, StravaConnection
 from app_maintenance.api.tasks import recompute_weather_wear_for_bike
 from app_maintenance.models import Bike
 from app_radcomputer.models import RadcomputerSettings
+from core.region import answer_language, distance, rain, speed, temperature
 
 from ..models import (
     IndoorMount,
@@ -543,14 +545,16 @@ def build_ride_summary_prompt(ride: Ride) -> tuple[str, str]:
     weather = ride.weather_data or {}
     distance_km = round(ride.distance / 1000, 1) if ride.distance else None
     duration_min = round(ride.elapsed_time / 60) if ride.elapsed_time else None
-    rain = ride_precipitation(weather, ride.start_date, ride.elapsed_time)
-    precipitation = round(rain, 1) if rain is not None else None
+    precipitation = ride_precipitation(weather, ride.start_date, ride.elapsed_time)
+
+    def written(value: float | None, unit: Callable[[float], str]) -> str:
+        return "unbekannt" if value is None else unit(value)
 
     system_prompt = (
         "Du bist ein Assistent für eine Fahrrad-Wartungs-App mit Strava-Integration. Du "
         "bekommst bereits fertig berechnete Kennzahlen zu einer einzelnen Fahrt (Distanz, "
         "Dauer, Wetter, Gegenwind). Fasse die Fahrt in 2-3 kurzen, allgemeinverständlichen "
-        "Sätzen auf Deutsch zusammen, wie ein kurzer Rückblick. Nutze ausschließlich die "
+        f"Sätzen auf {answer_language()} zusammen, wie ein kurzer Rückblick. Nutze ausschließlich die "
         "gegebenen Zahlen — führe KEINE eigenen Berechnungen durch und erfinde KEINE "
         "zusätzlichen Werte oder Statistiken. Fehlende Werte einfach weglassen, nicht "
         "erwähnen. Halte den Ton sachlich, aber freundlich. Antworte nur mit dem Text, "
@@ -560,12 +564,15 @@ def build_ride_summary_prompt(ride: Ride) -> tuple[str, str]:
         f"Name der Fahrt: {ride.name}\n"
         f"Fahrrad: {ride.bike.name if ride.bike else 'unbekannt'}\n"
         f"Datum: {ride.start_date}\n"
-        f"Distanz: {distance_km} km\n"
+        f"Distanz: {written(distance_km, lambda km: distance(km, 1))}\n"
         f"Dauer: {duration_min} Minuten\n"
-        f"Durchschnittstemperatur: {_mean(weather.get('temperature_2m'))} °C\n"
-        f"Durchschnittlicher Niederschlag: {precipitation} mm/h\n"
-        f"Durchschnittliche Windgeschwindigkeit: {_mean(weather.get('wind_speed_10m'))} km/h\n"
-        f"Durchschnittlicher Gegenwind: {weather.get('avg_headwind')} km/h\n"
+        "Durchschnittstemperatur: "
+        f"{written(_mean(weather.get('temperature_2m')), temperature)}\n"
+        "Durchschnittlicher Niederschlag pro Stunde: "
+        f"{written(precipitation, rain)}\n"
+        "Durchschnittliche Windgeschwindigkeit: "
+        f"{written(_mean(weather.get('wind_speed_10m')), speed)}\n"
+        f"Durchschnittlicher Gegenwind: {written(weather.get('avg_headwind'), speed)}\n"
     )
     return system_prompt, user_prompt
 

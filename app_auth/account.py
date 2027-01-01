@@ -31,6 +31,9 @@ from django.contrib.auth.password_validation import validate_password
 from django.core import signing
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+from django.utils.translation import gettext as _
+
+from core.region import current_language
 
 from .models import Profile
 
@@ -194,7 +197,9 @@ def _pending_profile(email: str, *, weather_consent: bool) -> Profile:
     user.set_unusable_password()
     user.save(update_fields=["password"])
     return Profile.objects.create(
-        user=user, weather_consent_at=timezone.now() if weather_consent else None
+        user=user,
+        language=current_language(),
+        weather_consent_at=timezone.now() if weather_consent else None,
     )
 
 
@@ -259,7 +264,7 @@ def set_password(user, new_password: str, current_password: str, session) -> Non
     if user.has_usable_password() and not recently_logged_in_by_email(session):
         if not current_password or not user.check_password(current_password):
             raise PasswordRejected(
-                ["Das bisherige Passwort stimmt nicht."], "current_password_wrong"
+                [_("Das bisherige Passwort stimmt nicht.")], "current_password_wrong"
             )
     try:
         validate_password(new_password, user)

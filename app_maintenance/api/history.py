@@ -236,7 +236,7 @@ def bike_history(bike: Bike) -> list[HistoryEvent]:
             _event(
                 log.done_at,
                 "done",
-                log.interval.label,
+                log.interval.display_label,
                 assembly.display_name if assembly else "",
                 assembly.id if assembly else None,
                 note=log.note,

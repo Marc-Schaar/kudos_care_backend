@@ -9,6 +9,7 @@ ohne dass bestehenden Nutzern etwas wegfällt.
 from __future__ import annotations
 
 from django.conf import settings
+from django.utils.translation import gettext_lazy
 from rest_framework import status
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
@@ -19,7 +20,7 @@ from app_auth.profiles import profile_or_none
 from .models import Entitlement
 
 PRO_REQUIRED_CODE = "pro_required"
-PRO_REQUIRED_MESSAGE = "Das gehört zu Kudos Pro."
+PRO_REQUIRED_MESSAGE = gettext_lazy("Das gehört zu Kudos Pro.")
 
 
 def billing_enforced() -> bool:

@@ -20,7 +20,10 @@ from dataclasses import dataclass, field
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
+from django.utils.translation import gettext as _
 from rest_framework.exceptions import ValidationError
+
+from core.region import full_date
 
 from ..models import (
     AssemblyStatus,
@@ -51,7 +54,7 @@ def _reject(message: str, code: str) -> None:
 
 def _moment(on: datetime.date | None) -> datetime.datetime:
     if on is not None and on > ride_clock_now().date():
-        _reject("Das Datum darf nicht in der Zukunft liegen.", "future_date")
+        _reject(_("Das Datum darf nicht in der Zukunft liegen."), "future_date")
     return moment_for(on)
 
 
@@ -96,8 +99,10 @@ def _mounted_in(slot: ComponentSlot, exclude: Component | None = None):
 def _reject_if_retired_slot(slot: ComponentSlot) -> None:
     if slot.assembly is not None and slot.assembly.is_retired:
         _reject(
-            f"'{slot.assembly.display_name}' ist ausgemustert. Ziehe das Teil zuerst "
-            "auf eine andere Baugruppe um.",
+            _(
+                "'{assembly}' ist ausgemustert. Ziehe das Teil zuerst auf eine "
+                "andere Baugruppe um."
+            ).format(assembly=slot.assembly.display_name),
             "assembly_retired",
         )
 
@@ -110,14 +115,21 @@ def _take_off(component: Component, at: datetime.datetime, status: str) -> None:
     """
     if component.installed_at is not None and at.date() < component.installed_at:
         _reject(
-            f"'{component.label}' ist erst seit "
-            f"{component.installed_at:%d.%m.%Y} am Rad. Das Datum muss danach liegen.",
+            _(
+                "'{component}' ist erst seit {installed_at} am Rad. Das Datum muss "
+                "danach liegen."
+            ).format(
+                component=component.label,
+                installed_at=full_date(component.installed_at),
+            ),
             "date_before_mount",
         )
     if component.periods.filter(ended_at__gt=at).exists():
         _reject(
-            f"'{component.label}' war nach diesem Datum noch im Einsatz. Das Datum "
-            "muss nach dem letzten Einsatz liegen.",
+            _(
+                "'{component}' war nach diesem Datum noch im Einsatz. Das Datum "
+                "muss nach dem letzten Einsatz liegen."
+            ).format(component=component.label),
             "date_before_mount",
         )
     open_period = component.periods.filter(ended_at__isnull=True).first()
@@ -158,8 +170,10 @@ def _put_on(component: Component, at: datetime.datetime) -> None:
     )
     if last_end is not None and at < last_end:
         _reject(
-            f"'{component.label}' war bis {last_end:%d.%m.%Y} noch anderweitig im "
-            "Einsatz. Das Datum muss danach liegen.",
+            _(
+                "'{component}' war bis {last_end} noch anderweitig im Einsatz. Das "
+                "Datum muss danach liegen."
+            ).format(component=component.label, last_end=full_date(last_end)),
             "date_before_mount",
         )
 
@@ -204,7 +218,10 @@ def mount_component(component: Component, on: datetime.date | None = None) -> No
 def unmount_component(component: Component, on: datetime.date | None = None) -> None:
     """Abnehmen, aber behalten — das Teil liegt ab jetzt als Ersatz im Regal."""
     if not component.is_mounted:
-        _reject(f"'{component.label}' ist nicht montiert.", "not_mounted")
+        _reject(
+            _("'{component}' ist nicht montiert.").format(component=component.label),
+            "not_mounted",
+        )
     at = _moment(on)
     with transaction.atomic():
         _take_off(component, at, ComponentStatus.SPARE)
@@ -250,8 +267,10 @@ def move_component(
         or target.template_id != component.slot.template_id
     ):
         _reject(
-            "Das Teil passt nicht auf diesen Platz. Umziehen geht nur auf einen Platz "
-            "gleicher Art am selben Rad.",
+            _(
+                "Das Teil passt nicht auf diesen Platz. Umziehen geht nur auf einen Platz "
+                "gleicher Art am selben Rad."
+            ),
             "slot_mismatch",
         )
     _reject_if_retired_slot(target)
@@ -309,7 +328,7 @@ def undo_replace(
     Kopplungen hat das Ausmustern gelöst, deshalb nennt der Aufrufer sie.
     """
     if old.slot_id != new.slot_id or not new.is_mounted or old.is_mounted:
-        _reject("Das lässt sich nicht mehr zurücknehmen.", "not_replaced")
+        _reject(_("Das lässt sich nicht mehr zurücknehmen."), "not_replaced")
     first = new.periods.order_by("started_at").first()
     with transaction.atomic():
         new.delete()
@@ -336,7 +355,7 @@ def set_installed_on(component: Component, day: datetime.date) -> None:
     """
     if day > ride_clock_now().date():
         _reject(
-            "Das Einbaudatum darf nicht in der Zukunft liegen.",
+            _("Das Einbaudatum darf nicht in der Zukunft liegen."),
             "future_date",
         )
     start = start_of_day(day)
@@ -407,8 +426,12 @@ def _make_room(component: Component, start: datetime.datetime) -> list[Component
         if period.started_at >= start:
             if not other.periods.filter(started_at__lt=start).exists():
                 _reject(
-                    f"'{other.label}' war ab {period.started_at:%d.%m.%Y} an diesem "
-                    "Platz. Das Einbaudatum muss danach liegen.",
+                    _(
+                        "'{component}' war ab {started_at} an diesem Platz. Das "
+                        "Einbaudatum muss danach liegen."
+                    ).format(
+                        component=other.label, started_at=full_date(period.started_at)
+                    ),
                     "date_before_mount",
                 )
             period.delete()
@@ -595,15 +618,19 @@ def _check_switch_moment(plan: ActivationPlan, at: datetime.datetime) -> None:
         ).exists() or (current is not None and at < current.started_at)
         if started_too_late:
             _reject(
-                f"'{outgoing.display_name}' ist erst danach aufgezogen worden. Das "
-                "Datum muss danach liegen.",
+                _(
+                    "'{outgoing}' ist erst danach aufgezogen worden. Das Datum muss "
+                    "danach liegen."
+                ).format(outgoing=outgoing.display_name),
                 "date_before_mount",
             )
     for incoming in plan.activate:
         if incoming.periods.filter(ended_at__gt=at).exists():
             _reject(
-                f"'{incoming.display_name}' war nach diesem Datum noch am Rad. Das "
-                "Datum muss danach liegen.",
+                _(
+                    "'{incoming}' war nach diesem Datum noch am Rad. Das Datum muss "
+                    "danach liegen."
+                ).format(incoming=incoming.display_name),
                 "date_before_mount",
             )
 
@@ -622,16 +649,20 @@ def activate_assembly(
     """
     if assembly.is_retired:
         _reject(
-            f"'{assembly.display_name}' ist ausgemustert und kann nicht aufgezogen "
-            "werden. Stelle es zuerst wieder her.",
+            _(
+                "'{assembly}' ist ausgemustert und kann nicht aufgezogen werden. "
+                "Stelle es zuerst wieder her."
+            ).format(assembly=assembly.display_name),
             "retired",
         )
     if assembly.group.kind == GroupKind.AREA:
         sibling = active_sibling(assembly.bike, assembly.group)
         if sibling is not None and sibling.pk != assembly.pk:
             _reject(
-                f"'{assembly.group.name}' ist ein Bereich, keine Baugruppe: dort "
-                "werden die Teile einzeln getauscht.",
+                _(
+                    "'{group}' ist ein Bereich, keine Baugruppe: dort werden die Teile "
+                    "einzeln getauscht."
+                ).format(group=assembly.group.label),
                 "not_an_assembly",
             )
 
@@ -717,7 +748,9 @@ def _restore_one(assembly: BikeAssembly) -> None:
         .exists()
     ):
         _reject(
-            f"Für '{group.name}' gibt es an diesem Rad bereits einen Eintrag.",
+            _("Für '{group}' gibt es an diesem Rad bereits einen Eintrag.").format(
+                group=group.label
+            ),
             "area_exists",
         )
 
@@ -783,13 +816,15 @@ def set_links(
         .select_related("group")
     )
     if len(assemblies) != len(set(assembly_ids)):
-        _reject("Diese Baugruppe lässt sich nicht koppeln.", "link_invalid")
+        _reject(_("Diese Baugruppe lässt sich nicht koppeln."), "link_invalid")
 
     groups = {assembly.group_id}
     for other in assemblies:
         if other.group_id in groups:
             _reject(
-                "Zwei Laufräder derselben Seite können nicht gleichzeitig am Rad sein.",
+                _(
+                    "Zwei Laufräder derselben Seite können nicht gleichzeitig am Rad sein."
+                ),
                 "link_invalid",
             )
         groups.add(other.group_id)
@@ -800,7 +835,7 @@ def set_links(
         .select_related("slot__assembly__group", "slot__template")
     )
     if len(components) != len(set(component_ids)):
-        _reject("Dieses Teil lässt sich nicht koppeln.", "link_invalid")
+        _reject(_("Dieses Teil lässt sich nicht koppeln."), "link_invalid")
 
     slots: set[int] = set()
     for component in components:
@@ -809,13 +844,16 @@ def set_links(
             owner.pk == assembly.pk or owner.group.kind == GroupKind.ASSEMBLY
         ):
             _reject(
-                f"'{component.label}' sitzt auf einem Laufrad und wechselt schon mit "
-                "ihm.",
+                _(
+                    "'{component}' sitzt auf einem Laufrad und wechselt schon mit ihm."
+                ).format(component=component.label),
                 "link_invalid",
             )
         if component.slot_id in slots:
             _reject(
-                f"Für '{component.slot.display_name}' kann nur ein Teil mitwechseln.",
+                _("Für '{slot}' kann nur ein Teil mitwechseln.").format(
+                    slot=component.slot.display_name
+                ),
                 "link_invalid",
             )
         slots.add(component.slot_id)
@@ -827,7 +865,9 @@ def set_links(
         linked_groups = [member.group_id for member in _linked_closure(assembly)]
         if len(linked_groups) != len(set(linked_groups)):
             _reject(
-                "Zwei Laufräder derselben Seite können nicht gleichzeitig am Rad sein.",
+                _(
+                    "Zwei Laufräder derselben Seite können nicht gleichzeitig am Rad sein."
+                ),
                 "link_invalid",
             )
 
@@ -846,7 +886,7 @@ def log_interval_done(
     Intervall rückwärts, das längst neuer erledigt wurde.
     """
     if done_on is not None and done_on > ride_clock_now().date():
-        _reject("Das Datum darf nicht in der Zukunft liegen.", "future_date")
+        _reject(_("Das Datum darf nicht in der Zukunft liegen."), "future_date")
     day = done_on or ride_clock_now().date()
 
     with transaction.atomic():
@@ -878,7 +918,7 @@ def undo_interval_log(interval: MaintenanceInterval) -> None:
     """Aus Versehen auf "Erledigt" getippt: stellt den Stand davor exakt wieder her."""
     log = interval.logs.order_by("-id").first()
     if log is None:
-        _reject("Es gibt keinen Eintrag zum Zurücknehmen.", "no_log")
+        _reject(_("Es gibt keinen Eintrag zum Zurücknehmen."), "no_log")
     assert log is not None
 
     with transaction.atomic():

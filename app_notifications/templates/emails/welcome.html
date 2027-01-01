@@ -1,12 +1,15 @@
 {% extends "emails/base_email.html" %}
+{% load i18n %}
 
-{% block title %}Willkommen bei Kudos Care{% endblock %}
+{% block title %}{% translate "Willkommen bei Kudos Care" %}{% endblock %}
 
 {% block content %}
-<h1>Willkommen bei Kudos Care</h1>
+<h1>{% translate "Willkommen bei Kudos Care" %}</h1>
 <p class="lede">
-  Kudos Care zählt mit, was deine Fahrten an Kette, Reifen und Bremsen verbrauchen,
-  und schreibt dir, bevor etwas fällig wird.
+  {% blocktranslate trimmed %}
+    Kudos Care zählt mit, was deine Fahrten an Kette, Reifen und Bremsen verbrauchen,
+    und schreibt dir, bevor etwas fällig wird.
+  {% endblocktranslate %}
 </p>
 
 {% comment %} Eine echte Reihenfolge, daher nummeriert. Schritt 1 ist mit der Anmeldung erledigt. {% endcomment %}
@@ -15,14 +18,16 @@
     <td class="line-cell" width="40" valign="top"><span class="remaining status-ok">&#10003;</span></td>
     <td class="line-cell">
       {% if strava_connected %}
-      <span class="line-name">Mit Strava verbunden</span><br>
-      <span class="hint">Deine Fahrten kommen von dort. Das ist mit der Anmeldung erledigt.</span>
+      <span class="line-name">{% translate "Mit Strava verbunden" %}</span><br>
+      <span class="hint">{% translate "Deine Fahrten kommen von dort. Das ist mit der Anmeldung erledigt." %}</span>
       {% else %}
-      <span class="line-name">Konto angelegt</span><br>
+      <span class="line-name">{% translate "Konto angelegt" %}</span><br>
       <span class="hint">
-        Fahrten zeichnest du mit dem Radcomputer in der App auf, lädst sie als Datei hoch
-        (GPX, FIT, TCX) oder trägst sie von Hand ein. Strava kannst du jederzeit dazu
-        verbinden.
+        {% blocktranslate trimmed %}
+          Fahrten zeichnest du mit dem Radcomputer in der App auf, lädst sie als Datei hoch
+          (GPX, FIT, TCX) oder trägst sie von Hand ein. Strava kannst du jederzeit dazu
+          verbinden.
+        {% endblocktranslate %}
       </span>
       {% endif %}
     </td>
@@ -30,27 +35,30 @@
   <tr class="line">
     <td class="line-cell" width="40" valign="top"><span class="remaining">2</span></td>
     <td class="line-cell">
-      <span class="line-name">Rad anlegen</span><br>
+      <span class="line-name">{% translate "Rad anlegen" %}</span><br>
       <span class="hint">
-        Nenn Hersteller und Modell, dann schlägt Kudo die verbauten Teile vor. Du
-        korrigierst nur, was bei dir anders ist.
+        {% blocktranslate trimmed %}
+          Nenn Hersteller und Modell, dann schlägt Kudo die verbauten Teile vor. Du
+          korrigierst nur, was bei dir anders ist.
+        {% endblocktranslate %}
       </span>
     </td>
   </tr>
   <tr class="line">
     <td class="line-cell" width="40" valign="top"><span class="remaining">3</span></td>
     <td class="line-cell">
-      <span class="line-name">Fahren</span><br>
+      <span class="line-name">{% translate "Fahren" %}</span><br>
       <span class="hint">
-        Jedes Teil zählt Kilometer und Tage seit dem Einbau. Wenn du „Wetter für neue
-        Fahrten“ einschaltest, zählt auch der Regen mit: Eine nasse Fahrt kostet Kette und
-        Bremsbeläge mehr als dieselbe Strecke im Trockenen.
+        {% blocktranslate trimmed %}
+          Jedes Teil zählt Kilometer und Tage seit dem Einbau. Wenn du „Wetter einrechnen“ einschaltest, zählt auch der Regen mit: Eine nasse Fahrt kostet Kette und
+          Bremsbeläge mehr als dieselbe Strecke im Trockenen.
+        {% endblocktranslate %}
       </span>
     </td>
   </tr>
 </table>
 
 <table role="presentation" class="actions" cellpadding="0" cellspacing="0">
-  <tr><td class="cta-cell" bgcolor="#c8f060"><a class="cta" href="{{ frontend_url }}/app/maintenance">Rad anlegen</a></td></tr>
+  <tr><td class="cta-cell" bgcolor="#c8f060"><a class="cta" href="{{ frontend_url }}/app/maintenance">{% translate "Rad anlegen" %}</a></td></tr>
 </table>
 {% endblock %}

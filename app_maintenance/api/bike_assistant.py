@@ -22,13 +22,16 @@ ein `confidence`-Feld, das die UI als "bitte pruefen" ausweisen kann.
 import logging
 
 from django.db.models import Prefetch
+from django.utils.translation import gettext as _
 
+from app_maintenance.catalog import catalog_label
 from app_maintenance.models import (
     BrakeType,
     ComponentGroup,
     ComponentTemplate,
     MaintenanceKind,
 )
+from core.region import answer_language
 
 from .ai_providers import get_ai_provider
 
@@ -68,12 +71,16 @@ def suggest_models(
         "Jahr nicht gab oder das ein anderer Fahrradtyp ist, gehoert nicht in die "
         "Liste.\n"
         "4. 'spec' ist die Serienausstattung in Stichworten: Schaltgruppe, Bremsart, "
-        "gegebenenfalls Federung (max. 12 Woerter, deutsch). Genau daraus leitet der "
+        "gegebenenfalls Federung (max. 12 Woerter, auf "
+        + answer_language()
+        + "). Genau daraus leitet der "
         "naechste Schritt die Verschleissteile ab, also nur hineinschreiben, was du "
         "belegen kannst — sonst leer lassen.\n"
         "5. 'confidence': 'high' = Modellreihe und Ausstattung belegt, 'medium' = "
         "Modellreihe sicher, Ausstattung ungenau, 'low' = unsicher.\n"
-        "6. 'note' ist eine sehr kurze deutsche Einordnung (max. 8 Woerter), z.B. die "
+        "6. 'note' ist eine sehr kurze Einordnung auf "
+        + answer_language()
+        + " (max. 8 Woerter), z.B. die "
         "Positionierung im Sortiment.\n"
         "7. Kennst du den Hersteller nicht, gib eine leere Liste zurueck statt zu "
         "raten.\n\n"
@@ -297,13 +304,25 @@ def _apply_spec_consistency(groups: list[dict], spec: dict) -> list[dict]:
             if _contradicts_spec(row.get("template_name", ""), spec):
                 row["include"] = False
                 row["note"] = (
-                    row["note"] or "Passt nicht zur ermittelten Ausstattung."
+                    row["note"] or _("Passt nicht zur ermittelten Ausstattung.")
                 )[:120]
                 logger.info(
                     "Kudo: %s abgewaehlt, widerspricht der Ausstattung %r.",
                     row.get("template_name"),
                     spec,
                 )
+    return groups
+
+
+def _localized(groups: list[dict]) -> list[dict]:
+    """
+    Katalognamen in der Sprache der Anfrage. Erst ganz am Ende: `_contradicts_spec()`
+    prüft die deutschen Namen aus der Datenbank.
+    """
+    for group in groups:
+        group["group_name"] = catalog_label(group["group_name"])
+        for row in group["parts"] + group["intervals"]:
+            row["template_name"] = catalog_label(row["template_name"])
     return groups
 
 
@@ -367,7 +386,7 @@ def suggest_setup(
         "wenn dieses konkrete Teil deutlich vom Katalog-Standard abweicht. Sonst Feld "
         "weglassen — der Standardwert ist gepflegt und besser als eine Schaetzung.\n"
         "7. 'note' nur fuellen, wenn es eine echte Einschraenkung zu sagen gibt "
-        "(max. 100 Zeichen, deutsch). Sonst leerer String.\n"
+        f"(max. 100 Zeichen, auf {answer_language()}). Sonst leerer String.\n"
         "8. Gib fuer JEDE Baugruppe des Katalogs einen Eintrag zurueck, auch wenn darin "
         "alle Teile include false haetten — der Nutzer laeuft im Stepper jede Baugruppe "
         "durch.\n"
@@ -423,7 +442,7 @@ def suggest_setup(
         # Modellwissen kam — damit die UI keine Recherche behaupten kann, die
         # nicht stattgefunden hat (siehe settings.AI_GROUNDING_ENABLED).
         "researched": provider.last_call_was_researched,
-        "groups": _apply_spec_consistency(suggested, reported_spec),
+        "groups": _localized(_apply_spec_consistency(suggested, reported_spec)),
     }
 
 

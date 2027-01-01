@@ -1,5 +1,6 @@
 """
-Rendert alle E-Mail-Templates mit Beispieldaten in HTML-Dateien.
+Rendert alle E-Mail-Templates mit Beispieldaten in HTML-Dateien, auf Wunsch in einer
+anderen Sprache und mit anderen Einheiten (`--language en --units us`).
 
 Damit laesst sich das Mail-Design im Browser pruefen, ohne echte Mails zu verschicken
 oder erst passende Warn-Zustaende in der DB herzustellen. Beruehrt weder DB noch
@@ -14,7 +15,10 @@ from types import SimpleNamespace
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.template.loader import render_to_string
+from django.utils import translation
+from django.utils.translation import gettext as _
 
+from app_maintenance.catalog import catalog_label
 from app_notifications.presentation import (
     group_predictions,
     group_warnings,
@@ -23,17 +27,26 @@ from app_notifications.presentation import (
     warning_subject,
 )
 from app_notifications.services import html_to_plaintext
+from core.region import Units, measured_in
 
 DEFAULT_OUTPUT_DIR = "email_previews"
 
 
-def _part(label: str, warn_km=None, warn_days=None, weather_km=None) -> SimpleNamespace:
-    return SimpleNamespace(
-        label=label,
-        effective_warn_km=warn_km,
-        effective_warn_days=warn_days,
-        weather_wear_km=weather_km,
-    )
+def _part(label: str) -> SimpleNamespace:
+    return SimpleNamespace(label=label)
+
+
+def _wear(used: float, limit: float, unit: str, status: str, weather=False) -> dict:
+    return {
+        "warn_status_overall": status,
+        "wear_basis": {
+            "used": used,
+            "limit": limit,
+            "unit": unit,
+            "weather": weather,
+            "since_check": False,
+        },
+    }
 
 
 def _sample_context() -> dict:
@@ -50,29 +63,25 @@ def _sample_context() -> dict:
     warnings = [
         {
             "bike": gravel,
-            "slot": SimpleNamespace(display_name="Bremsbeläge vorne"),
-            "component": _part("SwissStop Exotherm2", warn_km=2000, weather_km=1712),
-            "wear": {"wear_km": 1650.0, "wear_days": 95, "warn_status_overall": "warn"},
+            "slot": SimpleNamespace(
+                display_name=catalog_label("Bremsbeläge Scheibe vorne")
+            ),
+            "component": _part("SwissStop Exotherm2"),
+            "wear": _wear(1712, 2000, "km", "warn", weather=True),
         },
         {
             "bike": gravel,
-            "slot": SimpleNamespace(display_name="Kette"),
-            "component": _part("Shimano CN-M8100", warn_km=3000, weather_km=3312),
-            "wear": {
-                "wear_km": 2980.4,
-                "wear_days": 180,
-                "warn_status_overall": "critical",
-            },
+            "slot": SimpleNamespace(display_name=catalog_label("Kette")),
+            "component": _part("Shimano CN-M8100"),
+            "wear": _wear(3312, 3000, "km", "critical", weather=True),
         },
         {
             "bike": road,
-            "slot": SimpleNamespace(display_name="Tubeless-Dichtmilch hinten"),
-            "component": _part("", warn_days=120),
-            "wear": {
-                "wear_km": 1063.0,
-                "wear_days": 143,
-                "warn_status_overall": "critical",
-            },
+            "slot": SimpleNamespace(
+                display_name=catalog_label("Tubeless Dichtmilch hinten")
+            ),
+            "component": _part(""),
+            "wear": _wear(143, 120, "days", "critical"),
         },
     ]
 
@@ -83,31 +92,30 @@ def _sample_context() -> dict:
             "predicted_date": predicted,
             "predicted_km": 54.6,
             "weather": {
-                "condition": "Regen",
+                "condition": _("Regen"),
                 "temp_min": 4.2,
                 "temp_max": 9.6,
                 "precipitation_mm": 3.4,
                 "precipitation_probability": 70,
                 "wind_kmh": 24.0,
                 "gusts_kmh": 46.0,
-                "wind_from": "West",
+                "wind_from": _("West"),
                 "wear": {
                     "driver": "rain",
-                    "text": "Bei Nässe verschleißt der Antrieb etwa 45 % schneller."
-                    " Die Kette danach reinigen und ölen.",
+                    "text": _("{when} {wears} etwa {pct} % schneller.").format(
+                        when=_("Bei Nässe"), wears=_("verschleißt der Antrieb"), pct=45
+                    )
+                    + " "
+                    + _("Die Kette danach reinigen und ölen."),
                 },
             },
             "components": [
                 {
-                    "slot": SimpleNamespace(display_name="Reifen hinten"),
-                    "component": _part(
-                        "Schwalbe G-One RS", warn_km=4000, warn_days=730
+                    "slot": SimpleNamespace(
+                        display_name=catalog_label("Reifen hinten")
                     ),
-                    "wear": {
-                        "wear_km": 1200.0,
-                        "wear_days": 734,
-                        "warn_status_overall": "critical",
-                    },
+                    "component": _part("Schwalbe G-One RS"),
+                    "wear": _wear(734, 730, "days", "critical"),
                 }
             ],
         }
@@ -116,9 +124,9 @@ def _sample_context() -> dict:
     warning_groups = group_warnings(warnings)
     prediction_groups = group_predictions(predictions)
     return {
-        "welcome.html": ("Willkommen bei Kudos Care", {"strava_connected": False}),
+        "welcome.html": (_("Willkommen bei Kudos Care"), {"strava_connected": False}),
         "verify_email.html": (
-            "Konto bei Kudos Care anlegen",
+            _("Konto bei Kudos Care anlegen"),
             {
                 "new_account": True,
                 "link_url": "https://example.com/login/link?token=x",
@@ -126,11 +134,11 @@ def _sample_context() -> dict:
             },
         ),
         "strava_disconnected.html": (
-            "Strava ist von Kudos Care getrennt",
+            _("Strava ist von Kudos Care getrennt"),
             {"deleted_rides": 214, "kept_rides": 3},
         ),
         "login_link.html": (
-            "Dein Anmeldelink für Kudos Care",
+            _("Dein Anmeldelink für Kudos Care"),
             {
                 "reset": False,
                 "link_url": "https://example.com/login/link?token=x",
@@ -178,7 +186,27 @@ class Command(BaseCommand):
             ),
         )
 
+        parser.add_argument(
+            "--language",
+            default=settings.LANGUAGE_CODE,
+            choices=[code for code, _name in settings.LANGUAGES],
+            help="Sprache der Mails.",
+        )
+        parser.add_argument(
+            "--units",
+            default=Units.METRIC,
+            choices=Units.values,
+            help="Einheiten der Mails.",
+        )
+
     def handle(self, *args, **options):
+        with (
+            translation.override(options["language"]),
+            measured_in(options["units"]),
+        ):
+            self._write(options)
+
+    def _write(self, options: dict) -> None:
         out_dir = Path(options["out"])
         out_dir.mkdir(parents=True, exist_ok=True)
 
