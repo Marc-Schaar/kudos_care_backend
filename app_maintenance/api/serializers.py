@@ -1,8 +1,10 @@
 from datetime import date
 from typing import cast
 
+from django.utils.translation import gettext as _
 from rest_framework import serializers
 
+from app_maintenance.catalog import catalog_label, stored_name
 from app_maintenance.models import (
     Bike,
     BikeAssembly,
@@ -119,6 +121,9 @@ def compute_wear(
     Auf der Wetter-Achse nennt `tacho` die gefahrenen km desselben Zeitraums, `used` minus
     `tacho` ist also der Wetteraufschlag; auf den anderen Achsen ist es None.
 
+    `km_gap`: das Teil kam ohne km vom Vorbesitzer. Bis zur ersten eigenen Prüfung ist der
+    Status dann `unknown` statt grün, sofern nicht schon die Tage-Achse warnt.
+
     `as_of` erlaubt eine Projektion auf ein zukünftiges Datum (siehe
     app_notifications — "voraussichtlich unsafe bei nächster Fahrt"), Default (None)
     = heute. Es verschiebt nur die Tage-Achse. Die km bis dahin kommen getrennt über
@@ -172,6 +177,14 @@ def compute_wear(
         threshold_km = warn_km
         threshold_days = warn_days
 
+    # Ohne die km des Vorbesitzers (`Component.km_gap_at`) wäre „0 km gefahren" geraten.
+    # Ein als verschlissen gemeldetes Teil bleibt trotzdem fällig, das ist gemessen.
+    km_unknown = component.km_unknown_since(latest_check) and not (
+        latest_check is not None and latest_check.is_worn_out
+    )
+    if km_unknown:
+        km_for_status = None
+
     def axis_status(
         value: float | None, threshold: float | None
     ) -> tuple[str, float | None]:
@@ -195,7 +208,7 @@ def compute_wear(
     # "Freigeben" weiter als überfällig.
     weather_km_for_status = None
     weather_wear_km = None
-    if component.weather_wear_km is not None:
+    if component.weather_wear_km is not None and not km_unknown:
         weather_wear_km = component.weather_wear_km + extra_km
         baseline = latest_check.checked_at_weather_wear_km if latest_check else None
         weather_km_for_status = weather_wear_km - (baseline or 0.0)
@@ -212,7 +225,11 @@ def compute_wear(
             "used": round(used, 1) if used is not None else None,
             "limit": limit,
             "weather": weather,
-            "tacho": round(km_for_status, 1) if weather else None,
+            "tacho": (
+                round(km_for_status, 1)
+                if weather and km_for_status is not None
+                else None
+            ),
             "since_check": since_check,
         }
 
@@ -224,8 +241,14 @@ def compute_wear(
         ]
     )
 
+    overall = worst_of([status_km, status_days, status_weather])
+    if km_unknown and threshold_km and overall == WarnLevel.OK:
+        overall = WarnLevel.UNKNOWN
+
     return {
         "wear_km": wear_km,
+        # Die Gesamt-km sind auch nach einer Prüfung nur die seit der Übernahme.
+        "km_gap": component.km_gap_at is not None,
         "wear_days": wear_days,
         "weather_wear_km": weather_wear_km,
         "wear_ratio": round(max(ratios), 3) if ratios else None,
@@ -234,7 +257,7 @@ def compute_wear(
         "warn_status_days": status_days,
         "warn_status_weather_km": status_weather,
         # Gesamt-Status = schlechtester Einzelwert
-        "warn_status_overall": worst_of([status_km, status_days, status_weather]),
+        "warn_status_overall": overall,
     }
 
 
@@ -262,7 +285,7 @@ class ComponentTemplateSerializer(serializers.ModelSerializer[ComponentTemplate]
         source="get_category_display", read_only=True
     )
     group_name = serializers.CharField(
-        source="group.name", read_only=True, default=None
+        source="group.label", read_only=True, default=None
     )
 
     class Meta:
@@ -298,6 +321,13 @@ class ComponentTemplateSerializer(serializers.ModelSerializer[ComponentTemplate]
             "measure_kind",
             "wears_indoor",
         ]
+
+    def to_representation(self, instance: ComponentTemplate) -> dict:
+        data = super().to_representation(instance)
+        data["name"] = instance.label
+        if instance.owner_id is None:
+            data["notes"] = catalog_label(instance.notes)
+        return data
 
 
 class ComponentCheckSerializer(serializers.ModelSerializer[ComponentCheck]):
@@ -349,6 +379,7 @@ class ComponentSerializer(serializers.ModelSerializer[Component]):
     effective_warn_days = serializers.IntegerField(read_only=True)
     condition_pct = serializers.SerializerMethodField()
     wear_km = serializers.SerializerMethodField()
+    km_gap = serializers.SerializerMethodField()
     wear_days = serializers.SerializerMethodField()
     wear_ratio = serializers.SerializerMethodField()
     wear_basis = serializers.SerializerMethodField()
@@ -380,6 +411,7 @@ class ComponentSerializer(serializers.ModelSerializer[Component]):
             "created_at",
             "updated_at",
             "wear_km",
+            "km_gap",
             "wear_days",
             "wear_ratio",
             "wear_basis",
@@ -408,7 +440,7 @@ class ComponentSerializer(serializers.ModelSerializer[Component]):
     def validate_installed_at(self, value):
         if value is not None and value > ride_clock_now().date():
             raise serializers.ValidationError(
-                "Das Einbaudatum darf nicht in der Zukunft liegen."
+                _("Das Einbaudatum darf nicht in der Zukunft liegen.")
             )
         return value
 
@@ -445,6 +477,9 @@ class ComponentSerializer(serializers.ModelSerializer[Component]):
 
     def get_wear_km(self, obj):
         return self._get_wear(obj)["wear_km"]
+
+    def get_km_gap(self, obj) -> bool:
+        return self._get_wear(obj)["km_gap"]
 
     def get_wear_days(self, obj):
         return self._get_wear(obj)["wear_days"]
@@ -542,7 +577,9 @@ class ComponentCheckCreateSerializer(serializers.Serializer):
         ):
             raise serializers.ValidationError(
                 {
-                    "condition_pct": "Für diesen Komponententyp ist keine Zustandsschätzung möglich."
+                    "condition_pct": _(
+                        "Für diesen Komponententyp ist keine Zustandsschätzung möglich."
+                    )
                 }
             )
         return attrs
@@ -562,9 +599,14 @@ class ComponentCheckCreateSerializer(serializers.Serializer):
         if value is None or (
             kind == MeasureKind.CHAIN_WEAR and value not in CHAIN_READINGS
         ):
-            raise serializers.ValidationError({"measure_value": "Ungültiger Messwert."})
+            raise serializers.ValidationError(
+                {"measure_value": _("Ungültiger Messwert.")}
+            )
         attrs["condition_pct"] = condition_from_measure(
-            kind, value, self.context.get("shown_wear_pct")
+            kind,
+            value,
+            self.context.get("shown_wear_pct"),
+            history_unknown=self.context["component"].km_gap_at is not None,
         )
 
 
@@ -782,6 +824,7 @@ class MaintenanceIntervalSerializer(serializers.ModelSerializer[MaintenanceInter
 
     status = serializers.SerializerMethodField()
     km_since = serializers.SerializerMethodField()
+    km_gap = serializers.BooleanField(source="km_is_unknown", read_only=True)
     days_since = serializers.SerializerMethodField()
     usage_ratio = serializers.SerializerMethodField()
     last_log = serializers.SerializerMethodField()
@@ -801,6 +844,7 @@ class MaintenanceIntervalSerializer(serializers.ModelSerializer[MaintenanceInter
             "notes",
             "status",
             "km_since",
+            "km_gap",
             "days_since",
             "usage_ratio",
             "last_log",
@@ -810,15 +854,25 @@ class MaintenanceIntervalSerializer(serializers.ModelSerializer[MaintenanceInter
     def validate_last_done_at(self, value):
         if value is not None and value > ride_clock_now().date():
             raise serializers.ValidationError(
-                "Das Datum darf nicht in der Zukunft liegen."
+                _("Das Datum darf nicht in der Zukunft liegen.")
             )
         return value
 
     def update(self, instance, validated_data):
+        if "label" in validated_data:
+            validated_data["label"] = stored_name(
+                validated_data["label"], instance.label
+            )
         # Wer das Datum korrigiert, korrigiert auch, ab wann die km zählen.
         if "last_done_at" in validated_data:
             instance.km_baseline_at = moment_for(validated_data["last_done_at"])
         return super().update(instance, validated_data)
+
+    def to_representation(self, instance: MaintenanceInterval) -> dict:
+        return {
+            **super().to_representation(instance),
+            "label": instance.display_label,
+        }
 
     def _ledger(self, obj: MaintenanceInterval) -> RideLedger:
         return ride_ledger(cast(dict, self.context), obj.bike_id)
@@ -873,6 +927,13 @@ class ComponentGroupSerializer(serializers.ModelSerializer[ComponentGroup]):
             "consumables",
             "has_active_instance",
         ]
+
+    def to_representation(self, instance: ComponentGroup) -> dict:
+        return {
+            **super().to_representation(instance),
+            "name": instance.label,
+            "notes": catalog_label(instance.notes),
+        }
 
     def _templates(self, obj: ComponentGroup, kind: str):
         context = cast(dict, self.context)
@@ -971,6 +1032,16 @@ class BikeAssemblySerializer(serializers.ModelSerializer[BikeAssembly]):
             "created_at",
             "updated_at",
         ]
+
+    def validate_name(self, value: str) -> str:
+        group = self.instance.group if self.instance else None
+        return stored_name(value, group.name) if group and value else value
+
+    def to_representation(self, instance: BikeAssembly) -> dict:
+        data = super().to_representation(instance)
+        # Im Feld zum Umbenennen steht, was auch sonst überall steht.
+        data["name"] = instance.display_name if instance.name else ""
+        return data
 
     def _ledger(self, obj: BikeAssembly) -> RideLedger:
         return ride_ledger(cast(dict, self.context), obj.bike_id)

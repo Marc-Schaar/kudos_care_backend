@@ -36,7 +36,9 @@ ride_file_storage = RideFileStorage()
 
 
 def ride_file_path(ride: "Ride", filename: str) -> str:
-    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "bin"
+    packed = ".gz" if filename.lower().endswith(".gz") else ""
+    filename = filename[: len(filename) - len(packed)]
+    ext = filename.rsplit(".", 1)[-1].lower() + packed if "." in filename else "bin"
     name = ride.external_id.hex if ride.external_id else "datei"
     return f"{ride.athlete_id}/{name}.{ext}"
 
@@ -55,14 +57,32 @@ class IndoorMount(models.TextChoices):
 class RideSource(models.TextChoices):
     """
     Woher eine Fahrt stammt. Entscheidet, was beim Trennen von Strava passiert: Stravas
-    API Policy verlangt, über die API bezogene Daten dann zu löschen (`strava`); alles
-    andere hat der Nutzer selbst erfasst und bleibt.
+    API Policy verlangt, über die API bezogene Daten dann zu löschen (`strava`). Bei Wahoo
+    (`wahoo`) entscheidet das der Nutzer. Alles andere hat er selbst erfasst und bleibt.
+
+    `apple_health` und `health_connect`: die Gesundheitsdaten des Telefons, in denen
+    andere Apps und Uhren ihre Fahrten ablegen. Die Store-App liest sie dort und baut
+    daraus eine Datei.
     """
 
     STRAVA = "strava", "Strava-Import"
     RECORDER = "recorder", "Radcomputer"
     FILE = "file", "Datei-Import"
     MANUAL = "manual", "Manuell"
+    APPLE_HEALTH = "apple_health", "Apple Health"
+    HEALTH_CONNECT = "health_connect", "Health Connect"
+    WAHOO = "wahoo", "Wahoo"
+
+
+HEALTH_SOURCES = (RideSource.APPLE_HEALTH, RideSource.HEALTH_CONNECT)
+
+#: Kommen von selbst und oft ein zweites Mal: Uhr oder ELEMNT zeichnen mit auf, was schon
+#: der Radcomputer aufzeichnet (`api/ride_matching.py::find_overlapping_ride`).
+AUTOMATIC_SOURCES = (*HEALTH_SOURCES, RideSource.WAHOO)
+
+#: Kamen über die API eines anderen Dienstes, dessen Regeln für sie gelten
+#: (`api/partner_policy.py`).
+PARTNER_SOURCES = (RideSource.STRAVA, RideSource.WAHOO)
 
 
 class Ride(models.Model):
@@ -72,7 +92,7 @@ class Ride(models.Model):
     # Default bewusst `manual`, nicht `strava`: eine fälschlich als `strava`
     # markierte Fahrt würde beim Trennen gelöscht, eine fälschlich lokale nur behalten.
     source = models.CharField(
-        max_length=10, choices=RideSource.choices, default=RideSource.MANUAL
+        max_length=20, choices=RideSource.choices, default=RideSource.MANUAL
     )
     # Vom Client beim Aufzeichnen bzw. Import vergeben. Dient als Idempotenzschlüssel
     # (ein erneut gesendeter Upload legt keine zweite Fahrt an) und geht als
@@ -87,7 +107,8 @@ class Ride(models.Model):
     # Ortszeit mit `Z` — für den Abgleich mit einer Datei (UTC) taugt das nicht.
     # NULL bei Fahrten von vor diesem Feld; die haben ihre strava_id schon.
     start_date_utc = models.DateTimeField(null=True, blank=True)
-    # Die hochgeladene Datei (Radcomputer oder Import), unverändert. Grundlage für den
+    # Die hochgeladene Datei (Radcomputer oder Import), unverändert, aber gepackt: lesen
+    # und schreiben nur über `ride_source.py`. Grundlage für den
     # Upload zu Strava, einen späteren Datenexport (Art. 20 DSGVO) und eine
     # Neuberechnung aus Rohdaten. Gelöscht mit der Fahrt (signals.py).
     source_file = models.FileField(
@@ -115,6 +136,10 @@ class Ride(models.Model):
     # Zwischengespeicherte KI-generierte Zusammenfassung der Fahrt (siehe
     # app_dashboard/api/services.py::build_ride_summary_prompt).
     ai_summary = models.TextField(blank=True, default="")
+    # Sprache und Einheiten des Texts (core/region.py::written_for).
+    ai_summary_for = models.CharField(
+        max_length=12, default="de-metric", editable=False
+    )
     ai_summary_generated_at = models.DateTimeField(null=True, blank=True)
 
     # Zwischengespeicherte KI-Erklaerung, was diese Fahrt die Komponenten gekostet hat
@@ -126,6 +151,9 @@ class Ride(models.Model):
         blank=True,
         default="",
         help_text="Zwischengespeicherte KI-Erklaerung (Deutsch) des Verschleiss-Anteils dieser Fahrt.",
+    )
+    wear_impact_for = models.CharField(
+        max_length=12, default="de-metric", editable=False
     )
     wear_impact_generated_at = models.DateTimeField(
         null=True,
@@ -142,6 +170,7 @@ class Ride(models.Model):
     # Aufzeichnungsgerät laut Strava („Garmin Edge 530“). Stravas API Policy §4.4
     # verlangt, Daten von Garmin-Geräten als solche zu kennzeichnen. Nur die
     # Detail-Abfrage (Webhook) liefert es; der Voll-Sync liest die Listenansicht.
+    # Bei `AUTOMATIC_SOURCES` die App oder Uhr, die aufgezeichnet hat.
     device_name = models.CharField(max_length=120, blank=True, default="")
     athlete = models.ForeignKey(
         Profile,

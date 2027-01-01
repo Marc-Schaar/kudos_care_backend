@@ -6,6 +6,8 @@ from django.core.serializers import serialize
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_noop
 from rest_framework import status
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
@@ -18,12 +20,14 @@ from app_auth.models import StravaConnection
 from app_auth.profiles import (
     STRAVA_NOT_CONNECTED_CODE,
     StravaNotConnectedError,
+    in_own_units,
     profile_for,
     strava_connection_for,
 )
 from app_billing.entitlements import HasPro
 from app_maintenance.api.ai_providers import generate_reviewed_text, get_ai_provider
 from app_maintenance.api.services import (
+    after_ride,
     attach_segment_wear,
     build_ride_wear_impact_prompt,
     ride_wear_breakdown,
@@ -31,13 +35,25 @@ from app_maintenance.api.services import (
 )
 from app_maintenance.api.tasks import recompute_weather_wear_for_bike
 from app_notifications.services import send_disconnect_confirmation
+from app_wahoo.connect import remember_deleted
+from core.region import written_for
 
 from ..models import Ride, RideSource, StravaUpload, StravaUploadStatus
-from .aero import ride_aero
+from .aero import localized, ride_aero
+from .bulk_import import already_here
 from .ingest import DuplicateRide, IngestResult, ingest_file, ingest_manual
+from .partner_policy import (
+    no_ai_response,
+    ride_from_partner,
+    strava_sharing_response,
+)
 from .ride_files import RideFileError, parse_ride_file
+from .ride_picture import ride_picture
 from .ride_rain import ride_precipitation
+from .ride_sport import OTHER
+from .ride_window import ride_window
 from .serializers import (
+    ImportCheckSerializer,
     ManualRideSerializer,
     RideImportSerializer,
     RideSerializer,
@@ -47,7 +63,6 @@ from .serializers import (
 )
 from .services import build_ride_summary_prompt, set_indoor
 from .strava_disconnect import disconnect_strava
-from .strava_policy import ride_has_strava_data, strava_data_response
 from .strava_upload import can_upload, push_ride_edit, queue_upload
 from .tasks import (  # noqa: F401 (Celery-Registrierung)
     run_strava_sync,
@@ -110,7 +125,7 @@ class StravaSyncCancelView(APIView):
         StravaConnection.objects.filter(pk=connection.pk, sync_status="running").update(
             sync_status="cancelled",
             sync_finished_at=timezone.now(),
-            sync_error="Manuell abgebrochen",
+            sync_error=gettext_noop("Manuell abgebrochen"),
         )
         return Response({"status": "cancelled"}, status=status.HTTP_200_OK)
 
@@ -144,7 +159,7 @@ def _upload_state(ride: Ride) -> dict:
         return {"status": "done", "strava_id": ride.strava_id}
     if upload is None:
         return {"status": "off"}
-    return {"status": upload.status, "error": upload.error or None}
+    return {"status": upload.status, "error": _(upload.error) if upload.error else None}
 
 
 def _start_upload_if_wanted(profile, ride: Ride, data: dict) -> dict:
@@ -205,7 +220,19 @@ class ActivityStravaUploadView(APIView):
             return Response({"status": "done", "strava_id": ride.strava_id})
         if ride.source == RideSource.STRAVA:
             return Response(
-                {"error": "Diese Fahrt kommt von Strava.", "code": "strava_ride"},
+                {"error": _("Diese Fahrt kommt von Strava."), "code": "strava_ride"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if ride.source == RideSource.WAHOO:
+            # Wahoo Data nicht an Dritte (`partner_policy.py`).
+            return Response(
+                {
+                    "error": _(
+                        "Diese Fahrt kommt von Wahoo. Zu Strava schickt sie die "
+                        "Wahoo-App, wenn du dort beides verbindest."
+                    ),
+                    "code": "wahoo_ride",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
         serializer = RideStravaUploadSerializer(data=request.data)
@@ -216,8 +243,10 @@ class ActivityStravaUploadView(APIView):
         if reason:
             return Response(
                 {
-                    "error": "Für den Upload fehlt die Strava-Erlaubnis „Aktivitäten "
-                    "hochladen“.",
+                    "error": _(
+                        "Für den Upload fehlt die Strava-Erlaubnis „Aktivitäten "
+                        "hochladen“."
+                    ),
                     "code": reason,
                 },
                 status=status.HTTP_403_FORBIDDEN,
@@ -262,8 +291,10 @@ class StravaConnectionView(APIView):
             ).count()
             return Response(
                 {
-                    "error": "Trennen muss bestätigt werden (?confirm=true). Dabei "
-                    "werden alle Fahrten gelöscht, die von Strava kommen.",
+                    "error": _(
+                        "Trennen muss bestätigt werden (?confirm=true). Dabei "
+                        "werden alle Fahrten gelöscht, die von Strava kommen."
+                    ),
                     "code": "confirmation_required",
                     "strava_rides": count,
                 },
@@ -279,12 +310,16 @@ class StravaConnectionView(APIView):
 class ActivityImportView(APIView):
     """
     POST /api/activities/import/  multipart: file, source?, external_id?, bike?, name?,
-                                  timezone?, indoor? (direct | wheel_on)
+                                  timezone?, indoor? (direct | wheel_on), bulk?,
+                                  any_sport?
 
     Eine Fahrt aus dem Radcomputer (`source=recorder`) oder als GPX/TCX/FIT-Datei
-    (`source=file`). 201 mit der neuen Fahrt; 200 mit der vorhandenen, wenn diese
+    (`source=file`) oder aus Apple Health und Health Connect, in der Store-App zu einer
+    Datei gemacht (`source=apple_health|health_connect`, dazu `device_name`). 201 mit der neuen Fahrt; 200 mit der vorhandenen, wenn diese
     `external_id` schon importiert ist; 409 `duplicate_ride`, wenn dieselbe Fahrt
     schon da ist (etwa von Strava, weil das Gerät sie selbst hochgeladen hat).
+    400 `not_cycling`, wenn die Datei eine andere Sportart nennt; mit `any_sport` gilt sie
+    trotzdem. `bulk` (eine von vielen, `bulk_import.py`) geht nie zu Strava.
     """
 
     parser_classes = [MultiPartParser]
@@ -306,6 +341,16 @@ class ActivityImportView(APIView):
                 {"error": exc.message, "code": exc.code},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if parsed.sport == OTHER and not data["any_sport"]:
+            return Response(
+                {
+                    "error": _("Laut Datei war das keine Radfahrt."),
+                    "code": "not_cycling",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if data["bulk"]:
+            data["upload_to_strava"] = False
         try:
             result = ingest_file(
                 profile,
@@ -318,18 +363,39 @@ class ActivityImportView(APIView):
                 name=data.get("name", ""),
                 client_zone=data.get("timezone") or None,
                 aero_positions=data.get("aero_positions"),
-                indoor=data.get("indoor", ""),
+                indoor=data.get("indoor"),
+                bulk=data["bulk"],
+                device_name=data.get("device_name", ""),
             )
         except DuplicateRide as exc:
             return Response(
                 {
-                    "error": "Diese Fahrt ist schon da.",
+                    "error": _("Diese Fahrt ist schon da."),
                     "code": "duplicate_ride",
                     "ride_id": exc.ride.pk,
                 },
                 status=status.HTTP_409_CONFLICT,
             )
         return _ride_created_response(result, profile, data)
+
+
+class ActivityImportCheckView(APIView):
+    """
+    POST /api/activities/import/check/
+    {rides: [{external_id, start, distance_m?, elapsed_s?}, ...]}
+
+    Vor dem Mitbringen vieler Fahrten: welche davon sind schon da? Antwort
+    `{known: [external_id, ...]}`. So nennt die App die richtige Zahl, bevor sie etwas
+    hochlädt, und nach einem Abbruch geht es dort weiter, wo es aufhörte.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = ImportCheckSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        known = already_here(profile_for(request), serializer.validated_data["rides"])
+        return Response({"known": [str(external_id) for external_id in known]})
 
 
 class ActivityManualView(APIView):
@@ -429,14 +495,18 @@ class ActivityDetailView(APIView):
         if ride.source == RideSource.STRAVA:
             return Response(
                 {
-                    "error": "Diese Fahrt kommt von Strava. Lösche sie dort, sonst "
-                    "käme sie beim nächsten Abgleich zurück.",
+                    "error": _(
+                        "Diese Fahrt kommt von Strava. Lösche sie dort, sonst "
+                        "käme sie beim nächsten Abgleich zurück."
+                    ),
                     "code": "strava_ride",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
         bike_id = ride.bike_id
         still_on_strava = ride.strava_id is not None
+        if ride.source == RideSource.WAHOO:
+            remember_deleted(profile, ride.external_id)
         ride.delete()
         if bike_id:
             recompute_weather_wear_for_bike.delay(bike_id)
@@ -499,7 +569,27 @@ class ActivityAeroView(APIView):
             Ride.objects.select_related("bike", "streams"), id=id, athlete=profile
         )
         refresh = request.query_params.get("refresh") == "true"
-        return Response(ride_aero(ride, profile, refresh=refresh))
+        return Response(localized(ride_aero(ride, profile, refresh=refresh)))
+
+
+class RideWindowView(APIView):
+    """
+    GET /api/ride-window/ — „Heute fahren?": das beste Zeitfenster für heute (oder morgen,
+    wenn heute nichts mehr geht) mit den Stunden des Tages, für die Startseite.
+
+    Ein Ausfall von Open-Meteo ist kein Fehler: `status` sagt, warum `outlook` leer ist.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        found = ride_window(profile_for(request))
+        return Response(
+            {
+                "status": found.status,
+                "outlook": found.outlook.as_dict() if found.outlook else None,
+            }
+        )
 
 
 class ActivityAeroHistoryView(APIView):
@@ -528,7 +618,7 @@ class ActivityAeroHistoryView(APIView):
             rides = rides.filter(bike_id=bike_id)
         entries = []
         for ride in rides[: limit * 2]:
-            result = ride_aero(ride, profile)
+            result = localized(ride_aero(ride, profile))
             if result.get("status") != "ok":
                 continue
             entries.append(
@@ -571,23 +661,28 @@ class ActivitySummaryView(APIView):
 
     permission_classes = [IsAuthenticated, HasPro]
 
+    @in_own_units
     def get(self, request, id):
         ride = get_object_or_404(Ride, id=id, athlete__user=request.user)
 
         if ride.distance is None and ride.elapsed_time is None:
             return Response(
                 {
-                    "error": "Keine Fahrtdaten für eine Zusammenfassung vorhanden.",
+                    "error": _("Keine Fahrtdaten für eine Zusammenfassung vorhanden."),
                     "code": "no_data",
                 },
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        if ride_has_strava_data(ride):
-            return strava_data_response()
+        if ride_from_partner(ride):
+            return no_ai_response()
 
         force_refresh = request.query_params.get("refresh") == "true"
-        if ride.ai_summary and not force_refresh:
+        if (
+            ride.ai_summary
+            and ride.ai_summary_for == written_for()
+            and not force_refresh
+        ):
             return Response(
                 {
                     "summary": ride.ai_summary,
@@ -605,15 +700,20 @@ class ActivitySummaryView(APIView):
         if summary is None:
             return Response(
                 {
-                    "error": "KI-Zusammenfassung aktuell nicht verfügbar. Bitte später erneut versuchen.",
+                    "error": _(
+                        "KI-Zusammenfassung aktuell nicht verfügbar. Bitte später erneut versuchen."
+                    ),
                     "code": "ai_unavailable",
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
         ride.ai_summary = summary
+        ride.ai_summary_for = written_for()
         ride.ai_summary_generated_at = timezone.now()
-        ride.save(update_fields=["ai_summary", "ai_summary_generated_at"])
+        ride.save(
+            update_fields=["ai_summary", "ai_summary_for", "ai_summary_generated_at"]
+        )
 
         return Response(
             {
@@ -622,6 +722,45 @@ class ActivitySummaryView(APIView):
                 "cached": False,
             }
         )
+
+
+class ActivityAfterRideView(APIView):
+    """
+    GET /api/activities/{id}/after-ride/
+
+    Der Satz nach dem Speichern: welches Teil das Wetter am meisten gekostet hat und was am
+    Rad jetzt ansteht (`after_ride()`). Gehört zur Ampel und ist deshalb frei; die Rechnung
+    je Teil (`wear-impact/`) bleibt Pro.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, id):
+        ride = get_object_or_404(
+            Ride.objects.select_related("bike"), id=id, athlete__user=request.user
+        )
+        return Response(after_ride(ride))
+
+
+class ActivityPictureView(APIView):
+    """
+    GET /api/activities/{id}/picture/
+
+    Höhenprofil, Form der Strecke und Uhrzeit für das Bild der Fahrt (`ride_picture()`).
+    Nur der eigenen Fahrt und nur für den Besitzer; das Bild entsteht im Browser.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, id):
+        ride = get_object_or_404(
+            Ride.objects.select_related("bike", "streams"),
+            id=id,
+            athlete__user=request.user,
+        )
+        if ride.source == RideSource.STRAVA:
+            return strava_sharing_response()
+        return Response(ride_picture(ride))
 
 
 class ActivityWearImpactView(APIView):
@@ -643,6 +782,7 @@ class ActivityWearImpactView(APIView):
 
     permission_classes = [IsAuthenticated, HasPro]
 
+    @in_own_units
     def get(self, request, id):
         ride = get_object_or_404(Ride, id=id, athlete__user=request.user)
 
@@ -650,7 +790,7 @@ class ActivityWearImpactView(APIView):
         if not breakdown["component_count"]:
             return Response(
                 {
-                    "error": "Für diese Fahrt sind keine Komponenten hinterlegt.",
+                    "error": _("Für diese Fahrt sind keine Komponenten hinterlegt."),
                     "code": "no_data",
                 },
                 status=status.HTTP_404_NOT_FOUND,
@@ -658,13 +798,13 @@ class ActivityWearImpactView(APIView):
 
         # Dieselben Abschnitte wie im Detail-Request (gleiche Funktion, gleiche
         # Eingaben), damit der Index zu `wind_segments` passt.
-        segments, _ = compute_ride_wind(
+        segments, _source = compute_ride_wind(
             ride, hourly_from_weather_data(ride.weather_data)
         )
         attach_segment_wear(breakdown, segments)
 
         # Die Zahlen rechnet die App selbst, nur der Erzähltext ginge an eine KI.
-        if ride_has_strava_data(ride):
+        if ride_from_partner(ride):
             return Response(
                 {
                     "breakdown": breakdown,
@@ -727,8 +867,15 @@ class ActivityWearImpactView(APIView):
             )
 
         ride.wear_impact_summary = summary
+        ride.wear_impact_for = written_for()
         ride.wear_impact_generated_at = timezone.now()
-        ride.save(update_fields=["wear_impact_summary", "wear_impact_generated_at"])
+        ride.save(
+            update_fields=[
+                "wear_impact_summary",
+                "wear_impact_for",
+                "wear_impact_generated_at",
+            ]
+        )
 
         return Response(
             {

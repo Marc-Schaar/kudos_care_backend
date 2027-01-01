@@ -6,8 +6,10 @@ from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
 from django.utils.html import strip_tags
+from django.utils.translation import gettext as _
 
 from app_auth.models import Profile
+from core.region import reader
 
 logger = logging.getLogger("my_app_debug")
 
@@ -44,6 +46,9 @@ def send_templated_email(
     ob die aufrufende Task Dedupe-Felder aktualisiert (nur bei erfolgreichem Versand — so holt
     der naechste Lauf einen fehlgeschlagenen Versand automatisch nach, statt ihn
     stillschweigend zu verlieren).
+
+    Betreff und Zeilen sind schon in der Sprache des Empfaengers: der Aufrufer steht in
+    `with reader(profile):` (core/region.py), und das Template uebersetzt sich darin.
     """
     if not profile.email_notifications_enabled:
         return False
@@ -88,6 +93,9 @@ def send_account_email(
     will sich trotzdem anmelden können. Die Adresse kommt explizit, weil ein
     Bestätigungslink an die neue Adresse geht, nicht an die bisherige. Geloggt wird
     wie dort nur die Profil-Id.
+
+    Die Sprache ist die der Anfrage, aus der heraus sie verschickt wird: wer gerade den
+    Link anfordert, liest die App in dieser Sprache.
     """
     full_context = {**context, "frontend_url": settings.FRONTEND_URL}
     try:
@@ -116,10 +124,11 @@ def send_disconnect_confirmation(profile: Profile, result) -> bool:
     address = getattr(profile.user, "email", "") or ""
     if not address:
         return False
-    return send_account_email(
-        profile,
-        address,
-        "Strava ist von Kudos Care getrennt",
-        "emails/strava_disconnected.html",
-        {"deleted_rides": result.deleted_rides, "kept_rides": result.kept_rides},
-    )
+    with reader(profile):
+        return send_account_email(
+            profile,
+            address,
+            _("Strava ist von Kudos Care getrennt"),
+            "emails/strava_disconnected.html",
+            {"deleted_rides": result.deleted_rides, "kept_rides": result.kept_rides},
+        )

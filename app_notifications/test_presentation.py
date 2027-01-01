@@ -11,7 +11,6 @@ from django.test import SimpleTestCase
 
 from app_maintenance.api.serializers import deciding_axis
 from app_notifications.presentation import (
-    format_day,
     group_predictions,
     group_warnings,
     prediction_subject,
@@ -20,6 +19,7 @@ from app_notifications.presentation import (
 )
 from app_notifications.presentation import wear_line as _wear_line
 from app_notifications.services import html_to_plaintext
+from core.region import weekday_and_date
 
 
 def _part(label="", warn_km=None, warn_days=None, weather_km=None):
@@ -183,7 +183,7 @@ class GroupingAndSubjectTests(SimpleTestCase):
             prediction_subject(groups), "Vor der nächsten Fahrt: Reifen hinten prüfen"
         )
         self.assertEqual(groups[0].predicted_day, "Samstag, 21. November")
-        self.assertEqual(format_day(date(2026, 3, 2)), "Montag, 2. März")
+        self.assertEqual(weekday_and_date(date(2026, 3, 2)), "Montag, 2. März")
 
 
 class RenderedWarningMailTests(SimpleTestCase):

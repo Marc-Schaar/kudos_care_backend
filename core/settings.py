@@ -20,6 +20,12 @@ STRAVA_CLIENT_ID = os.environ.get("STRAVA_CLIENT_ID")
 STRAVA_CLIENT_SECRET = os.environ.get("STRAVA_CLIENT_SECRET")
 STRAVA_VERIFY_TOKEN = os.environ.get("STRAVA_VERIFY_TOKEN")
 
+# Wahoo (app_wahoo): Schlüssel aus dem Entwicklerportal, das Webhook-Token legt man dort
+# selbst fest. Fehlt eins davon, zeigt die App Wahoo gar nicht erst an.
+WAHOO_CLIENT_ID = os.environ.get("WAHOO_CLIENT_ID", "")
+WAHOO_CLIENT_SECRET = os.environ.get("WAHOO_CLIENT_SECRET", "")
+WAHOO_WEBHOOK_TOKEN = os.environ.get("WAHOO_WEBHOOK_TOKEN", "")
+
 # Kudos Pro (app_billing). Solange BILLING_ENFORCED aus ist, hat jeder Pro.
 BILLING_ENFORCED = os.environ.get("BILLING_ENFORCED", "False").lower() == "true"
 PADDLE_ENV = os.environ.get("PADDLE_ENV", "sandbox")  # "sandbox" | "production"
@@ -185,6 +191,7 @@ INSTALLED_APPS = [
     "app_notifications",
     "app_radcomputer",
     "app_billing",
+    "app_wahoo",
 ]
 
 MIDDLEWARE = [
@@ -193,6 +200,7 @@ MIDDLEWARE = [
     # Wie Djangos SessionMiddleware, zusätzlich die Session der Store-App im Header
     # (app_auth/app_session.py).
     "app_auth.app_session.AppSessionMiddleware",
+    "django.middleware.locale.LocaleMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -256,7 +264,12 @@ AUTH_PASSWORD_VALIDATORS = [
 # Internationalization
 # https://docs.djangoproject.com/en/6.0/topics/i18n/
 
-LANGUAGE_CODE = "en-us"
+# Die Texte stehen auf Deutsch im Code (Quellsprache), Englisch und Italienisch kommen aus
+# locale/ (gebaut mit tools/i18n/texts.py). Welche Sprache gilt, sagt `Accept-Language`;
+# die App schickt dort die Sprache ihrer Oberfläche, nicht die des Browsers.
+LANGUAGE_CODE = "de"
+LANGUAGES = [("de", "Deutsch"), ("en", "English"), ("it", "Italiano")]
+LOCALE_PATHS = [BASE_DIR / "locale"]
 
 TIME_ZONE = "UTC"
 
@@ -289,6 +302,12 @@ REST_FRAMEWORK = {
         "auth_email": os.getenv("THROTTLE_AUTH_EMAIL", "5/min"),
         "data_export": os.getenv("THROTTLE_DATA_EXPORT", "10/hour"),
         "guest_wind": os.getenv("THROTTLE_GUEST_WIND", "60/hour"),
+        # Der Radcomputer schickt alle 15 s, dazu kurz nacheinander Start, Pause und Ende.
+        "live_position": os.getenv("THROTTLE_LIVE_POSITION", "30/min"),
+        # Je Adresse: eine Familie hinter demselben Router sieht zusammen zu.
+        "live_watch": os.getenv("THROTTLE_LIVE_WATCH", "60/min"),
+        "bike_pass": os.getenv("THROTTLE_BIKE_PASS", "60/min"),
+        "bike_claim": os.getenv("THROTTLE_BIKE_CLAIM", "10/min"),
     },
 }
 
@@ -301,17 +320,18 @@ CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:63
 CELERY_TASK_SOFT_TIME_LIMIT = int(os.getenv("CELERY_TASK_SOFT_TIME_LIMIT", 480))
 CELERY_TASK_TIME_LIMIT = int(os.getenv("CELERY_TASK_TIME_LIMIT", 600))
 
-# Taegliche Wartungs-E-Mail-Checks (siehe app_notifications). Benoetigt einen laufenden
-# "celery -A core beat"-Prozess zusaetzlich zum Worker.
+# Die Nachricht am Morgen (app_notifications/daily.py): ab dieser Stunde **beim Nutzer**.
+# Der Lauf geht deshalb jede Stunde los und nimmt die, bei denen gerade Morgen ist.
+# Benoetigt einen laufenden "celery -A core beat"-Prozess zusaetzlich zum Worker.
 MAINTENANCE_EMAIL_CHECK_HOUR = int(os.getenv("MAINTENANCE_EMAIL_CHECK_HOUR", 7))
 CELERY_BEAT_SCHEDULE = {
-    "check-component-warnings-daily": {
-        "task": "app_notifications.tasks.check_component_warnings",
-        "schedule": crontab(hour=MAINTENANCE_EMAIL_CHECK_HOUR, minute=0),
+    "send-morning-notices": {
+        "task": "app_notifications.tasks.send_morning_notices",
+        "schedule": crontab(minute=5),
     },
-    "check-bike-unsafe-predictions-daily": {
-        "task": "app_notifications.tasks.check_bike_unsafe_predictions",
-        "schedule": crontab(hour=MAINTENANCE_EMAIL_CHECK_HOUR, minute=15),
+    "forget-live-shares": {
+        "task": "app_radcomputer.tasks.forget_live_shares",
+        "schedule": crontab(minute=35),
     },
 }
 

@@ -1,5 +1,5 @@
-<!DOCTYPE html>
-<html lang="de">
+{% load i18n %}{% get_current_language as language %}<!DOCTYPE html>
+<html lang="{{ language }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -123,9 +123,11 @@
         <tr>
           <td class="footer">
             {% block footer %}
-            Kudos Care schickt diese Mail, weil du Benachrichtigungen eingeschaltet hast.
-            Abschalten oder die Adresse ändern kannst du in der App unter „Konto“:
-            <a href="{{ frontend_url }}/app/dashboard">Kudos Care öffnen</a>.
+            {% blocktranslate trimmed %}
+              Kudos Care schickt diese Mail, weil du Benachrichtigungen eingeschaltet hast.
+              Abschalten oder die Adresse ändern kannst du in der App unter „Konto“.
+            {% endblocktranslate %}
+            <a href="{{ frontend_url }}/app/konto">{% translate "Kudos Care öffnen" %}</a>
             {% endblock %}
           </td>
         </tr>

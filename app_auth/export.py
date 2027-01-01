@@ -7,8 +7,8 @@ die nicht am Stück im Speicher liegen sollen.
 
 Die Zeilen entstehen generisch aus den Model-Feldern (`_row()`), damit ein neues Feld ohne
 Zutun im Export landet. Was nie hinein darf, steht deshalb in `NEVER_EXPORTED`: Zugangsdaten
-(Strava-Tokens, Passwort-Hash), der interne Dateipfad der Originaldatei und der Geheimtext
-der gespeicherten Orte (die stehen entschlüsselt dabei).
+(Tokens von Strava und Wahoo, Passwort-Hash), der interne Dateipfad der Originaldatei und der
+Geheimtext der gespeicherten Orte (die stehen entschlüsselt dabei).
 
 Strava-Daten gehen hier nur an den Nutzer, dem sie gehören. Das erlaubt Stravas API
 Policy ausdrücklich (§2.3).
@@ -21,6 +21,7 @@ import logging
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Iterator
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from django.contrib.gis.geos import GEOSGeometry
@@ -81,12 +82,27 @@ def _places(profile: Profile) -> list[dict[str, Any]]:
     return places
 
 
+def _devices(profile: Profile) -> list[dict[str, Any]]:
+    """
+    Angemeldete Geräte. Die volle Adresse und die Schlüssel sind Zugangsdaten zum Gerät,
+    deshalb nur, bei welchem Dienst es gemeldet ist.
+    """
+    return [
+        {
+            "service": urlsplit(device.endpoint).hostname,
+            "created_at": _value(device.created_at),
+        }
+        for device in profile.push_subscriptions.all()
+    ]
+
+
 def account_data(profile: Profile) -> dict[str, Any]:
     """Alles außer den Fahrten — klein genug für einmal im Speicher."""
     from app_maintenance.models import (
         AssemblyUsagePeriod,
         Bike,
         BikeAssembly,
+        BikePass,
         Component,
         ComponentCheck,
         ComponentSlot,
@@ -95,7 +111,8 @@ def account_data(profile: Profile) -> dict[str, Any]:
         MaintenanceInterval,
         MaintenanceLog,
     )
-    from app_radcomputer.models import RadcomputerSettings
+    from app_radcomputer.models import LiveShare, RadcomputerSettings
+    from app_wahoo.models import WahooConnection
 
     user = profile.user
     connection = profile.strava_connection
@@ -103,6 +120,7 @@ def account_data(profile: Profile) -> dict[str, Any]:
         "linked_assemblies", "linked_components"
     )
     radcomputer = RadcomputerSettings.objects.filter(profile=profile).first()
+    wahoo = WahooConnection.objects.filter(profile=profile).first()
 
     return {
         "format": FORMAT,
@@ -118,7 +136,13 @@ def account_data(profile: Profile) -> dict[str, Any]:
         "strava_connection": (
             _row(connection, skip=("profile",)) if connection is not None else None
         ),
+        "wahoo_connection": (
+            _row(wahoo, skip=("profile",)) if wahoo is not None else None
+        ),
         "bikes": _rows(Bike.objects.filter(athlete=profile)),
+        "bike_passes": _rows(
+            BikePass.objects.filter(bike__athlete=profile), skip=("handover_nonce",)
+        ),
         "assemblies": [
             {
                 **_row(assembly),
@@ -151,6 +175,12 @@ def account_data(profile: Profile) -> dict[str, Any]:
             _row(radcomputer, skip=("profile",)) if radcomputer is not None else None
         ),
         "saved_places": _places(profile),
+        # Ohne Link und Standort: der Link ist ein Schlüssel, der Standort gilt nur unterwegs.
+        "live_share": _rows(
+            LiveShare.objects.filter(profile=profile),
+            skip=("profile", "token", "ciphertext"),
+        ),
+        "message_devices": _devices(profile),
         "saved_workouts": _rows(profile.saved_workouts.all(), skip=("profile",)),
         "pro_entitlements": _rows(profile.entitlements.all(), skip=("profile",)),
     }

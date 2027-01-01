@@ -13,9 +13,14 @@ entscheidet der Client.
 Ein Tausch ist **ein** Eintrag: ausgemustert und eingebaut am selben Tag im selben Platz
 steht als "installed" mit `replaces`, das Ausmustern entfällt. Es bleibt bewusst bei
 "installed" statt einer neuen Art, damit ein älterer Client den Eintrag weiter versteht.
+
+`on_time` sagt, ob der Eintrag entstand, als es passierte, oder erst später aus dem
+Gedächtnis. Im Rad-Pass (`api/bike_pass.py`) ist das der Unterschied zwischen einem
+geführten und einem nachgereichten Wartungsheft.
 """
 
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import date, datetime
 from typing import Literal, TypedDict
 
@@ -39,11 +44,16 @@ EventKind = Literal[
     "mounted",  # Laufradsatz aufgezogen
     "parked",  # Laufradsatz abgezogen, liegt im Keller
     "assembly_retired",  # Baugruppe ausgemustert
+    "handed_over",  # Das Rad hat über den Rad-Pass den Besitzer gewechselt
 ]
+
+#: So viele Tage nach dem Ereignis gilt ein Eintrag noch als gleich gemacht.
+ON_TIME_DAYS = 2
 
 #: Reihenfolge am selben Tag, neueste Handlung zuerst: wer an einem Tag einen Satz
 #: aufzieht und dabei Teile einbaut, liest oben den Satz, darunter die Teile.
 _SAME_DAY_ORDER: dict[str, int] = {
+    "handed_over": -1,
     "assembly_retired": 0,
     "retired": 1,
     "parked": 2,
@@ -58,8 +68,8 @@ class ReplacedPart(TypedDict):
     """Das alte Teil bei einem Tausch und was es geschafft hat."""
 
     label: str
-    #: Gefahrene km samt denen vor der Erfassung.
-    km: float
+    #: Gefahrene km samt denen vor der Erfassung. None = unbekannt (`Component.km_gap_at`).
+    km: float | None
     #: Dasselbe für das Teil, das davor in diesem Platz ausgemustert wurde.
     previous_km: float | None
 
@@ -80,6 +90,8 @@ class HistoryEvent(TypedDict):
     #: Beim Ausmustern: was das Teil geschafft hat.
     km: float | None
     replaces: ReplacedPart | None
+    #: Gleich eingetragen (siehe Moduldoku)? None = lässt sich nicht sagen.
+    on_time: bool | None
 
 
 def _day(moment: datetime) -> date:
@@ -88,6 +100,16 @@ def _day(moment: datetime) -> date:
         if timezone.is_aware(moment)
         else moment.date()
     )
+
+
+def on_time(day: date, created_at: datetime | None) -> bool | None:
+    """
+    In beide Richtungen: liegt das Datum deutlich nach dem Anlegen, wurde es später
+    verschoben.
+    """
+    if created_at is None:
+        return None
+    return abs((_day(created_at) - day).days) <= ON_TIME_DAYS
 
 
 def _event(
@@ -101,6 +123,7 @@ def _event(
     component: Component | None = None,
     km: float | None = None,
     replaces: ReplacedPart | None = None,
+    created_at: datetime | None = None,
 ) -> HistoryEvent:
     return {
         "date": day,
@@ -116,6 +139,7 @@ def _event(
         ),
         "km": km,
         "replaces": replaces,
+        "on_time": on_time(day, created_at),
     }
 
 
@@ -155,10 +179,12 @@ def _previous_retired(components: list[Component]) -> dict[int, Component]:
     return previous
 
 
-def bike_history(bike: Bike) -> list[HistoryEvent]:
+def bike_history(
+    bike: Bike, may_show_km: Callable[[Component], bool] = lambda component: True
+) -> list[HistoryEvent]:
     """
     Alle Ereignisse eines Rads, neueste zuerst. Die Zahl der Queries hängt nicht
-    an der Menge.
+    an der Menge. `may_show_km` lässt die km einzelner Teile weg (Rad-Pass).
     """
     events: list[HistoryEvent] = []
 
@@ -170,7 +196,9 @@ def bike_history(bike: Bike) -> list[HistoryEvent]:
     )
     ledger = RideLedger.for_bike(bike.pk)
 
-    def lifetime_km(component: Component) -> float:
+    def lifetime_km(component: Component) -> float | None:
+        if component.km_gap_at is not None or not may_show_km(component):
+            return None
         return round(component_km(component, ledger) + (component.prior_km or 0.0), 1)
 
     replaced_by = _replacements(components)
@@ -199,6 +227,7 @@ def bike_history(bike: Bike) -> list[HistoryEvent]:
                     assembly_id,
                     component=component,
                     replaces=replaces,
+                    created_at=component.created_at,
                 )
             )
         if component.retired_at and component.id not in replaced_ids:
@@ -224,6 +253,7 @@ def bike_history(bike: Bike) -> list[HistoryEvent]:
                     condition_pct=check.condition_pct,
                     note=check.note,
                     component=component,
+                    created_at=check.created_at,
                 )
             )
 
@@ -236,10 +266,11 @@ def bike_history(bike: Bike) -> list[HistoryEvent]:
             _event(
                 log.done_at,
                 "done",
-                log.interval.label,
+                log.interval.display_label,
                 assembly.display_name if assembly else "",
                 assembly.id if assembly else None,
                 note=log.note,
+                created_at=log.created_at,
             )
         )
 
@@ -259,6 +290,7 @@ def bike_history(bike: Bike) -> list[HistoryEvent]:
                         "mounted",
                         assembly.display_name,
                         assembly_id=assembly.id,
+                        created_at=period.created_at,
                     )
                 )
                 ended = period.ended_at
@@ -285,6 +317,9 @@ def bike_history(bike: Bike) -> list[HistoryEvent]:
                     assembly_id=assembly.id,
                 )
             )
+
+    for day in bike.handovers:
+        events.append(_event(date.fromisoformat(day), "handed_over", ""))
 
     # Zwei stabile Sortierungen: erst die Reihenfolge am selben Tag, dann das Datum.
     events.sort(key=lambda event: _SAME_DAY_ORDER[event["kind"]])

@@ -22,8 +22,10 @@ from io import BytesIO
 
 import defusedxml.ElementTree as SafeET
 import fitdecode
+from django.utils.translation import gettext as _
 
 from .ride_figures import measure
+from .ride_sport import UNKNOWN, kind_of, sounds_indoor
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_POINTS = 200_000
@@ -55,6 +57,10 @@ class ParsedRide:
     all_extras: dict[str, list[float | None]] = field(default_factory=dict)
     #: Fahrzeit, Höhenmeter, Leistung (`ride_figures.FIELDS`).
     figures: dict[str, float | int | None] = field(default_factory=dict)
+    #: `ride_sport`: "cycling", "other" oder "" (sagt die Datei nicht).
+    sport: str = UNKNOWN
+    #: Die Datei selbst sagt „Rolle“ oder „virtuell“.
+    indoor: bool = False
 
     def without_position(self) -> "ParsedRide":
         """Dieselbe Fahrt ohne Ort: auf der Rolle zählt nur, was gemessen wurde."""
@@ -105,9 +111,9 @@ class _Sample:
 
 def parse_ride_file(content: bytes, filename: str = "") -> ParsedRide:
     if not content:
-        raise RideFileError("Die Datei ist leer.")
+        raise RideFileError(_("Die Datei ist leer."))
     if len(content) > MAX_FILE_BYTES:
-        raise RideFileError("Die Datei ist größer als 25 MB.", code="file_too_large")
+        raise RideFileError(_("Die Datei ist größer als 25 MB."), code="file_too_large")
 
     kind = detect_format(content, filename)
     if kind == "fit":
@@ -118,7 +124,7 @@ def parse_ride_file(content: bytes, filename: str = "") -> ParsedRide:
         samples, summary = _parse_tcx(content)
     else:
         raise RideFileError(
-            "Unbekanntes Format. Unterstützt werden GPX, TCX und FIT.",
+            _("Unbekanntes Format. Unterstützt werden GPX, TCX und FIT."),
             code="unsupported_format",
         )
     return _assemble(kind, samples, summary)
@@ -133,7 +139,7 @@ def detect_format(content: bytes, filename: str = "") -> str | None:
         return "gpx"
     if b"<trainingcenterdatabase" in head:
         return "tcx"
-    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    ext = filename.rsplit(".", 1)[-1].lower()
     return ext if ext in ("gpx", "tcx", "fit") else None
 
 
@@ -145,12 +151,14 @@ def _assemble(kind: str, samples: list[_Sample], summary: dict) -> ParsedRide:
     start = summary.get("start") or (samples[0].time if samples else None)
     if start is None:
         raise RideFileError(
-            "Die Datei enthält keine Zeitangaben. Eine geplante Route ist noch keine "
-            "Fahrt — lade die aufgezeichnete Datei hoch.",
+            _(
+                "Die Datei enthält keine Zeitangaben. Eine geplante Route ist noch keine "
+                "Fahrt — lade die aufgezeichnete Datei hoch."
+            ),
             code="no_timestamps",
         )
     if start > datetime.now(dt_timezone.utc) + timedelta(hours=1):
-        raise RideFileError("Die Fahrt liegt in der Zukunft.", code="future_ride")
+        raise RideFileError(_("Die Fahrt liegt in der Zukunft."), code="future_ride")
 
     end = samples[-1].time if samples else start
     elapsed = summary.get("elapsed_s")
@@ -181,7 +189,7 @@ def _assemble(kind: str, samples: list[_Sample], summary: dict) -> ParsedRide:
             extras[key].append(_plausible(attr, getattr(s, attr)))
     if len(points) > MAX_POINTS:
         raise RideFileError(
-            "Die Datei enthält zu viele Punkte.", code="too_many_points"
+            _("Die Datei enthält zu viele Punkte."), code="too_many_points"
         )
 
     distance = summary.get("distance_m")
@@ -206,6 +214,8 @@ def _assemble(kind: str, samples: list[_Sample], summary: dict) -> ParsedRide:
         extras=_measured(extras),
         all_offsets=all_offsets,
         all_extras=_measured(all_extras),
+        sport=kind_of(summary.get("sport")),
+        indoor=sounds_indoor(summary.get("sport"), summary.get("sub_sport")),
     )
 
 
@@ -291,10 +301,13 @@ def _parse_time(text: str | None) -> datetime | None:
 
 
 def _float(text: str | None) -> float | None:
+    """„NaN“ und „INF“ sind für `float()` Zahlen, für JSON nicht: eine solche Datei
+    legte sonst die ganze Fahrtenliste lahm."""
     try:
-        return float(text) if text not in (None, "") else None
+        value = float(text) if text not in (None, "") else None
     except ValueError:
         return None
+    return value if value is not None and math.isfinite(value) else None
 
 
 # ── XML (GPX, TCX) ──────────────────────────────────────────────────────────
@@ -304,9 +317,9 @@ def _xml_root(content: bytes):
     try:
         return SafeET.fromstring(content)
     except SafeET.ParseError:
-        raise RideFileError("Die Datei ist kein gültiges XML.")
+        raise RideFileError(_("Die Datei ist kein gültiges XML."))
     except Exception:  # defusedxml: DTDForbidden, EntitiesForbidden, ...
-        raise RideFileError("Die Datei enthält nicht erlaubte XML-Konstrukte.")
+        raise RideFileError(_("Die Datei enthält nicht erlaubte XML-Konstrukte."))
 
 
 def _local(tag: str) -> str:
@@ -354,25 +367,26 @@ def _parse_gpx(content: bytes):
         )
         if len(samples) > MAX_POINTS:
             raise RideFileError(
-                "Die Datei enthält zu viele Punkte.", code="too_many_points"
+                _("Die Datei enthält zu viele Punkte."), code="too_many_points"
             )
 
-    name = ""
+    name = sport = ""
     for trk in _iter(root, "trk"):
         name = _child_text(trk, "name") or ""
+        sport = _child_text(trk, "type") or ""
         break
     if not name:
         for meta in _iter(root, "metadata"):
             name = _child_text(meta, "name") or ""
             break
-    return samples, {"name": name}
+    return samples, {"name": name, "sport": sport}
 
 
 def _parse_tcx(content: bytes):
     root = _xml_root(content)
     activity = next(_iter(root, "Activity"), None)
     if activity is None:
-        raise RideFileError("Die TCX-Datei enthält keine Aktivität.")
+        raise RideFileError(_("Die TCX-Datei enthält keine Aktivität."))
 
     samples = []
     for tp in _iter(activity, "Trackpoint"):
@@ -398,11 +412,14 @@ def _parse_tcx(content: bytes):
         )
         if len(samples) > MAX_POINTS:
             raise RideFileError(
-                "Die Datei enthält zu viele Punkte.", code="too_many_points"
+                _("Die Datei enthält zu viele Punkte."), code="too_many_points"
             )
 
     laps = _children(activity, "Lap")
-    summary: dict = {"name": _child_text(activity, "Notes") or ""}
+    summary: dict = {
+        "name": _child_text(activity, "Notes") or "",
+        "sport": activity.get("Sport") or "",
+    }
     if laps:
         summary["start"] = _parse_time(laps[0].get("StartTime"))
         times = [_float(_child_text(lap, "TotalTimeSeconds")) for lap in laps]
@@ -432,6 +449,7 @@ def _fit_time(value) -> datetime | None:
 def _parse_fit(content: bytes):
     samples: list[_Sample] = []
     summary: dict = {}
+    file_type = None
     try:
         with fitdecode.FitReader(
             BytesIO(content),
@@ -447,10 +465,19 @@ def _parse_fit(content: bytes):
                         samples.append(sample)
                         if len(samples) > MAX_POINTS:
                             raise RideFileError(
-                                "Die Datei enthält zu viele Punkte.",
+                                _("Die Datei enthält zu viele Punkte."),
                                 code="too_many_points",
                             )
+                elif frame.name == "file_id":
+                    file_type = _fit_value(frame, "type")
+                elif frame.name == "sport" and "sport" not in summary:
+                    summary["sport"] = _fit_value(frame, "sport")
+                    summary["sub_sport"] = _fit_value(frame, "sub_sport")
                 elif frame.name == "session" and "start" not in summary:
+                    for key in ("sport", "sub_sport"):
+                        value = _fit_value(frame, key)
+                        if value is not None:
+                            summary[key] = value
                     summary["start"] = _fit_time(_fit_value(frame, "start_time"))
                     elapsed = _fit_value(frame, "total_elapsed_time")
                     if elapsed is not None:
@@ -462,7 +489,12 @@ def _parse_fit(content: bytes):
     except RideFileError:
         raise
     except Exception:
-        raise RideFileError("Die FIT-Datei ist beschädigt oder unvollständig.")
+        raise RideFileError(_("Die FIT-Datei ist beschädigt oder unvollständig."))
+    # Ein Archiv von Garmin ist voll davon: Schlaf, Puls, Einstellungen, geplante Strecken.
+    if file_type not in (None, "activity") and "start" not in summary:
+        raise RideFileError(
+            _("Die Datei enthält keine aufgezeichnete Fahrt."), code="not_an_activity"
+        )
     if summary.get("start") is None:
         summary.pop("start", None)
     return samples, summary

@@ -25,16 +25,22 @@ from datetime import timezone as dt_timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.contrib.gis.geos import LineString, Point
-from django.core.files.base import ContentFile
 from django.db import transaction
 
 from app_auth.models import Profile
 from app_maintenance.models import Bike
 
-from ..models import Ride, RideSource
+from .. import ride_source
+from ..models import AUTOMATIC_SOURCES, Ride, RideSource
+from .bulk_import import settle_later, thin
 from .ride_files import ParsedRide
-from .ride_matching import find_matching_ride
-from .services import GeoSimplifyService, enrich_ride
+from .ride_matching import find_matching_ride, find_overlapping_ride
+from .services import (
+    GeoSimplifyService,
+    enrich_ride,
+    save_stream,
+    usual_mount,
+)
 
 logger = logging.getLogger("my_app_debug")
 
@@ -95,17 +101,25 @@ def ingest_file(
     name: str = "",
     client_zone: str | None = None,
     aero_positions: list | None = None,
-    indoor: str = "",
+    indoor: str | None = None,
+    bulk: bool = False,
+    device_name: str = "",
 ) -> IngestResult:
     """
-    Legt eine Fahrt aus einer Datei an.  `aero_positions` sind die Positionsmarken aus
-    dem Radcomputer (Sekunden ab Start), schon geprüft (`aero.validate_markers`). Wirft `DuplicateRide`, wenn dieselbe Fahrt mit
-    anderer `external_id` schon da ist (etwa von Strava, weil der Garmin sie selbst
-    hochgeladen hat).
+    Legt eine Fahrt aus einer Datei an. `aero_positions` sind die Positionsmarken aus
+    dem Radcomputer (Sekunden ab Start), schon geprüft (`aero.validate_markers`). Wirft
+    `DuplicateRide`, wenn dieselbe Fahrt mit anderer `external_id` schon da ist (etwa von
+    Strava, weil der Garmin sie selbst hochgeladen hat).
 
     `indoor` (`IndoorMount`): auf der Rolle. Koordinaten aus der Datei zählen dann nicht —
     sie wären die Wohnadresse, und das Wetter draußen hat die Kette nicht nass gemacht.
+    `None` heißt: der Client weiß es nicht, dann gilt, was in der Datei steht.
+
+    `bulk`: eine von vielen aus einem Archiv. Wetter und Verschleiß rechnet
+    `bulk_import.py` danach für alle zusammen.
     """
+    if indoor is None:
+        indoor = usual_mount(profile) if parsed.indoor else ""
     if indoor:
         parsed = parsed.without_position()
     first = parsed.points[0] if parsed.points else (None, None)
@@ -121,14 +135,14 @@ def ingest_file(
             if existing is not None:
                 return IngestResult(existing, created=False)
 
-        duplicate = find_matching_ride(
+        _refuse_duplicate(
             profile,
+            source,
             start_utc=parsed.start_utc,
             start_local=start_local,
             distance_m=parsed.distance_m,
+            elapsed_s=parsed.elapsed_s,
         )
-        if duplicate is not None:
-            raise DuplicateRide(duplicate)
 
         ride = Ride(
             athlete=profile,
@@ -147,17 +161,41 @@ def ingest_file(
             track=_track(parsed),
             aero_positions=aero_positions or [],
             indoor=indoor,
+            device_name=device_name if source in AUTOMATIC_SOURCES else "",
         )
         ride.save()
-        ride.source_file.save(
-            f"fahrt.{parsed.format}", ContentFile(content), save=False
-        )
+        ride_source.store(ride, content, parsed.format)
         ride.save(update_fields=["source_file"])
 
     # Wetter & Co. nach dem Commit: Open-Meteo kann dauern, und die Fahrt soll
     # auch dann stehen, wenn das Wetter ausfällt.
-    _enrich_safely(ride, profile, parsed.stream_data())
+    if bulk:
+        save_stream(ride, thin(parsed.stream_data()), None)
+        settle_later(profile, ride)
+    else:
+        _enrich_safely(ride, profile, parsed.stream_data())
     return IngestResult(ride, created=True)
+
+
+def _refuse_duplicate(
+    profile: Profile,
+    source: str,
+    *,
+    start_utc: datetime,
+    start_local: datetime,
+    distance_m: float | None,
+    elapsed_s: int,
+) -> None:
+    """Wirft `DuplicateRide`, wenn die Fahrt unter anderer `external_id` schon da ist."""
+    duplicate = find_matching_ride(
+        profile, start_utc=start_utc, start_local=start_local, distance_m=distance_m
+    )
+    if duplicate is None and source in AUTOMATIC_SOURCES:
+        duplicate = find_overlapping_ride(
+            profile, start_utc=start_utc, elapsed_s=elapsed_s
+        )
+    if duplicate is not None:
+        raise DuplicateRide(duplicate)
 
 
 def ingest_manual(
@@ -170,14 +208,22 @@ def ingest_manual(
     bike: Bike | None,
     external_id: uuid.UUID | None,
     client_zone: str | None = None,
+    source: str = RideSource.MANUAL,
+    figures: dict[str, float | int | None] | None = None,
+    indoor: str = "",
+    bulk: bool = False,
 ) -> IngestResult:
     """
     Eine Fahrt ohne Datei. `start_local` ist die Wanduhrzeit, wie der Nutzer sie
     eingibt (ohne Zone), und wird so gespeichert, wie Strava `start_date_local`
     speichert. Ohne Ort gibt es kein Wetter; km und Tage zählen trotzdem.
+
+    Was jemand von Hand einträgt, meint er so. Kommt die Fahrt von selbst
+    (`AUTOMATIC_SOURCES`), wird sie wie eine Datei mit den vorhandenen verglichen.
     """
     naive = start_local.replace(tzinfo=None)
     zone = zone_for(None, None, client_zone)
+    start_utc = naive.replace(tzinfo=zone).astimezone(dt_timezone.utc)
     with transaction.atomic():
         Profile.objects.select_for_update().filter(pk=profile.pk).first()
         if external_id is not None:
@@ -186,18 +232,32 @@ def ingest_manual(
             ).first()
             if existing is not None:
                 return IngestResult(existing, created=False)
+        if source in AUTOMATIC_SOURCES:
+            _refuse_duplicate(
+                profile,
+                source,
+                start_utc=start_utc,
+                start_local=naive.replace(tzinfo=dt_timezone.utc),
+                distance_m=distance_m,
+                elapsed_s=elapsed_s,
+            )
         ride = Ride.objects.create(
             athlete=profile,
             bike=bike,
-            source=RideSource.MANUAL,
+            source=source,
             external_id=external_id or uuid.uuid4(),
             name=(name or _default_name(naive))[:255],
             distance=distance_m,
             start_date=naive.replace(tzinfo=dt_timezone.utc),
-            start_date_utc=naive.replace(tzinfo=zone).astimezone(dt_timezone.utc),
+            start_date_utc=start_utc,
             elapsed_time=elapsed_s,
+            indoor=indoor,
+            **(figures or {}),
         )
-    _enrich_safely(ride, profile, None)
+    if bulk:
+        settle_later(profile, ride)
+    else:
+        _enrich_safely(ride, profile, None)
     return IngestResult(ride, created=True)
 
 

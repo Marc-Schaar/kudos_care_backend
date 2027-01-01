@@ -1,7 +1,7 @@
 """
-Warum bekommt ein Rad keine Warn- oder Vorhersage-Mail?
+Warum kommt zu einem Rad keine Nachricht?
 
-Geht dieselben Schritte wie die täglichen Beat-Tasks (`app_notifications.tasks`), ohne
+Geht dieselben Schritte wie der Durchgang am Morgen (`app_notifications/daily.py`), ohne
 etwas zu verschicken oder zu speichern, und sagt je Profil und Rad, an welcher Stelle es
 hängenbleibt: keine Adresse, abgeschaltet, nichts fällig, schon gemeldet (Dedupe), zu
 wenig Fahrten für eine Vorhersage, Vorhersage schon für dieses Datum verschickt.
@@ -26,6 +26,7 @@ from app_maintenance.api.services import (
 )
 from app_maintenance.api.usage import RideLedger
 from app_maintenance.models import Bike, ComponentSlot, WarnLevel
+from app_notifications.models import NoticeState
 
 ALERTING = (WarnLevel.WARN, WarnLevel.CRITICAL)
 
@@ -41,7 +42,8 @@ class Command(BaseCommand):
         out(f"EMAIL_BACKEND: {settings.EMAIL_BACKEND}")
         out(f"EMAIL_HOST gesetzt: {bool(getattr(settings, 'EMAIL_HOST', ''))}")
         out(
-            f"Beat-Stunde (MAINTENANCE_EMAIL_CHECK_HOUR): {settings.MAINTENANCE_EMAIL_CHECK_HOUR}"
+            "Nachricht am Morgen ab (Ortszeit des Nutzers): "
+            f"{settings.MAINTENANCE_EMAIL_CHECK_HOUR} Uhr"
         )
         self._celery(out)
 
@@ -59,10 +61,14 @@ class Command(BaseCommand):
                 f"== Profil {profile.pk}: Adresse {'ja' if has_email else 'NEIN'}, "
                 f"Benachrichtigungen {'an' if profile.email_notifications_enabled else 'AUS'}"
             )
-            if not has_email or not profile.email_notifications_enabled:
-                out(
-                    "   -> bekommt gar keine Wartungs-Mails (Beat-Tasks überspringen das Profil)."
-                )
+            devices = profile.push_subscriptions.count()
+            state = NoticeState.objects.filter(profile=profile).first()
+            out(
+                f"   Zeitzone {profile.timezone}, {devices} angemeldete Geräte, "
+                f"letzte Nachricht: {state.sent_on if state else None}"
+            )
+            if not devices and not (has_email and profile.email_notifications_enabled):
+                out("   -> bekommt gar keine Nachrichten.")
 
             warnings = get_new_component_warnings(profile)
             predictions = get_predicted_unsafe_bikes(profile)

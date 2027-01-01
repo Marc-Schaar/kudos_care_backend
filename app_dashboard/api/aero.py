@@ -33,6 +33,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 import numpy as np
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_noop
 
 from .wind import calculate_heading, haversine_km, hour_epochs, weather_at
 
@@ -105,10 +107,10 @@ CRR_OTHER = 0.006
 
 #: Feste Vorgaben für die Positionstaste, umbenennbar (Radcomputer-Einstellungen).
 POSITION_NAMES = {
-    "hoods": "Bremsgriffe",
-    "drops": "Unterlenker",
-    "tops": "Oberlenker",
-    "aerobars": "Aufleger",
+    "hoods": gettext_noop("Bremsgriffe"),
+    "drops": gettext_noop("Unterlenker"),
+    "tops": gettext_noop("Oberlenker"),
+    "aerobars": gettext_noop("Aufleger"),
 }
 MAX_POSITIONS = 4
 MAX_POSITION_NAME = 20
@@ -571,8 +573,8 @@ def _suggest_changes(calm: list[_Window]) -> list[dict]:
     # Häufung zählt die deutlichste.
     chosen: list[tuple[float, float]] = []
     gap = SUGGEST_RUN * WINDOW_S * 2
-    for _, t, change in sorted(candidates, reverse=True):
-        if all(abs(t - other) > gap for other, _ in chosen):
+    for _size, t, change in sorted(candidates, reverse=True):
+        if all(abs(t - other) > gap for other, _change in chosen):
             chosen.append((t, change))
     return [
         {"t": round(t), "change_pct": round(change * 100, 1)}
@@ -710,7 +712,7 @@ def analyse(inp: AeroInputs) -> dict:
     ):
         entry: dict = {
             "key": key,
-            "name": names.get(key, key) if key else "Ohne Markierung",
+            "name": names.get(key, key) if key else gettext_noop("Ohne Markierung"),
             "is_base": key == base,
             "minutes": round(minutes.get(key, 0), 1),
             "calm_minutes": round(calm_minutes.get(key, 0), 1),
@@ -842,25 +844,44 @@ def ride_aero(ride, profile, refresh: bool = False) -> dict:
     return result
 
 
+def localized(result: dict) -> dict:
+    """
+    Dieselbe Auswertung mit Positionsnamen in der Sprache der Anfrage. Gespeichert sind
+    die deutschen Vorgaben; selbst vergebene Namen bleiben, wie sie sind.
+    """
+
+    def named(entry: dict) -> dict:
+        return {**entry, "name": _(entry["name"])} if entry.get("name") else entry
+
+    out = dict(result)
+    if out.get("base"):
+        out["base"] = named(out["base"])
+    if out.get("positions"):
+        out["positions"] = [named(entry) for entry in out["positions"]]
+    return out
+
+
 def validate_markers(value) -> list[dict]:
     """Form der Positionsmarken; geteilt von Import und PATCH. Wirft ValueError."""
     if value in (None, ""):
         return []
     if not isinstance(value, list):
-        raise ValueError("Erwartet eine Liste von Marken.")
+        raise ValueError(_("Erwartet eine Liste von Marken."))
     if len(value) > MAX_MARKERS:
-        raise ValueError(f"Höchstens {MAX_MARKERS} Marken.")
+        raise ValueError(_("Höchstens {max} Marken.").format(max=MAX_MARKERS))
     out = []
     for item in value:
         if not isinstance(item, dict):
-            raise ValueError("Jede Marke braucht t und key.")
+            raise ValueError(_("Jede Marke braucht t und key."))
         t, key = item.get("t"), item.get("key")
         if not isinstance(t, (int, float)) or isinstance(t, bool) or t < 0:
-            raise ValueError("t muss eine Sekundenzahl ab Start sein.")
+            raise ValueError(_("t muss eine Sekundenzahl ab Start sein."))
         if key not in POSITION_NAMES:
-            raise ValueError("Unbekannte Position.")
+            raise ValueError(_("Unbekannte Position."))
         name = item.get("name") or POSITION_NAMES[key]
         if not isinstance(name, str) or len(name.strip()) > MAX_POSITION_NAME:
-            raise ValueError(f"Namen höchstens {MAX_POSITION_NAME} Zeichen.")
+            raise ValueError(
+                _("Namen höchstens {max} Zeichen.").format(max=MAX_POSITION_NAME)
+            )
         out.append({"t": round(float(t), 1), "key": key, "name": name.strip()})
     return sorted(out, key=lambda m: m["t"])

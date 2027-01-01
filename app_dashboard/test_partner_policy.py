@@ -1,5 +1,6 @@
 """
-Keine KI auf Strava-Daten (`api/strava_policy.py`, Stravas API Policy §5.3).
+Keine KI auf Daten von Strava und Wahoo (`api/partner_policy.py`, Stravas API Policy §5.3,
+Wahoos API Agreement §6).
 
 Kernfälle: eine Fahrt aus Strava bekommt keinen KI-Text, auch nicht aus dem Cache; eine
 selbst aufgezeichnete und danach hochgeladene Fahrt schon. Teile und Räder hängen an den
@@ -78,6 +79,23 @@ class RideTextTests(StravaPolicyTestBase):
         self.assertEqual(response.data["code"], CODE)
         get_provider.return_value.generate_text.assert_not_called()
 
+    def test_the_same_holds_for_a_ride_from_wahoo(self):
+        ride = self.ride(RideSource.WAHOO, ai_summary="Alt")
+        with self._provider() as get_provider:
+            summary = self.client.get(f"/api/activities/{ride.id}/summary/")
+            impact = self.client.get(f"/api/activities/{ride.id}/wear-impact/")
+
+        self.assertEqual(summary.data["code"], CODE)
+        self.assertTrue(impact.data["strava_data"])
+        get_provider.return_value.generate_text.assert_not_called()
+
+    def test_a_ride_from_wahoo_does_not_go_on_to_strava(self):
+        ride = self.ride(RideSource.WAHOO)
+        response = self.client.post(f"/api/activities/{ride.id}/strava-upload/")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["code"], "wahoo_ride")
+
     def test_cached_summary_of_a_strava_ride_is_not_served(self):
         ride = self.ride(RideSource.STRAVA, strava_id=1, ai_summary="Alt")
         response = self.client.get(f"/api/activities/{ride.id}/summary/")
@@ -130,6 +148,13 @@ class ComponentAndBikeTextTests(StravaPolicyTestBase):
         for response in responses:
             self.assertEqual(response.status_code, 403, response.data)
             self.assertEqual(response.data["code"], CODE)
+        generate.assert_not_called()
+
+    def test_so_does_one_from_wahoo(self):
+        self.ride(RideSource.WAHOO)
+        responses, generate = self._get_all()
+
+        self.assertEqual({response.status_code for response in responses}, {403})
         generate.assert_not_called()
 
     def test_own_rides_only_are_fine(self):

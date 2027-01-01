@@ -3,6 +3,7 @@ Fahrten ohne Strava: Datei-Import (GPX/TCX/FIT), Radcomputer, manuelle Fahrt
 (`api/ride_files.py`, `api/ingest.py`, `api/ride_matching.py`).
 """
 
+import gzip
 import os
 import shutil
 import tempfile
@@ -17,6 +18,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from app_auth.testing import make_profile
+from app_dashboard import ride_source
 from app_dashboard.api.ride_files import RideFileError, parse_ride_file
 from app_dashboard.models import Ride, RideSource, RideStream
 from app_dashboard.ride_file_samples import make_fit, make_gpx, make_tcx
@@ -44,6 +46,14 @@ class ParseRideFileTests(SimpleTestCase):
         self.assertEqual(ride.format, "tcx")
         self.assertEqual(ride.start_utc, SUMMER)
         self.assertEqual(ride.distance_m, 2500.0)
+
+    def test_nan_in_a_file_is_no_number(self):
+        """Gespeichert ließe sich die Fahrtenliste nicht mehr ausliefern."""
+        for broken in (float("nan"), float("inf")):
+            with self.subTest(broken=broken):
+                ride = parse_ride_file(make_tcx(SUMMER, lap_distance=broken), "x.tcx")
+
+                self.assertEqual(ride.distance_m, 1500.0)
 
     def test_fit_with_the_real_decoder(self):
         ride = parse_ride_file(make_fit(SUMMER, total_distance=2600.0), "x.fit")
@@ -149,7 +159,8 @@ class ActivityImportTests(RideImportTestCase):
 
         ride = Ride.objects.get(pk=res.data["id"])
         with ride.source_file.open("rb") as fh:
-            self.assertEqual(fh.read(), content)
+            self.assertEqual(gzip.decompress(fh.read()), content)
+        self.assertEqual(ride_source.read(ride), (content, "fit"))
         self.assertTrue(ride.source_file.path.startswith(self.files_root))
         # Die Liste nennt die Datei nicht.
         listed = self.client.get("/api/activities/").data[0]

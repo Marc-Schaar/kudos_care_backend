@@ -4,6 +4,7 @@ import requests
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
 from django.utils import timezone
+from django.utils.translation import gettext_noop
 
 from app_auth.models import StravaConnection
 
@@ -25,7 +26,9 @@ def run_strava_sync(connection_id):
         connection.sync_error = ""
     except SoftTimeLimitExceeded:
         connection.sync_status = "error"
-        connection.sync_error = "Synchronisation abgebrochen (Zeitlimit überschritten)"
+        connection.sync_error = gettext_noop(
+            "Synchronisation abgebrochen (Zeitlimit überschritten)"
+        )
         logger.error(
             "Strava-Sync für Athlet %s abgebrochen (Soft Time Limit).",
             connection.athlete_id,
@@ -34,18 +37,20 @@ def run_strava_sync(connection_id):
         connection.sync_status = "error"
         status_code = e.response.status_code if e.response is not None else None
         if status_code == 403:
-            connection.sync_error = (
+            connection.sync_error = gettext_noop(
                 "Strava-Zugriff unzureichend. Bitte Strava-Konto neu verbinden."
             )
         else:
-            connection.sync_error = "Synchronisation mit Strava fehlgeschlagen"
+            connection.sync_error = gettext_noop(
+                "Synchronisation mit Strava fehlgeschlagen"
+            )
         logger.exception(
             "Strava-Sync für Athlet %s fehlgeschlagen (Strava-API-Fehler).",
             connection.athlete_id,
         )
     except Exception:
         connection.sync_status = "error"
-        connection.sync_error = "Synchronisation fehlgeschlagen"
+        connection.sync_error = gettext_noop("Synchronisation fehlgeschlagen")
         logger.exception(
             "Strava-Sync für Athlet %s fehlgeschlagen.", connection.athlete_id
         )
@@ -81,6 +86,17 @@ def upload_ride_to_strava(self, ride_id: int):
                 "Upload von Fahrt %s: Strava hat nicht geantwortet.", ride_id
             )
             return "timeout"
+    return outcome
+
+
+@shared_task(bind=True, max_retries=24)
+def settle_bulk_import(self, profile_id: int, ride_id: int) -> str:
+    """Nach dem Mitbringen vieler Fahrten einmal rechnen (`bulk_import.py`)."""
+    from .bulk_import import WAIT_FOR_WEATHER_S, settle
+
+    outcome = settle(profile_id, ride_id)
+    if outcome == "wetter läuft noch" and not self.request.is_eager:
+        raise self.retry(countdown=WAIT_FOR_WEATHER_S)
     return outcome
 
 

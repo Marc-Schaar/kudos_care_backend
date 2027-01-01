@@ -1,0 +1,2324 @@
+[
+ {
+  "de": "Das bisherige Passwort stimmt nicht.",
+  "en": "Your current password is not correct.",
+  "it": "La password attuale non è corretta."
+ },
+ {
+  "de": "Konto bei Kudos Care anlegen",
+  "en": "Create your Kudos Care account",
+  "it": "Crea il tuo account Kudos Care"
+ },
+ {
+  "de": "Adresse bestätigen",
+  "en": "Confirm your address",
+  "it": "Conferma l’indirizzo"
+ },
+ {
+  "de": "Neues Passwort festlegen",
+  "en": "Set a new password",
+  "it": "Imposta una nuova password"
+ },
+ {
+  "de": "Dein Anmeldelink für Kudos Care",
+  "en": "Your sign-in link for Kudos Care",
+  "it": "Il tuo link di accesso a Kudos Care"
+ },
+ {
+  "de": "Die Mail konnte gerade nicht verschickt werden. Bitte versuch es gleich noch einmal.",
+  "en": "The email could not be sent just now. Please try again in a moment.",
+  "it": "Non è stato possibile inviare l’email. Riprova tra un attimo."
+ },
+ {
+  "de": "Diese Adresse gehört schon zu einem anderen Konto.",
+  "en": "This address already belongs to another account.",
+  "it": "Questo indirizzo appartiene già a un altro account."
+ },
+ {
+  "de": "Adresse oder Passwort stimmen nicht.",
+  "en": "The address or password is not correct.",
+  "it": "Indirizzo o password non corretti."
+ },
+ {
+  "de": "Bestätige zuerst deine E-Mail-Adresse: mit ihr meldest du dich zusammen mit dem Passwort an.",
+  "en": "Confirm your email address first: you use it together with the password to sign in.",
+  "it": "Conferma prima il tuo indirizzo email: ti serve per accedere insieme alla password."
+ },
+ {
+  "de": "Der Link ist abgelaufen oder wurde schon benutzt. Fordere einfach einen neuen an.",
+  "en": "The link has expired or was already used. Just request a new one.",
+  "it": "Il link è scaduto o è già stato usato. Richiedine uno nuovo."
+ },
+ {
+  "de": "Der Code stimmt nicht oder ist abgelaufen.",
+  "en": "The code is wrong or has expired.",
+  "it": "Il codice è sbagliato o scaduto."
+ },
+ {
+  "de": "Es ist keine Adresse eingetragen.",
+  "en": "No address has been entered.",
+  "it": "Non è stato inserito nessun indirizzo."
+ },
+ {
+  "de": "Diese Zeitzone kennen wir nicht.",
+  "en": "We don’t know this time zone.",
+  "it": "Non conosciamo questo fuso orario."
+ },
+ {
+  "de": "Mindestens eine Einstellung angeben.",
+  "en": "Provide at least one setting.",
+  "it": "Indica almeno un’impostazione."
+ },
+ {
+  "de": "Erfolgreich mit Strava verbunden!",
+  "en": "Connected to Strava.",
+  "it": "Collegato a Strava."
+ },
+ {
+  "de": "Nicht eingeloggt",
+  "en": "Not signed in",
+  "it": "Accesso non effettuato"
+ },
+ {
+  "de": "Dafür muss zuerst das Wetter eingeschaltet sein.",
+  "en": "The weather has to be switched on first.",
+  "it": "Prima devi attivare il meteo."
+ },
+ {
+  "de": "Löschen muss bestätigt werden (?confirm=true). Alle Fahrten, Bikes und Komponenten werden dabei entfernt.",
+  "en": "Deleting has to be confirmed (?confirm=true). All rides, bikes and parts are removed.",
+  "it": "L’eliminazione va confermata (?confirm=true). Uscite, bici e componenti vengono rimossi."
+ },
+ {
+  "de": "Dein Pro-Abo ließ sich gerade nicht kündigen, deshalb ist das Konto noch da. Bitte versuch es später noch einmal.",
+  "en": "Your Pro subscription could not be canceled just now, so the account is still there. Please try again later.",
+  "it": "Non è stato possibile disdire l’abbonamento Pro, quindi l’account esiste ancora. Riprova più tardi."
+ },
+ {
+  "de": "Dieses Strava-Konto ist schon mit einem anderen Kudos-Care-Konto verbunden.",
+  "en": "This Strava account is already connected to another Kudos Care account.",
+  "it": "Questo account Strava è già collegato a un altro account Kudos Care."
+ },
+ {
+  "de": "Dein Konto ist schon mit einem anderen Strava-Konto verbunden. Trenne es zuerst.",
+  "en": "Your account is already connected to another Strava account. Disconnect it first.",
+  "it": "Il tuo account è già collegato a un altro account Strava. Scollegalo prima."
+ },
+ {
+  "de": "Für KI-Texte brauchen wir erst deine Einwilligung.",
+  "en": "We need your consent before AI can write texts for you.",
+  "it": "Per i testi dell’IA ci serve prima il tuo consenso."
+ },
+ {
+  "de": "Strava ist nicht verbunden.",
+  "en": "Strava is not connected.",
+  "it": "Strava non è collegato."
+ },
+ {
+  "de": "Zugriff auf private Aktivitäten wurde nicht erlaubt.",
+  "en": "Access to private activities was not allowed.",
+  "it": "L’accesso alle attività private non è stato consentito."
+ },
+ {
+  "de": "Strava-Token-Austausch fehlgeschlagen",
+  "en": "Exchanging the Strava token failed",
+  "it": "Scambio del token Strava non riuscito"
+ },
+ {
+  "de": "Strava hat keinen Athleten mitgeliefert.",
+  "en": "Strava did not send an athlete.",
+  "it": "Strava non ha inviato alcun atleta."
+ },
+ {
+  "de": "Verbindungsfehler zur Strava API",
+  "en": "Could not reach the Strava API",
+  "it": "Connessione all’API di Strava non riuscita"
+ },
+ {
+  "de": "Das gehört zu Kudos Pro.",
+  "en": "This is part of Kudos Pro.",
+  "it": "Fa parte di Kudos Pro."
+ },
+ {
+  "de": "Bremsgriffe",
+  "en": "Hoods",
+  "it": "Leve freno"
+ },
+ {
+  "de": "Unterlenker",
+  "en": "Drops",
+  "it": "Presa bassa"
+ },
+ {
+  "de": "Oberlenker",
+  "en": "Tops",
+  "it": "Presa alta"
+ },
+ {
+  "de": "Aufleger",
+  "en": "Aero bars",
+  "it": "Prolunghe"
+ },
+ {
+  "de": "Erwartet eine Liste von Marken.",
+  "en": "Expected a list of markers.",
+  "it": "Prevista una lista di marcature."
+ },
+ {
+  "de": "Ohne Markierung",
+  "en": "Not marked",
+  "it": "Senza marcatura"
+ },
+ {
+  "de": "Jede Marke braucht t und key.",
+  "en": "Every marker needs t and key.",
+  "it": "Ogni marcatura richiede t e key."
+ },
+ {
+  "de": "t muss eine Sekundenzahl ab Start sein.",
+  "en": "t must be a number of seconds from the start.",
+  "it": "t deve essere un numero di secondi dalla partenza."
+ },
+ {
+  "de": "Unbekannte Position.",
+  "en": "Unknown position.",
+  "it": "Posizione sconosciuta."
+ },
+ {
+  "de": "Höchstens {max} Marken.",
+  "en": "At most {max} markers.",
+  "it": "Al massimo {max} marcature."
+ },
+ {
+  "de": "Namen höchstens {max} Zeichen.",
+  "en": "Names can have at most {max} characters.",
+  "it": "I nomi possono avere al massimo {max} caratteri."
+ },
+ {
+  "de": "Nord",
+  "en": "the north",
+  "it": "nord"
+ },
+ {
+  "de": "Nordost",
+  "en": "the northeast",
+  "it": "nord-est"
+ },
+ {
+  "de": "Ost",
+  "en": "the east",
+  "it": "est"
+ },
+ {
+  "de": "Südost",
+  "en": "the southeast",
+  "it": "sud-est"
+ },
+ {
+  "de": "Süd",
+  "en": "the south",
+  "it": "sud"
+ },
+ {
+  "de": "Südwest",
+  "en": "the southwest",
+  "it": "sud-ovest"
+ },
+ {
+  "de": "West",
+  "en": "the west",
+  "it": "ovest"
+ },
+ {
+  "de": "Nordwest",
+  "en": "the northwest",
+  "it": "nord-ovest"
+ },
+ {
+  "de": "Klar",
+  "en": "Clear",
+  "it": "Sereno"
+ },
+ {
+  "de": "Heiter",
+  "en": "Mostly sunny",
+  "it": "Poco nuvoloso"
+ },
+ {
+  "de": "Wolkig",
+  "en": "Cloudy",
+  "it": "Nuvoloso"
+ },
+ {
+  "de": "Bedeckt",
+  "en": "Overcast",
+  "it": "Coperto"
+ },
+ {
+  "de": "Nebel",
+  "en": "Fog",
+  "it": "Nebbia"
+ },
+ {
+  "de": "Niesel",
+  "en": "Drizzle",
+  "it": "Pioviggine"
+ },
+ {
+  "de": "Regen",
+  "en": "Rain",
+  "it": "Pioggia"
+ },
+ {
+  "de": "Gefrierender Regen",
+  "en": "Freezing rain",
+  "it": "Pioggia gelata"
+ },
+ {
+  "de": "Schnee",
+  "en": "Snow",
+  "it": "Neve"
+ },
+ {
+  "de": "Schauer",
+  "en": "Showers",
+  "it": "Rovesci"
+ },
+ {
+  "de": "Schneeschauer",
+  "en": "Snow showers",
+  "it": "Rovesci di neve"
+ },
+ {
+  "de": "Gewitter",
+  "en": "Thunderstorms",
+  "it": "Temporali"
+ },
+ {
+  "de": "Zu Fahrten, die über Strava oder Wahoo kommen, erlauben deren Regeln keine KI-Texte. Die berechneten Zahlen bleiben.",
+  "en": "The rules of Strava and Wahoo don’t allow AI texts about rides that come from them. The calculated numbers stay.",
+  "it": "Le regole di Strava e Wahoo non consentono testi dell’IA sulle uscite che arrivano da lì. I numeri calcolati restano."
+ },
+ {
+  "de": "Diese Fahrt kommt von Strava. Stravas Regeln erlauben nicht, sie von hier aus mit anderen zu teilen.",
+  "en": "This ride comes from Strava. Strava’s rules don’t allow sharing it with others from here.",
+  "it": "Questa uscita proviene da Strava. Le regole di Strava non consentono di condividerla con altri da qui."
+ },
+ {
+  "de": "Die Datei ist leer.",
+  "en": "The file is empty.",
+  "it": "Il file è vuoto."
+ },
+ {
+  "de": "Die Datei ist größer als 25 MB.",
+  "en": "The file is larger than 25 MB.",
+  "it": "Il file supera i 25 MB."
+ },
+ {
+  "de": "Die Datei enthält keine Zeitangaben. Eine geplante Route ist noch keine Fahrt — lade die aufgezeichnete Datei hoch.",
+  "en": "The file contains no times. A planned route is not a ride yet: upload the recorded file.",
+  "it": "Il file non contiene orari. Un percorso pianificato non è ancora un’uscita: carica il file registrato."
+ },
+ {
+  "de": "Die Fahrt liegt in der Zukunft.",
+  "en": "The ride is in the future.",
+  "it": "L’uscita è nel futuro."
+ },
+ {
+  "de": "Die Datei enthält zu viele Punkte.",
+  "en": "The file contains too many points.",
+  "it": "Il file contiene troppi punti."
+ },
+ {
+  "de": "Die TCX-Datei enthält keine Aktivität.",
+  "en": "The TCX file contains no activity.",
+  "it": "Il file TCX non contiene attività."
+ },
+ {
+  "de": "Die Datei enthält keine aufgezeichnete Fahrt.",
+  "en": "The file doesn’t contain a recorded ride.",
+  "it": "Il file non contiene un’uscita registrata."
+ },
+ {
+  "de": "Die Datei ist kein gültiges XML.",
+  "en": "The file is not valid XML.",
+  "it": "Il file non è un XML valido."
+ },
+ {
+  "de": "Die Datei enthält nicht erlaubte XML-Konstrukte.",
+  "en": "The file contains XML that is not allowed.",
+  "it": "Il file contiene costrutti XML non consentiti."
+ },
+ {
+  "de": "Die FIT-Datei ist beschädigt oder unvollständig.",
+  "en": "The FIT file is damaged or incomplete.",
+  "it": "Il file FIT è danneggiato o incompleto."
+ },
+ {
+  "de": "Unbekanntes Format. Unterstützt werden GPX, TCX und FIT.",
+  "en": "Unknown format. GPX, TCX and FIT are supported.",
+  "it": "Formato sconosciuto. Sono supportati GPX, TCX e FIT."
+ },
+ {
+  "de": "Unbekannte Zeitzone.",
+  "en": "Unknown time zone.",
+  "it": "Fuso orario sconosciuto."
+ },
+ {
+  "de": "Nichts zu ändern.",
+  "en": "Nothing to change.",
+  "it": "Niente da modificare."
+ },
+ {
+  "de": "Kein gültiges JSON.",
+  "en": "Not valid JSON.",
+  "it": "JSON non valido."
+ },
+ {
+  "de": "Radfahrt",
+  "en": "Ride",
+  "it": "Uscita in bici"
+ },
+ {
+  "de": "Strava ist nicht mehr verbunden.",
+  "en": "Strava is no longer connected.",
+  "it": "Strava non è più collegato."
+ },
+ {
+  "de": "Die Strava-Verbindung ist abgelaufen. Bitte neu verbinden.",
+  "en": "The connection to Strava has expired. Please connect again.",
+  "it": "Il collegamento a Strava è scaduto. Collegalo di nuovo."
+ },
+ {
+  "de": "Synchronisation abgebrochen (Zeitlimit überschritten)",
+  "en": "Sync stopped (time limit reached)",
+  "it": "Sincronizzazione interrotta (tempo scaduto)"
+ },
+ {
+  "de": "Synchronisation fehlgeschlagen",
+  "en": "Sync failed",
+  "it": "Sincronizzazione non riuscita"
+ },
+ {
+  "de": "Strava-Zugriff unzureichend. Bitte Strava-Konto neu verbinden.",
+  "en": "Strava access is not sufficient. Please reconnect your Strava account.",
+  "it": "Accesso a Strava insufficiente. Ricollega il tuo account Strava."
+ },
+ {
+  "de": "Synchronisation mit Strava fehlgeschlagen",
+  "en": "Syncing with Strava failed",
+  "it": "Sincronizzazione con Strava non riuscita"
+ },
+ {
+  "de": "Manuell abgebrochen",
+  "en": "Canceled by hand",
+  "it": "Interrotta a mano"
+ },
+ {
+  "de": "Diese Fahrt kommt von Strava.",
+  "en": "This ride comes from Strava.",
+  "it": "Questa uscita arriva da Strava."
+ },
+ {
+  "de": "Diese Fahrt kommt von Wahoo. Zu Strava schickt sie die Wahoo-App, wenn du dort beides verbindest.",
+  "en": "This ride comes from Wahoo. The Wahoo app sends it to Strava if you connect the two there.",
+  "it": "Questa uscita arriva da Wahoo. È l’app Wahoo a inviarla a Strava, se lì colleghi i due servizi."
+ },
+ {
+  "de": "Für den Upload fehlt die Strava-Erlaubnis „Aktivitäten hochladen“.",
+  "en": "The Strava permission “Upload activities” is missing.",
+  "it": "Manca il permesso di Strava «Caricare attività»."
+ },
+ {
+  "de": "Trennen muss bestätigt werden (?confirm=true). Dabei werden alle Fahrten gelöscht, die von Strava kommen.",
+  "en": "Disconnecting has to be confirmed (?confirm=true). All rides that come from Strava are deleted.",
+  "it": "Lo scollegamento va confermato (?confirm=true). Tutte le uscite provenienti da Strava vengono eliminate."
+ },
+ {
+  "de": "Laut Datei war das keine Radfahrt.",
+  "en": "According to the file, this was not a bike ride.",
+  "it": "Secondo il file non era un’uscita in bici."
+ },
+ {
+  "de": "Diese Fahrt kommt von Strava. Lösche sie dort, sonst käme sie beim nächsten Abgleich zurück.",
+  "en": "This ride comes from Strava. Delete it there, otherwise the next sync would bring it back.",
+  "it": "Questa uscita arriva da Strava. Eliminala lì, altrimenti tornerebbe con la prossima sincronizzazione."
+ },
+ {
+  "de": "Keine Fahrtdaten für eine Zusammenfassung vorhanden.",
+  "en": "There is no ride data for a summary.",
+  "it": "Non ci sono dati dell’uscita per un riassunto."
+ },
+ {
+  "de": "KI-Zusammenfassung aktuell nicht verfügbar. Bitte später erneut versuchen.",
+  "en": "The AI summary is not available right now. Please try again later.",
+  "it": "Il riassunto dell’IA non è disponibile al momento. Riprova più tardi."
+ },
+ {
+  "de": "Für diese Fahrt sind keine Komponenten hinterlegt.",
+  "en": "No parts are recorded for this ride.",
+  "it": "Per questa uscita non ci sono componenti registrati."
+ },
+ {
+  "de": "Diese Fahrt ist schon da.",
+  "en": "This ride is already here.",
+  "it": "Questa uscita c’è già."
+ },
+ {
+  "de": "Passt nicht zur ermittelten Ausstattung.",
+  "en": "Does not match the equipment found for this bike.",
+  "it": "Non corrisponde all’allestimento trovato."
+ },
+ {
+  "de": "Das Datum darf nicht in der Zukunft liegen.",
+  "en": "The date cannot be in the future.",
+  "it": "La data non può essere nel futuro."
+ },
+ {
+  "de": "Das Teil passt nicht auf diesen Platz. Umziehen geht nur auf einen Platz gleicher Art am selben Rad.",
+  "en": "The part does not fit in this spot. You can only move it to the same kind of spot on the same bike.",
+  "it": "Il componente non va bene in questa posizione. Puoi spostarlo solo in una posizione dello stesso tipo sulla stessa bici."
+ },
+ {
+  "de": "Das lässt sich nicht mehr zurücknehmen.",
+  "en": "This can no longer be undone.",
+  "it": "Non si può più annullare."
+ },
+ {
+  "de": "Das Einbaudatum darf nicht in der Zukunft liegen.",
+  "en": "The installation date cannot be in the future.",
+  "it": "La data di montaggio non può essere nel futuro."
+ },
+ {
+  "de": "Diese Baugruppe lässt sich nicht koppeln.",
+  "en": "This part group cannot be linked.",
+  "it": "Questo gruppo non si può abbinare."
+ },
+ {
+  "de": "Dieses Teil lässt sich nicht koppeln.",
+  "en": "This part cannot be linked.",
+  "it": "Questo componente non si può abbinare."
+ },
+ {
+  "de": "Es gibt keinen Eintrag zum Zurücknehmen.",
+  "en": "There is no entry to undo.",
+  "it": "Non c’è nessuna voce da annullare."
+ },
+ {
+  "de": "Zwei Laufräder derselben Seite können nicht gleichzeitig am Rad sein.",
+  "en": "Two wheels for the same side cannot be on the bike at the same time.",
+  "it": "Due ruote dello stesso lato non possono essere montate insieme."
+ },
+ {
+  "de": "'{assembly}' ist ausgemustert. Ziehe das Teil zuerst auf eine andere Baugruppe um.",
+  "en": "“{assembly}” is retired. Move the part to another part group first.",
+  "it": "«{assembly}» è dismesso. Sposta prima il componente in un altro gruppo."
+ },
+ {
+  "de": "'{component}' ist erst seit {installed_at} am Rad. Das Datum muss danach liegen.",
+  "en": "“{component}” has only been on the bike since {installed_at}. The date has to be later.",
+  "it": "«{component}» è sulla bici solo dal {installed_at}. La data deve essere successiva."
+ },
+ {
+  "de": "'{component}' war nach diesem Datum noch im Einsatz. Das Datum muss nach dem letzten Einsatz liegen.",
+  "en": "“{component}” was still in use after this date. The date has to be after its last use.",
+  "it": "«{component}» era ancora in uso dopo questa data. La data deve essere successiva all’ultimo utilizzo."
+ },
+ {
+  "de": "'{component}' war bis {last_end} noch anderweitig im Einsatz. Das Datum muss danach liegen.",
+  "en": "“{component}” was in use elsewhere until {last_end}. The date has to be later.",
+  "it": "«{component}» era in uso altrove fino al {last_end}. La data deve essere successiva."
+ },
+ {
+  "de": "'{component}' ist nicht montiert.",
+  "en": "“{component}” is not on the bike.",
+  "it": "«{component}» non è montato."
+ },
+ {
+  "de": "'{assembly}' ist ausgemustert und kann nicht aufgezogen werden. Stelle es zuerst wieder her.",
+  "en": "“{assembly}” is retired and cannot be put on. Restore it first.",
+  "it": "«{assembly}» è dismesso e non si può montare. Ripristinalo prima."
+ },
+ {
+  "de": "Für '{group}' gibt es an diesem Rad bereits einen Eintrag.",
+  "en": "There is already an entry for “{group}” on this bike.",
+  "it": "Per «{group}» c’è già una voce su questa bici."
+ },
+ {
+  "de": "'{outgoing}' ist erst danach aufgezogen worden. Das Datum muss danach liegen.",
+  "en": "“{outgoing}” was only put on after that. The date has to be later.",
+  "it": "«{outgoing}» è stato montato solo dopo. La data deve essere successiva."
+ },
+ {
+  "de": "'{incoming}' war nach diesem Datum noch am Rad. Das Datum muss danach liegen.",
+  "en": "“{incoming}” was still on the bike after this date. The date has to be later.",
+  "it": "«{incoming}» era ancora sulla bici dopo questa data. La data deve essere successiva."
+ },
+ {
+  "de": "'{group}' ist ein Bereich, keine Baugruppe: dort werden die Teile einzeln getauscht.",
+  "en": "“{group}” is an area, not a part group: its parts are replaced one by one.",
+  "it": "«{group}» è una zona, non un gruppo: lì i componenti si sostituiscono uno per uno."
+ },
+ {
+  "de": "'{component}' sitzt auf einem Laufrad und wechselt schon mit ihm.",
+  "en": "“{component}” sits on a wheel and already changes with it.",
+  "it": "«{component}» è su una ruota e cambia già insieme a lei."
+ },
+ {
+  "de": "Für '{slot}' kann nur ein Teil mitwechseln.",
+  "en": "Only one part can change along for “{slot}”.",
+  "it": "Per «{slot}» può cambiare insieme un solo componente."
+ },
+ {
+  "de": "'{component}' war ab {started_at} an diesem Platz. Das Einbaudatum muss danach liegen.",
+  "en": "“{component}” was in this spot from {started_at}. The installation date has to be later.",
+  "it": "«{component}» era in questa posizione dal {started_at}. La data di montaggio deve essere successiva."
+ },
+ {
+  "de": "Der Link zur Übergabe gilt nicht mehr. Lass dir einen neuen schicken.",
+  "en": "This handover link is no longer valid. Ask for a new one.",
+  "it": "Questo link per il passaggio non è più valido. Fattene mandare uno nuovo."
+ },
+ {
+  "de": "Trag zuerst Marke und Modell ein.",
+  "en": "Enter the make and model first.",
+  "it": "Inserisci prima marca e modello."
+ },
+ {
+  "de": "Dieses Rad wurde schon übernommen.",
+  "en": "This bike has already been taken over.",
+  "it": "Questa bici è già stata presa in carico."
+ },
+ {
+  "de": "Das ist dein eigenes Rad.",
+  "en": "This is your own bike.",
+  "it": "Questa è la tua bici."
+ },
+ {
+  "de": "Diesen Rad-Pass gibt es nicht mehr.",
+  "en": "This bike passport no longer exists.",
+  "it": "Questo passaporto della bici non esiste più."
+ },
+ {
+  "de": "Für diesen Komponententyp ist keine Zustandsschätzung möglich.",
+  "en": "The condition of this kind of part cannot be estimated.",
+  "it": "Per questo tipo di componente non si può stimare lo stato."
+ },
+ {
+  "de": "Ungültiger Messwert.",
+  "en": "Invalid reading.",
+  "it": "Misura non valida."
+ },
+ {
+  "de": "Hitze",
+  "en": "Heat",
+  "it": "Caldo"
+ },
+ {
+  "de": "Kälte",
+  "en": "Cold",
+  "it": "Freddo"
+ },
+ {
+  "de": "Wind",
+  "en": "Wind",
+  "it": "Vento"
+ },
+ {
+  "de": "verschleißt der Antrieb",
+  "en": "the drivetrain wears",
+  "it": "la trasmissione si consuma"
+ },
+ {
+  "de": "verschleißen die Bremsen",
+  "en": "the brakes wear",
+  "it": "i freni si consumano"
+ },
+ {
+  "de": "verschleißen die Laufräder",
+  "en": "the wheels wear",
+  "it": "le ruote si consumano"
+ },
+ {
+  "de": "verschleißt die Federung",
+  "en": "the suspension wears",
+  "it": "le sospensioni si consumano"
+ },
+ {
+  "de": "verschleißt das Cockpit",
+  "en": "the cockpit wears",
+  "it": "la zona manubrio si consuma"
+ },
+ {
+  "de": "verschleißen Rahmen und Lager",
+  "en": "frame and bearings wear",
+  "it": "telaio e cuscinetti si consumano"
+ },
+ {
+  "de": "verschleißt der E-Antrieb",
+  "en": "the e-drive wears",
+  "it": "il motore elettrico si consuma"
+ },
+ {
+  "de": "verschleißt die Beleuchtung",
+  "en": "the lights wear",
+  "it": "le luci si consumano"
+ },
+ {
+  "de": "verschleißt das Zubehör",
+  "en": "the accessories wear",
+  "it": "gli accessori si consumano"
+ },
+ {
+  "de": "Bei Nässe",
+  "en": "In the wet",
+  "it": "Con il bagnato"
+ },
+ {
+  "de": "Bei der Hitze",
+  "en": "In this heat",
+  "it": "Con questo caldo"
+ },
+ {
+  "de": "Bei der Kälte",
+  "en": "In this cold",
+  "it": "Con questo freddo"
+ },
+ {
+  "de": "Bei dem Wind",
+  "en": "In this wind",
+  "it": "Con questo vento"
+ },
+ {
+  "de": "Kein Wetteraufschlag: das Rad verschleißt normal.",
+  "en": "No extra wear from the weather: the bike wears as usual.",
+  "it": "Nessuna usura extra dal meteo: la bici si consuma come al solito."
+ },
+ {
+  "de": "{when} {wears} etwa {pct} % schneller.",
+  "en": "{when}, {wears} about {pct}% faster.",
+  "it": "{when} {wears} circa il {pct}% più in fretta."
+ },
+ {
+  "de": "Die Kette danach reinigen und ölen.",
+  "en": "Clean and oil the chain afterward.",
+  "it": "Poi pulisci e lubrifica la catena."
+ },
+ {
+  "de": "verschleißt das Rad",
+  "en": "the bike wears",
+  "it": "la bici si consuma"
+ },
+ {
+  "de": "Kudo ist gerade nicht erreichbar. Du kannst dein Bike weiterhin manuell einrichten.",
+  "en": "Kudo cannot be reached right now. You can still set up your bike by hand.",
+  "it": "Kudo non è raggiungibile al momento. Puoi comunque configurare la bici a mano."
+ },
+ {
+  "de": "existing_slot_id und reuse_component_id schließen sich aus.",
+  "en": "existing_slot_id and reuse_component_id exclude each other.",
+  "it": "existing_slot_id e reuse_component_id si escludono a vicenda."
+ },
+ {
+  "de": "Es gibt keine Prüfung zum Zurücknehmen.",
+  "en": "There is no check to undo.",
+  "it": "Non c’è nessun controllo da annullare."
+ },
+ {
+  "de": "Noch keine wetterbereinigten Verschleißdaten vorhanden.",
+  "en": "There are no wear figures with weather yet.",
+  "it": "Non ci sono ancora dati di usura con il meteo."
+ },
+ {
+  "de": "KI-Erklärung aktuell nicht verfügbar. Bitte später erneut versuchen.",
+  "en": "The AI explanation is not available right now. Please try again later.",
+  "it": "La spiegazione dell’IA non è disponibile al momento. Riprova più tardi."
+ },
+ {
+  "de": "KI-Prüfanleitung aktuell nicht verfügbar. Bitte später erneut versuchen.",
+  "en": "The AI checking guide is not available right now. Please try again later.",
+  "it": "La guida al controllo dell’IA non è disponibile al momento. Riprova più tardi."
+ },
+ {
+  "de": "Keine montierten Komponenten für einen Zustandsbericht vorhanden.",
+  "en": "There are no parts on the bike for a condition report.",
+  "it": "Non ci sono componenti montati per un rapporto sullo stato."
+ },
+ {
+  "de": "KI-Zustandsbericht aktuell nicht verfügbar. Bitte später erneut versuchen.",
+  "en": "The AI condition report is not available right now. Please try again later.",
+  "it": "Il rapporto dell’IA non è disponibile al momento. Riprova più tardi."
+ },
+ {
+  "de": "Vorlage {id} gehört nicht als Verschleißteil zu '{group}'.",
+  "en": "Template {id} is not a wear part of “{group}”.",
+  "it": "Il modello {id} non è un componente soggetto a usura di «{group}»."
+ },
+ {
+  "de": "Vorlage {id} gehört nicht als Verbrauchsmaterial zu '{group}'.",
+  "en": "Template {id} is not a consumable of “{group}”.",
+  "it": "Il modello {id} non è un materiale di consumo di «{group}»."
+ },
+ {
+  "de": "group_id fehlt.",
+  "en": "group_id is missing.",
+  "it": "Manca group_id."
+ },
+ {
+  "de": "Diese Vorlage wird noch von einem Teil benutzt.",
+  "en": "A part still uses this template.",
+  "it": "Un componente usa ancora questo modello."
+ },
+ {
+  "de": [
+   "Damit verschwindet {n} Teil samt Verlauf.",
+   "Damit verschwinden {n} Teile samt Verlauf."
+  ],
+  "en": [
+   "This deletes {n} part and its history.",
+   "This deletes {n} parts and their history."
+  ],
+  "it": [
+   "Sparisce {n} componente con la sua cronologia.",
+   "Spariscono {n} componenti con la loro cronologia."
+  ]
+ },
+ {
+  "de": "Ungültiges Jahr.",
+  "en": "Invalid year.",
+  "it": "Anno non valido."
+ },
+ {
+  "de": "Teil {id} gibt es an diesem Rad nicht ohne Baugruppe.",
+  "en": "There is no part {id} without a part group on this bike.",
+  "it": "Su questa bici non c’è un componente {id} senza gruppo."
+ },
+ {
+  "de": "Auf Platz {id} ist kein Teil montiert.",
+  "en": "There is no part in spot {id}.",
+  "it": "Nella posizione {id} non è montato nessun componente."
+ },
+ {
+  "de": "Das ausgebaute Teil {id} ist schon montiert oder passt nicht hierher.",
+  "en": "The removed part {id} is already on the bike or does not fit here.",
+  "it": "Il componente smontato {id} è già montato o non va bene qui."
+ },
+ {
+  "de": [
+   "Damit verschwindet {n} Teil samt Verlauf. Zum Aufbewahren der Geschichte stattdessen ausmustern.",
+   "Damit verschwinden {n} Teile samt Verlauf. Zum Aufbewahren der Geschichte stattdessen ausmustern."
+  ],
+  "en": [
+   "This deletes {n} part and its history. To keep the history, retire it instead.",
+   "This deletes {n} parts and their history. To keep the history, retire them instead."
+  ],
+  "it": [
+   "Sparisce {n} componente con la sua cronologia. Per conservarla, dismettilo invece di eliminarlo.",
+   "Spariscono {n} componenti con la loro cronologia. Per conservarla, dismettili invece di eliminarli."
+  ]
+ },
+ {
+  "de": "Baugruppe '{group}' passt nicht zum Bike-Typ.",
+  "en": "“{group}” does not fit this type of bike.",
+  "it": "«{group}» non è adatto a questo tipo di bici."
+ },
+ {
+  "de": "'{assembly}' ist ausgemustert.",
+  "en": "“{assembly}” is retired.",
+  "it": "«{assembly}» è dismesso."
+ },
+ {
+  "de": "Dieses Element gehört nicht zu '{group}'.",
+  "en": "This item does not belong to “{group}”.",
+  "it": "Questo elemento non appartiene a «{group}»."
+ },
+ {
+  "de": "'{template}' ist in dieser Baugruppe schon angelegt.",
+  "en": "“{template}” is already part of this group.",
+  "it": "«{template}» è già presente in questo gruppo."
+ },
+ {
+  "de": "'{group}' gibt es an diesem Rad schon. Ergänze die Teile dort.",
+  "en": "“{group}” already exists on this bike. Add the parts there.",
+  "it": "«{group}» esiste già su questa bici. Aggiungi lì i componenti."
+ },
+ {
+  "de": "Rennrad",
+  "en": "Road bike",
+  "it": "Bici da corsa"
+ },
+ {
+  "de": "Mountainbike",
+  "en": "Mountain bike",
+  "it": "Mountain bike"
+ },
+ {
+  "de": "Gravel",
+  "en": "Gravel",
+  "it": "Gravel"
+ },
+ {
+  "de": "E-Rennrad",
+  "en": "E-road bike",
+  "it": "E-bike da corsa"
+ },
+ {
+  "de": "E-MTB",
+  "en": "E-MTB",
+  "it": "E-MTB"
+ },
+ {
+  "de": "E-Stadtrad",
+  "en": "E-city bike",
+  "it": "E-bike da città"
+ },
+ {
+  "de": "Stadtrad",
+  "en": "City bike",
+  "it": "Bici da città"
+ },
+ {
+  "de": "Cyclocross",
+  "en": "Cyclocross",
+  "it": "Ciclocross"
+ },
+ {
+  "de": "Triathlon/Zeitfahrrad",
+  "en": "Triathlon/time trial bike",
+  "it": "Triathlon/cronometro"
+ },
+ {
+  "de": "Sonstiges",
+  "en": "Other",
+  "it": "Altro"
+ },
+ {
+  "de": "Scheibe, hydraulisch",
+  "en": "Disc, hydraulic",
+  "it": "Disco idraulico"
+ },
+ {
+  "de": "Scheibe, mit Zug",
+  "en": "Disc, cable",
+  "it": "Disco meccanico"
+ },
+ {
+  "de": "Felge",
+  "en": "Rim",
+  "it": "Cerchio"
+ },
+ {
+  "de": "Felge am Tretlager",
+  "en": "Rim, at the bottom bracket",
+  "it": "Cerchio, al movimento centrale"
+ },
+ {
+  "de": "Antrieb",
+  "en": "Drivetrain",
+  "it": "Trasmissione"
+ },
+ {
+  "de": "Bremsen",
+  "en": "Brakes",
+  "it": "Freni"
+ },
+ {
+  "de": "Laufräder",
+  "en": "Wheels",
+  "it": "Ruote"
+ },
+ {
+  "de": "Federung",
+  "en": "Suspension",
+  "it": "Sospensioni"
+ },
+ {
+  "de": "Cockpit",
+  "en": "Cockpit",
+  "it": "Zona manubrio"
+ },
+ {
+  "de": "Rahmen & Lager",
+  "en": "Frame & bearings",
+  "it": "Telaio e cuscinetti"
+ },
+ {
+  "de": "E-Antrieb",
+  "en": "E-drive",
+  "it": "Motore elettrico"
+ },
+ {
+  "de": "Beleuchtung",
+  "en": "Lights",
+  "it": "Luci"
+ },
+ {
+  "de": "Zubehör",
+  "en": "Accessories",
+  "it": "Accessori"
+ },
+ {
+  "de": "Verschleißteil",
+  "en": "Wear part",
+  "it": "Componente soggetto a usura"
+ },
+ {
+  "de": "Verbrauchsmaterial / Pflege",
+  "en": "Consumable / maintenance",
+  "it": "Materiale di consumo / manutenzione"
+ },
+ {
+  "de": "Vorne",
+  "en": "Front",
+  "it": "Anteriore"
+ },
+ {
+  "de": "Hinten",
+  "en": "Rear",
+  "it": "Posteriore"
+ },
+ {
+  "de": "Baugruppe (am Stück wechselbar)",
+  "en": "Part group (changed as a unit)",
+  "it": "Gruppo (si cambia in blocco)"
+ },
+ {
+  "de": "Bereich (Teile einzeln)",
+  "en": "Area (parts one by one)",
+  "it": "Zona (componenti singoli)"
+ },
+ {
+  "de": "Aufgezogen",
+  "en": "On the bike",
+  "it": "Montato"
+ },
+ {
+  "de": "Geparkt",
+  "en": "Parked",
+  "it": "In cantina"
+ },
+ {
+  "de": "Ausgemustert",
+  "en": "Retired",
+  "it": "Dismesso"
+ },
+ {
+  "de": "Montiert",
+  "en": "On the bike",
+  "it": "Montato"
+ },
+ {
+  "de": "Ersatz",
+  "en": "Spare",
+  "it": "Ricambio"
+ },
+ {
+  "de": "Kettenschmierung",
+  "en": "Chain lube",
+  "it": "Lubrificazione catena"
+ },
+ {
+  "de": "Tubeless-Dichtmilch",
+  "en": "Tubeless sealant",
+  "it": "Lattice tubeless"
+ },
+ {
+  "de": "Bremse entlüften",
+  "en": "Bleed brake",
+  "it": "Spurgo freno"
+ },
+ {
+  "de": "Schaltungs-Akku laden",
+  "en": "Charge shifting battery",
+  "it": "Ricarica batteria cambio"
+ },
+ {
+  "de": "Batterie/Akku",
+  "en": "Battery",
+  "it": "Batteria"
+ },
+ {
+  "de": "Für '{group}' an diesem Bike ist bereits eine Baugruppe aktiv. Bitte zuerst die aktuelle deaktivieren.",
+  "en": "A part group for “{group}” is already active on this bike. Please park that one first.",
+  "it": "Su questa bici c’è già un gruppo attivo per «{group}». Mettilo prima in cantina."
+ },
+ {
+  "de": "Im Slot '{slot}' ist bereits eine Komponente montiert. Bitte zuerst die aktuelle ausbauen.",
+  "en": "There is already a part in the spot “{slot}”. Please remove it first.",
+  "it": "Nella posizione «{slot}» c’è già un componente. Smontalo prima."
+ },
+ {
+  "de": "Ungültiger Schlüssel.",
+  "en": "Invalid key.",
+  "it": "Chiave non valida."
+ },
+ {
+  "de": "Dieser Browser wird für Nachrichten nicht unterstützt.",
+  "en": "This browser isn’t supported for notifications.",
+  "it": "Questo browser non è supportato per le notifiche."
+ },
+ {
+  "de": "Willkommen bei Kudos Care",
+  "en": "Welcome to Kudos Care",
+  "it": "Ti diamo il benvenuto in Kudos Care"
+ },
+ {
+  "de": "Strava ist von Kudos Care getrennt",
+  "en": "Strava is disconnected from Kudos Care",
+  "it": "Strava è scollegato da Kudos Care"
+ },
+ {
+  "de": [
+   "{n} Teil überfällig",
+   "{n} Teile überfällig"
+  ],
+  "en": [
+   "{n} part overdue",
+   "{n} parts overdue"
+  ],
+  "it": [
+   "{n} componente oltre il limite",
+   "{n} componenti oltre il limite"
+  ]
+ },
+ {
+  "de": "jetzt fällig",
+  "en": "due now",
+  "it": "al limite ora"
+ },
+ {
+  "de": [
+   "{n} bald fällig",
+   "{n} bald fällig"
+  ],
+  "en": [
+   "{n} due soon",
+   "{n} due soon"
+  ],
+  "it": [
+   "{n} quasi al limite",
+   "{n} quasi al limite"
+  ]
+ },
+ {
+  "de": "{distance} drüber",
+  "en": "{distance} over",
+  "it": "{distance} oltre"
+ },
+ {
+  "de": "{used} von {limit} Tagen",
+  "en": "{used} of {limit} days",
+  "it": "{used} di {limit} giorni"
+ },
+ {
+  "de": "seit dem letzten Mal",
+  "en": "since last time",
+  "it": "dall’ultima volta"
+ },
+ {
+  "de": [
+   "{n} Teil bald fällig",
+   "{n} Teile bald fällig"
+  ],
+  "en": [
+   "{n} part due soon",
+   "{n} parts due soon"
+  ],
+  "it": [
+   "{n} componente quasi al limite",
+   "{n} componenti quasi al limite"
+  ]
+ },
+ {
+  "de": [
+   "{name} und {n} weiteres Teil fällig",
+   "{name} und {n} weitere Teile fällig"
+  ],
+  "en": [
+   "{name} and {n} more part due",
+   "{name} and {n} more parts due"
+  ],
+  "it": [
+   "{name} e {n} altro componente al limite",
+   "{name} e altri {n} componenti al limite"
+  ]
+ },
+ {
+  "de": [
+   "Vor der nächsten Fahrt: {n} Teil prüfen",
+   "Vor der nächsten Fahrt: {n} Teile prüfen"
+  ],
+  "en": [
+   "Before the next ride: check {n} part",
+   "Before the next ride: check {n} parts"
+  ],
+  "it": [
+   "Prima della prossima uscita: controlla {n} componente",
+   "Prima della prossima uscita: controlla {n} componenti"
+  ]
+ },
+ {
+  "de": "noch {distance}",
+  "en": "{distance} left",
+  "it": "ancora {distance}"
+ },
+ {
+  "de": "{used} von {limit}",
+  "en": "{used} of {limit}",
+  "it": "{used} di {limit}"
+ },
+ {
+  "de": "mit Wetteraufschlag",
+  "en": "including weather",
+  "it": "con il meteo"
+ },
+ {
+  "de": "seit der Prüfung",
+  "en": "since the check",
+  "it": "dal controllo"
+ },
+ {
+  "de": "{low} bis {high}",
+  "en": "{low} to {high}",
+  "it": "{low}–{high}"
+ },
+ {
+  "de": "{pct} % Regenrisiko",
+  "en": "{pct}% chance of rain",
+  "it": "{pct}% di rischio pioggia"
+ },
+ {
+  "de": "Wind aus {direction}, {speed}",
+  "en": "Wind from {direction}, {speed}",
+  "it": "Vento da {direction}, {speed}"
+ },
+ {
+  "de": "Wind {speed}",
+  "en": "Wind {speed}",
+  "it": "Vento {speed}"
+ },
+ {
+  "de": "Vor der nächsten Fahrt: {name} prüfen",
+  "en": "Check before the next ride: {name}",
+  "it": "Da controllare prima della prossima uscita: {name}"
+ },
+ {
+  "de": "Böen {speed}",
+  "en": "gusts {speed}",
+  "it": "raffiche {speed}"
+ },
+ {
+  "de": "Norden",
+  "en": "north",
+  "it": "nord"
+ },
+ {
+  "de": "Nordosten",
+  "en": "northeast",
+  "it": "nord-est"
+ },
+ {
+  "de": "Osten",
+  "en": "east",
+  "it": "est"
+ },
+ {
+  "de": "Südosten",
+  "en": "southeast",
+  "it": "sud-est"
+ },
+ {
+  "de": "Süden",
+  "en": "south",
+  "it": "sud"
+ },
+ {
+  "de": "Südwesten",
+  "en": "southwest",
+  "it": "sud-ovest"
+ },
+ {
+  "de": "Westen",
+  "en": "west",
+  "it": "ovest"
+ },
+ {
+  "de": "Nordwesten",
+  "en": "northwest",
+  "it": "nord-ovest"
+ },
+ {
+  "de": "Am Rad ist nichts überfällig.",
+  "en": "Nothing on the bike is overdue.",
+  "it": "Sulla bici niente è oltre il limite."
+ },
+ {
+  "de": "Gutes Radwetter {span}",
+  "en": "Good riding weather {span}",
+  "it": "Tempo ideale per la bici {span}"
+ },
+ {
+  "de": "Die Tage danach werden schlechter.",
+  "en": "The days after that get worse.",
+  "it": "Nei giorni dopo il tempo peggiora."
+ },
+ {
+  "de": "Überfällig: {names}.",
+  "en": "Overdue: {names}.",
+  "it": "Oltre il limite: {names}."
+ },
+ {
+  "de": "Trocken, {span}.",
+  "en": "Dry, {span}.",
+  "it": "Asciutto, {span}."
+ },
+ {
+  "de": "Wohl trocken, {span}.",
+  "en": "Probably dry, {span}.",
+  "it": "Probabilmente asciutto, {span}."
+ },
+ {
+  "de": "Fahr zuerst nach {direction}, dann schiebt dich der Wind nach Hause.",
+  "en": "Head {direction} first and the wind will push you home.",
+  "it": "Parti verso {direction}: al ritorno il vento ti spinge."
+ },
+ {
+  "de": "Dein Standort wird nicht mehr geteilt.",
+  "en": "Your location is no longer being shared.",
+  "it": "La tua posizione non è più condivisa."
+ },
+ {
+  "de": "Erwartet eine Liste von Positionen.",
+  "en": "Expected a list of positions.",
+  "it": "Prevista una lista di posizioni."
+ },
+ {
+  "de": "Erwartet eine Liste von Seiten.",
+  "en": "Expected a list of pages.",
+  "it": "Prevista una lista di pagine."
+ },
+ {
+  "de": "Nur .zwo, .erg und .mrc.",
+  "en": "Only .zwo, .erg and .mrc.",
+  "it": "Solo .zwo, .erg e .mrc."
+ },
+ {
+  "de": "Unbekannte oder doppelte Position.",
+  "en": "Unknown or duplicate position.",
+  "it": "Posizione sconosciuta o doppia."
+ },
+ {
+  "de": "Jede Seite braucht name und fields.",
+  "en": "Every page needs name and fields.",
+  "it": "Ogni pagina richiede name e fields."
+ },
+ {
+  "de": "Höchstens {max} Positionen.",
+  "en": "At most {max} positions.",
+  "it": "Al massimo {max} posizioni."
+ },
+ {
+  "de": "Höchstens {max} Datenseiten.",
+  "en": "At most {max} data pages.",
+  "it": "Al massimo {max} pagine dati."
+ },
+ {
+  "de": "Seitennamen höchstens {max} Zeichen.",
+  "en": "Page names can have at most {max} characters.",
+  "it": "I nomi delle pagine possono avere al massimo {max} caratteri."
+ },
+ {
+  "de": "Jede Seite hat 1 bis {max} Felder.",
+  "en": "Every page has 1 to {max} fields.",
+  "it": "Ogni pagina ha da 1 a {max} campi."
+ },
+ {
+  "de": "Ungültige Routen-ID.",
+  "en": "Invalid route ID.",
+  "it": "ID del percorso non valido."
+ },
+ {
+  "de": "Route nicht gefunden oder privat ohne Freigabe.",
+  "en": "The route was not found, or it is private and not shared.",
+  "it": "Percorso non trovato oppure privato e non condiviso."
+ },
+ {
+  "de": "Für Winddaten fehlt die Einwilligung in die Wetterdaten.",
+  "en": "Wind data needs your consent to weather data.",
+  "it": "Per i dati del vento manca il consenso ai dati meteo."
+ },
+ {
+  "de": "lat und lon fehlen oder sind ungültig.",
+  "en": "lat and lon are missing or invalid.",
+  "it": "lat e lon mancano o non sono validi."
+ },
+ {
+  "de": "Strava-Anfragelimit erreicht. Bitte in 15 Minuten erneut versuchen.",
+  "en": "The Strava request limit has been reached. Please try again in 15 minutes.",
+  "it": "Limite di richieste Strava raggiunto. Riprova tra 15 minuti."
+ },
+ {
+  "de": "Winddaten sind gerade nicht verfügbar.",
+  "en": "Wind data is not available right now.",
+  "it": "I dati del vento non sono disponibili al momento."
+ },
+ {
+  "de": "Die Strava-Verbindung ist abgelaufen. Bitte neu anmelden.",
+  "en": "The connection to Strava has expired. Please sign in again.",
+  "it": "Il collegamento a Strava è scaduto. Accedi di nuovo."
+ },
+ {
+  "de": "Strava ist gerade nicht erreichbar.",
+  "en": "Strava cannot be reached right now.",
+  "it": "Strava non è raggiungibile al momento."
+ },
+ {
+  "de": "Strava antwortet mit HTTP {status_code}.",
+  "en": "Strava answered with HTTP {status_code}.",
+  "it": "Strava ha risposto con HTTP {status_code}."
+ },
+ {
+  "de": "Höchstens {max} Orte speicherbar.",
+  "en": "You can save at most {max} places.",
+  "it": "Puoi salvare al massimo {max} luoghi."
+ },
+ {
+  "de": "Höchstens {max} Trainings speicherbar.",
+  "en": "You can save at most {max} workouts.",
+  "it": "Puoi salvare al massimo {max} allenamenti."
+ },
+ {
+  "de": "Wahoo ist nicht verbunden.",
+  "en": "Wahoo is not connected.",
+  "it": "Wahoo non è collegato."
+ },
+ {
+  "de": "Sag dazu, ob die Fahrten von Wahoo bleiben sollen.",
+  "en": "Say whether the rides from Wahoo should stay.",
+  "it": "Indica se le uscite di Wahoo devono restare."
+ },
+ {
+  "de": "Das Verbinden hat hier nicht begonnen. Fang bitte noch einmal an.",
+  "en": "Connecting didn’t start here. Please start again.",
+  "it": "Il collegamento non è iniziato da qui. Ricomincia, per favore."
+ },
+ {
+  "de": "Dieses Wahoo-Konto gehört schon zu einem anderen Kudos-Care-Konto.",
+  "en": "This Wahoo account already belongs to another Kudos Care account.",
+  "it": "Questo account Wahoo appartiene già a un altro account Kudos Care."
+ },
+ {
+  "de": "Du bist schon mit einem anderen Wahoo-Konto verbunden. Trenne es zuerst.",
+  "en": "You are already connected to another Wahoo account. Disconnect it first.",
+  "it": "Hai già collegato un altro account Wahoo. Scollegalo prima."
+ },
+ {
+  "de": "Die Verbindung mit Wahoo hat nicht geklappt.",
+  "en": "Connecting to Wahoo didn’t work.",
+  "it": "Il collegamento con Wahoo non è riuscito."
+ },
+ {
+  "de": [
+   "{n} Tag",
+   "{n} Tage"
+  ],
+  "en": [
+   "{n} day",
+   "{n} days"
+  ],
+  "it": [
+   "{n} giorno",
+   "{n} giorni"
+  ]
+ },
+ {
+  "de": "Steht dort, wo du die Mail angefordert hast, ein Feld für einen Code? Dann gib ihn dort ein:",
+  "en": "Is there a field for a code where you requested this email? Then enter it there:",
+  "it": "Dove hai richiesto questa email c’è un campo per un codice? Allora inseriscilo lì:"
+ },
+ {
+  "de": "Der Code gilt 15 Minuten. Gib ihn nur in Kudos Care ein und sag ihn niemandem, auch nicht am Telefon.",
+  "en": "The code is valid for 15 minutes. Only enter it in Kudos Care and do not tell anyone, not even on the phone.",
+  "it": "Il codice vale 15 minuti. Inseriscilo solo in Kudos Care e non dirlo a nessuno, nemmeno al telefono."
+ },
+ {
+  "de": "Nächste Fahrt voraussichtlich %(day)s",
+  "en": "Next ride probably %(day)s",
+  "it": "Prossima uscita prevista: %(day)s"
+ },
+ {
+  "de": "dann",
+  "en": "then",
+  "it": "poi"
+ },
+ {
+  "de": "%(bike)s öffnen",
+  "en": "Open %(bike)s",
+  "it": "Apri %(bike)s"
+ },
+ {
+  "de": "Kudos Care schickt diese Mail, weil du Benachrichtigungen eingeschaltet hast. Abschalten oder die Adresse ändern kannst du in der App unter „Konto“.",
+  "en": "Kudos Care sends this email because you switched notifications on. You can switch them off or change the address in the app under “Account”.",
+  "it": "Kudos Care ti manda questa email perché hai attivato le notifiche. Puoi disattivarle o cambiare indirizzo nell’app, in «Account»."
+ },
+ {
+  "de": "Kudos Care öffnen",
+  "en": "Open Kudos Care",
+  "it": "Apri Kudos Care"
+ },
+ {
+  "de": "Vor deiner nächsten Fahrt",
+  "en": "Before your next ride",
+  "it": "Prima della tua prossima uscita"
+ },
+ {
+  "de": "So wie du bisher fährst, bist du bald wieder unterwegs. Mit dieser Fahrt werden diese Teile fällig. Am besten schaust du sie dir vorher an.",
+  "en": "Going by how you usually ride, you will be out again soon. With that ride, these parts become due. Best take a look at them beforehand.",
+  "it": "A giudicare da come pedali di solito, presto sarai di nuovo in sella. Con quell’uscita questi componenti arrivano al limite. Meglio dare un’occhiata prima."
+ },
+ {
+  "de": "Ist ein Teil noch gut, tipp in der App am Teil auf „Prüfen“. Dann zählt die Grenze ab heute neu.",
+  "en": "If a part is still good, tap “Check” on it in the app. The limit then starts again from today.",
+  "it": "Se un componente è ancora buono, tocca «Controlla» nell’app. Il limite riparte allora da oggi."
+ },
+ {
+  "de": "Deine letzte Fahrt hat diese Teile nah an oder über ihre Grenze gebracht.",
+  "en": "Your last ride brought these parts close to or over their limit.",
+  "it": "La tua ultima uscita ha portato questi componenti vicino o oltre il limite."
+ },
+ {
+  "de": "Diese Teile sind seit gestern nah an oder über ihre Grenze gekommen, auch ohne neue Fahrt: Reifen und Dichtmilch altern mit der Zeit.",
+  "en": "Since yesterday these parts have come close to or over their limit, even without a new ride: tires and sealant age with time.",
+  "it": "Da ieri questi componenti sono vicini o oltre il limite, anche senza una nuova uscita: copertoni e lattice invecchiano con il tempo."
+ },
+ {
+  "de": "Mit deiner nächsten Fahrt werden auch diese Teile fällig.",
+  "en": "Your next ride will bring these parts to their limit, too.",
+  "it": "Con la prossima uscita anche questi componenti arriveranno al limite."
+ },
+ {
+  "de": "Du hast nachgesehen und das Teil ist noch gut? Tipp in der App am Teil auf „Prüfen“. Dann zählt die Grenze ab heute neu.",
+  "en": "You had a look and the part is still good? Tap “Check” on it in the app. The limit then starts again from today.",
+  "it": "Hai controllato e il componente è ancora buono? Tocca «Controlla» nell’app. Il limite riparte allora da oggi."
+ },
+ {
+  "de": "Anmelden bei Kudos Care",
+  "en": "Sign in to Kudos Care",
+  "it": "Accedi a Kudos Care"
+ },
+ {
+  "de": "Mit diesem Link meldest du dich an und kannst gleich danach ein neues Passwort festlegen. Das alte brauchst du dafür nicht.",
+  "en": "This link signs you in, and right after that you can set a new password. You do not need the old one.",
+  "it": "Con questo link accedi e subito dopo puoi impostare una nuova password. Quella vecchia non serve."
+ },
+ {
+  "de": "Anmelden",
+  "en": "Sign in",
+  "it": "Accedi"
+ },
+ {
+  "de": "Mit diesem Link meldest du dich bei Kudos Care an.",
+  "en": "This link signs you in to Kudos Care.",
+  "it": "Con questo link accedi a Kudos Care."
+ },
+ {
+  "de": "Anmelden und Passwort festlegen",
+  "en": "Sign in and set a password",
+  "it": "Accedi e imposta la password"
+ },
+ {
+  "de": "Der Link gilt 15 Minuten und nur einmal.",
+  "en": "The link is valid for 15 minutes and works once.",
+  "it": "Il link vale 15 minuti e funziona una sola volta."
+ },
+ {
+  "de": "Falls der Knopf nicht funktioniert, kopiere diese Adresse in den Browser:",
+  "en": "If the button does not work, copy this address into your browser:",
+  "it": "Se il pulsante non funziona, copia questo indirizzo nel browser:"
+ },
+ {
+  "de": "Du bekommst diese Mail, weil jemand mit dieser Adresse einen Anmeldelink für Kudos Care angefordert hat. Warst du das nicht, ignoriere sie einfach: ohne Klick passiert nichts.",
+  "en": "You are getting this email because someone requested a sign-in link for Kudos Care with this address. If that was not you, just ignore it: nothing happens without a click.",
+  "it": "Ricevi questa email perché qualcuno ha richiesto un link di accesso a Kudos Care con questo indirizzo. Se non sei stato tu, ignorala: senza un clic non succede nulla."
+ },
+ {
+  "de": "Strava getrennt",
+  "en": "Strava disconnected",
+  "it": "Strava scollegato"
+ },
+ {
+  "de": "Strava ist getrennt",
+  "en": "Strava is disconnected",
+  "it": "Strava è scollegato"
+ },
+ {
+  "de": "Kudos Care hat keinen Zugriff mehr auf dein Strava-Konto. Wie von Strava verlangt, haben wir alle Daten gelöscht, die wir von dort bekommen haben.",
+  "en": "Kudos Care no longer has access to your Strava account. As Strava requires, we deleted all data we had received from there.",
+  "it": "Kudos Care non ha più accesso al tuo account Strava. Come richiesto da Strava, abbiamo eliminato tutti i dati ricevuti da lì."
+ },
+ {
+  "de": [
+   "%(n)s Fahrt von Strava gelöscht",
+   "%(n)s Fahrten von Strava gelöscht"
+  ],
+  "en": [
+   "%(n)s ride from Strava deleted",
+   "%(n)s rides from Strava deleted"
+  ],
+  "it": [
+   "%(n)s uscita da Strava eliminata",
+   "%(n)s uscite da Strava eliminate"
+  ]
+ },
+ {
+  "de": "Mit Karte, Wetter und Verlauf. Auf Strava selbst ist nichts gelöscht.",
+  "en": "With map, weather and history. Nothing was deleted on Strava itself.",
+  "it": "Con mappa, meteo e cronologia. Su Strava non è stato eliminato nulla."
+ },
+ {
+  "de": "Verschleiß bleibt erhalten",
+  "en": "The wear stays",
+  "it": "L’usura resta"
+ },
+ {
+  "de": "Die Kilometer, die deine Teile auf diesen Fahrten gesammelt haben, zählen weiter mit. Kette, Reifen und Intervalle stehen genau da, wo sie vorher standen.",
+  "en": "The distance your parts covered on those rides still counts. Chain, tires and intervals are exactly where they were.",
+  "it": "La distanza percorsa dai tuoi componenti in quelle uscite continua a contare. Catena, copertoni e intervalli sono esattamente dov’erano."
+ },
+ {
+  "de": [
+   "%(n)s eigene Fahrt behalten",
+   "%(n)s eigene Fahrten behalten"
+  ],
+  "en": [
+   "%(n)s ride of your own kept",
+   "%(n)s rides of your own kept"
+  ],
+  "it": [
+   "%(n)s uscita tua conservata",
+   "%(n)s uscite tue conservate"
+  ]
+ },
+ {
+  "de": "Die hast du in Kudos Care aufgezeichnet oder importiert. Sie sind nur nicht mehr mit Strava verknüpft.",
+  "en": "You recorded or imported them in Kudos Care. They are just no longer linked to Strava.",
+  "it": "Le hai registrate o importate in Kudos Care. Semplicemente non sono più collegate a Strava."
+ },
+ {
+  "de": "Diese Bestätigung bekommst du, weil Strava von deinem Kudos-Care-Konto getrennt wurde. Du kannst Strava jederzeit wieder verbinden.",
+  "en": "You are getting this confirmation because Strava was disconnected from your Kudos Care account. You can connect Strava again at any time.",
+  "it": "Ricevi questa conferma perché Strava è stato scollegato dal tuo account Kudos Care. Puoi ricollegare Strava in qualsiasi momento."
+ },
+ {
+  "de": "Konto anlegen",
+  "en": "Create account",
+  "it": "Crea account"
+ },
+ {
+  "de": "Ein Klick, und dein Konto bei Kudos Care steht. Ein Passwort brauchst du nicht: angemeldet wirst du jedes Mal mit einem Link wie diesem. Wer lieber ein Passwort hat, legt es danach im Konto fest.",
+  "en": "One click and your Kudos Care account is ready. You do not need a password: you sign in with a link like this one each time. If you prefer a password, set one in your account afterward.",
+  "it": "Un clic e il tuo account Kudos Care è pronto. Non ti serve una password: accedi ogni volta con un link come questo. Se preferisci una password, impostala poi nel tuo account."
+ },
+ {
+  "de": "Bestätige diese Adresse, dann kannst du dich mit ihr bei Kudos Care anmelden, auch ohne Strava.",
+  "en": "Confirm this address and you can use it to sign in to Kudos Care, even without Strava.",
+  "it": "Conferma questo indirizzo e potrai usarlo per accedere a Kudos Care, anche senza Strava."
+ },
+ {
+  "de": "Der Link gilt drei Tage und nur einmal.",
+  "en": "The link is valid for three days and works once.",
+  "it": "Il link vale tre giorni e funziona una sola volta."
+ },
+ {
+  "de": "Du bekommst diese Mail, weil jemand diese Adresse bei Kudos Care eingetragen hat. Warst du das nicht, ignoriere sie einfach: ohne Klick wird kein Konto angelegt.",
+  "en": "You are getting this email because someone entered this address at Kudos Care. If that was not you, just ignore it: no account is created without a click.",
+  "it": "Ricevi questa email perché qualcuno ha inserito questo indirizzo in Kudos Care. Se non sei stato tu, ignorala: senza un clic non viene creato nessun account."
+ },
+ {
+  "de": "Kudos Care zählt mit, was deine Fahrten an Kette, Reifen und Bremsen verbrauchen, und schreibt dir, bevor etwas fällig wird.",
+  "en": "Kudos Care keeps track of what your rides take out of chain, tires and brakes, and writes to you before something is due.",
+  "it": "Kudos Care tiene il conto di quanto le tue uscite consumano catena, copertoni e freni, e ti scrive prima che qualcosa arrivi al limite."
+ },
+ {
+  "de": "Mit Strava verbunden",
+  "en": "Connected to Strava",
+  "it": "Collegato a Strava"
+ },
+ {
+  "de": "Deine Fahrten kommen von dort. Das ist mit der Anmeldung erledigt.",
+  "en": "Your rides come from there. Signing in took care of that.",
+  "it": "Le tue uscite arrivano da lì. Con l’accesso è già tutto fatto."
+ },
+ {
+  "de": "Konto angelegt",
+  "en": "Account created",
+  "it": "Account creato"
+ },
+ {
+  "de": "Fahrten zeichnest du mit dem Radcomputer in der App auf, lädst sie als Datei hoch (GPX, FIT, TCX) oder trägst sie von Hand ein. Strava kannst du jederzeit dazu verbinden.",
+  "en": "You record rides with the bike computer in the app, upload them as a file (GPX, FIT, TCX) or enter them by hand. You can connect Strava at any time.",
+  "it": "Registri le uscite con il ciclocomputer nell’app, le carichi come file (GPX, FIT, TCX) o le inserisci a mano. Puoi collegare Strava in qualsiasi momento."
+ },
+ {
+  "de": "Rad anlegen",
+  "en": "Add bike",
+  "it": "Aggiungi bici"
+ },
+ {
+  "de": "Nenn Hersteller und Modell, dann schlägt Kudo die verbauten Teile vor. Du korrigierst nur, was bei dir anders ist.",
+  "en": "Name the brand and model and Kudo suggests the parts on it. You only correct what is different on yours.",
+  "it": "Indica marca e modello e Kudo propone i componenti montati. Tu correggi solo ciò che sulla tua è diverso."
+ },
+ {
+  "de": "Fahren",
+  "en": "Ride",
+  "it": "Pedala"
+ },
+ {
+  "de": "Jedes Teil zählt Kilometer und Tage seit dem Einbau. Wenn du „Wetter einrechnen“ einschaltest, zählt auch der Regen mit: Eine nasse Fahrt kostet Kette und Bremsbeläge mehr als dieselbe Strecke im Trockenen.",
+  "en": "Every part counts distance and days since it was fitted. If you switch on “Count the weather”, the rain counts too: a wet ride costs chain and brake pads more than the same distance in the dry.",
+  "it": "Ogni componente conta distanza e giorni dal montaggio. Se attivi «Considera il meteo», conta anche la pioggia: un’uscita bagnata costa a catena e pastiglie più della stessa distanza sull’asciutto."
+ },
+ {
+  "context": "Katalog",
+  "de": "Antrieb",
+  "en": "Drivetrain",
+  "it": "Trasmissione"
+ },
+ {
+  "context": "Katalog",
+  "de": "Bremse vorne",
+  "en": "Front brake",
+  "it": "Freno anteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Bremse hinten",
+  "en": "Rear brake",
+  "it": "Freno posteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Laufrad vorne",
+  "en": "Front wheel",
+  "it": "Ruota anteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Laufrad hinten",
+  "en": "Rear wheel",
+  "it": "Ruota posteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Federung",
+  "en": "Suspension",
+  "it": "Sospensioni"
+ },
+ {
+  "context": "Katalog",
+  "de": "Cockpit",
+  "en": "Cockpit",
+  "it": "Zona manubrio"
+ },
+ {
+  "context": "Katalog",
+  "de": "Rahmen & Lager",
+  "en": "Frame & bearings",
+  "it": "Telaio e cuscinetti"
+ },
+ {
+  "context": "Katalog",
+  "de": "E-Antrieb",
+  "en": "E-drive",
+  "it": "Motore elettrico"
+ },
+ {
+  "context": "Katalog",
+  "de": "Beleuchtung",
+  "en": "Lights",
+  "it": "Luci"
+ },
+ {
+  "context": "Katalog",
+  "de": "Zubehör",
+  "en": "Accessories",
+  "it": "Accessori"
+ },
+ {
+  "context": "Katalog",
+  "de": "Kette",
+  "en": "Chain",
+  "it": "Catena"
+ },
+ {
+  "context": "Katalog",
+  "de": "Kassette",
+  "en": "Cassette",
+  "it": "Cassetta"
+ },
+ {
+  "context": "Katalog",
+  "de": "Schaltwerk",
+  "en": "Rear derailleur",
+  "it": "Cambio posteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Umwerfer",
+  "en": "Front derailleur",
+  "it": "Deragliatore anteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Tretlager",
+  "en": "Bottom bracket",
+  "it": "Movimento centrale"
+ },
+ {
+  "context": "Katalog",
+  "de": "Kurbel",
+  "en": "Crankset",
+  "it": "Guarnitura"
+ },
+ {
+  "context": "Katalog",
+  "de": "Schaltröllchen",
+  "en": "Jockey wheels",
+  "it": "Pulegge del cambio"
+ },
+ {
+  "context": "Katalog",
+  "de": "Zahnriemen",
+  "en": "Belt drive",
+  "it": "Cinghia"
+ },
+ {
+  "context": "Katalog",
+  "de": "Ritzel (Single Speed)",
+  "en": "Sprocket (single speed)",
+  "it": "Pignone (single speed)"
+ },
+ {
+  "context": "Katalog",
+  "de": "Bremsbeläge Scheibe vorne",
+  "en": "Front disc brake pads",
+  "it": "Pastiglie disco anteriori"
+ },
+ {
+  "context": "Katalog",
+  "de": "Bremsbeläge Scheibe hinten",
+  "en": "Rear disc brake pads",
+  "it": "Pastiglie disco posteriori"
+ },
+ {
+  "context": "Katalog",
+  "de": "Bremsbeläge Felge vorne",
+  "en": "Front rim brake pads",
+  "it": "Pattini freno anteriori"
+ },
+ {
+  "context": "Katalog",
+  "de": "Bremsbeläge Felge hinten",
+  "en": "Rear rim brake pads",
+  "it": "Pattini freno posteriori"
+ },
+ {
+  "context": "Katalog",
+  "de": "Bremsflüssigkeit (DOT/Mineral)",
+  "en": "Brake fluid (DOT/mineral)",
+  "it": "Liquido freni (DOT/minerale)"
+ },
+ {
+  "context": "Katalog",
+  "de": "Bremsscheibe vorne",
+  "en": "Front brake rotor",
+  "it": "Disco freno anteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Bremsscheibe hinten",
+  "en": "Rear brake rotor",
+  "it": "Disco freno posteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Bremszug vorne",
+  "en": "Front brake cable",
+  "it": "Cavo freno anteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Bremszug hinten",
+  "en": "Rear brake cable",
+  "it": "Cavo freno posteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Reifen vorne",
+  "en": "Front tire",
+  "it": "Copertone anteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Reifen hinten",
+  "en": "Rear tire",
+  "it": "Copertone posteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Schlauch vorne",
+  "en": "Front tube",
+  "it": "Camera d’aria anteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Schlauch hinten",
+  "en": "Rear tube",
+  "it": "Camera d’aria posteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Tubeless Dichtmilch vorne",
+  "en": "Front tubeless sealant",
+  "it": "Lattice tubeless anteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Tubeless Dichtmilch hinten",
+  "en": "Rear tubeless sealant",
+  "it": "Lattice tubeless posteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Felge vorne",
+  "en": "Front rim",
+  "it": "Cerchio anteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Felge hinten",
+  "en": "Rear rim",
+  "it": "Cerchio posteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Nabenlager vorne",
+  "en": "Front hub bearings",
+  "it": "Cuscinetti mozzo anteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Nabenlager hinten",
+  "en": "Rear hub bearings",
+  "it": "Cuscinetti mozzo posteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Freilaufkörper",
+  "en": "Freehub body",
+  "it": "Corpo ruota libera"
+ },
+ {
+  "context": "Katalog",
+  "de": "Speichen vorne",
+  "en": "Front spokes",
+  "it": "Raggi anteriori"
+ },
+ {
+  "context": "Katalog",
+  "de": "Speichen hinten",
+  "en": "Rear spokes",
+  "it": "Raggi posteriori"
+ },
+ {
+  "context": "Katalog",
+  "de": "Gabelöl / Lower Leg Service",
+  "en": "Fork oil / lower leg service",
+  "it": "Olio forcella / manutenzione foderi"
+ },
+ {
+  "context": "Katalog",
+  "de": "Gabel Full Service (Kartusche)",
+  "en": "Fork full service (damper)",
+  "it": "Revisione completa forcella (cartuccia)"
+ },
+ {
+  "context": "Katalog",
+  "de": "Dämpfer Service (Basic)",
+  "en": "Shock service (basic)",
+  "it": "Manutenzione ammortizzatore (base)"
+ },
+ {
+  "context": "Katalog",
+  "de": "Dämpfer Full Service",
+  "en": "Shock full service",
+  "it": "Revisione completa ammortizzatore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Federgabel Dichtungen",
+  "en": "Fork seals",
+  "it": "Guarnizioni forcella"
+ },
+ {
+  "context": "Katalog",
+  "de": "Lenkerband",
+  "en": "Bar tape",
+  "it": "Nastro manubrio"
+ },
+ {
+  "context": "Katalog",
+  "de": "Schaltzug vorne",
+  "en": "Front shift cable",
+  "it": "Cavo deragliatore anteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Schaltzug hinten",
+  "en": "Rear shift cable",
+  "it": "Cavo cambio posteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Griffe",
+  "en": "Grips",
+  "it": "Manopole"
+ },
+ {
+  "context": "Katalog",
+  "de": "Sattel",
+  "en": "Saddle",
+  "it": "Sella"
+ },
+ {
+  "context": "Katalog",
+  "de": "Sattelstütze (Teleskop) Service",
+  "en": "Dropper post service",
+  "it": "Manutenzione reggisella telescopico"
+ },
+ {
+  "context": "Katalog",
+  "de": "Pedale",
+  "en": "Pedals",
+  "it": "Pedali"
+ },
+ {
+  "context": "Katalog",
+  "de": "Klickpedale Cleats",
+  "en": "Cleats",
+  "it": "Tacchette"
+ },
+ {
+  "context": "Katalog",
+  "de": "Steuersatz",
+  "en": "Headset",
+  "it": "Serie sterzo"
+ },
+ {
+  "context": "Katalog",
+  "de": "Umlenkrollen Hinterbau",
+  "en": "Rear suspension pivots",
+  "it": "Perni del carro posteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Hinterbaulager",
+  "en": "Rear suspension bearings",
+  "it": "Cuscinetti del carro posteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Akku",
+  "en": "Battery",
+  "it": "Batteria"
+ },
+ {
+  "context": "Katalog",
+  "de": "Motor Service",
+  "en": "Motor service",
+  "it": "Manutenzione motore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Motoröl / Getriebeöl",
+  "en": "Motor oil / gear oil",
+  "it": "Olio motore / olio ingranaggi"
+ },
+ {
+  "context": "Katalog",
+  "de": "Display / Bedieneinheit",
+  "en": "Display / control unit",
+  "it": "Display / unità di comando"
+ },
+ {
+  "context": "Katalog",
+  "de": "Frontlicht Akku",
+  "en": "Front light battery",
+  "it": "Batteria luce anteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Rücklicht Akku",
+  "en": "Rear light battery",
+  "it": "Batteria luce posteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Kettenwachs (Heißwachs/Tauchbad) auffrischen",
+  "en": "Refresh chain wax (hot wax)",
+  "it": "Rinnova la cera catena (a caldo)"
+ },
+ {
+  "context": "Katalog",
+  "de": "Kettenwachs (Tropf-/Flüssigwachs) auffrischen",
+  "en": "Refresh chain wax (drip wax)",
+  "it": "Rinnova la cera catena (a gocce)"
+ },
+ {
+  "context": "Katalog",
+  "de": "Kettenöl / Kettenschmierung auffrischen",
+  "en": "Oil / lube the chain",
+  "it": "Lubrifica la catena con olio"
+ },
+ {
+  "context": "Katalog",
+  "de": "Schaltung Akku (Di2/AXS) laden",
+  "en": "Charge shifting battery (Di2/AXS)",
+  "it": "Ricarica batteria cambio (Di2/AXS)"
+ },
+ {
+  "context": "Katalog",
+  "de": "Felgenband vorne",
+  "en": "Front rim tape",
+  "it": "Nastro cerchio anteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Felgenband hinten",
+  "en": "Rear rim tape",
+  "it": "Nastro cerchio posteriore"
+ },
+ {
+  "context": "Katalog",
+  "de": "Schutzbleche",
+  "en": "Fenders",
+  "it": "Parafanghi"
+ },
+ {
+  "context": "Katalog",
+  "de": "Gepäckträger",
+  "en": "Rack",
+  "it": "Portapacchi"
+ },
+ {
+  "context": "Katalog",
+  "de": "Ständer",
+  "en": "Kickstand",
+  "it": "Cavalletto"
+ },
+ {
+  "context": "Katalog",
+  "de": "Powermeter Batterie",
+  "en": "Power meter battery",
+  "it": "Batteria misuratore di potenza"
+ },
+ {
+  "context": "Katalog",
+  "de": "Kettenverschleiß mit Kettenmessgerät prüfen. Empfehlung: ab 0.75% Streckung tauschen.",
+  "en": "Check chain wear with a chain checker. Recommendation: replace at 0.75% stretch.",
+  "it": "Controlla l’usura con un calibro catena. Consiglio: sostituisci da 0,75% di allungamento."
+ },
+ {
+  "context": "Katalog",
+  "de": "Spätestens nach 3 Ketten tauschen.",
+  "en": "Replace after 3 chains at the latest.",
+  "it": "Sostituisci al più tardi dopo 3 catene."
+ },
+ {
+  "context": "Katalog",
+  "de": "Schaltauge und Rollen regelmäßig prüfen.",
+  "en": "Check the hanger and jockey wheels regularly.",
+  "it": "Controlla regolarmente forcellino e pulegge."
+ },
+ {
+  "context": "Katalog",
+  "de": "Auf Spiel und Knarzen prüfen.",
+  "en": "Check for play and creaking.",
+  "it": "Controlla gioco e scricchiolii."
+ },
+ {
+  "context": "Katalog",
+  "de": "Nur bei Riemenantrieb relevant.",
+  "en": "Only relevant with a belt drive.",
+  "it": "Solo con trasmissione a cinghia."
+ },
+ {
+  "context": "Katalog",
+  "de": "Mindeststärke 1.5 mm. Bei Quietschen einschleifen oder tauschen.",
+  "en": "Minimum thickness 1.5 mm. If they squeal, sand or replace them.",
+  "it": "Spessore minimo 1,5 mm. Se fischiano, carteggia o sostituisci."
+ },
+ {
+  "context": "Katalog",
+  "de": "Verschleißmarken beachten.",
+  "en": "Watch the wear marks.",
+  "it": "Osserva gli indicatori di usura."
+ },
+ {
+  "context": "Katalog",
+  "de": "Alle 2 Jahre wechseln, bei DOT früher da hygroskopisch.",
+  "en": "Change every 2 years, DOT fluid sooner because it absorbs water.",
+  "it": "Cambia ogni 2 anni, il DOT prima perché assorbe acqua."
+ },
+ {
+  "context": "Katalog",
+  "de": "Mindeststärke je nach Hersteller (meist 1.5–1.8 mm) prüfen.",
+  "en": "Check the minimum thickness given by the brand (usually 1.5–1.8 mm).",
+  "it": "Controlla lo spessore minimo indicato dal produttore (di solito 1,5–1,8 mm)."
+ },
+ {
+  "context": "Katalog",
+  "de": "Auf Schnitte, Risse und Profiltiefe prüfen.",
+  "en": "Check for cuts, cracks and tread depth.",
+  "it": "Controlla tagli, crepe e profondità del battistrada."
+ },
+ {
+  "context": "Katalog",
+  "de": "Hinterreifen verschleißt schneller als vorne.",
+  "en": "The rear tire wears faster than the front.",
+  "it": "Il copertone posteriore si consuma più in fretta dell’anteriore."
+ },
+ {
+  "context": "Katalog",
+  "de": "Bei Tubeless nicht relevant.",
+  "en": "Not relevant with tubeless.",
+  "it": "Non serve con il tubeless."
+ },
+ {
+  "context": "Katalog",
+  "de": "Alle 3–4 Monate erneuern.",
+  "en": "Renew every 3–4 months.",
+  "it": "Rinnova ogni 3–4 mesi."
+ },
+ {
+  "context": "Katalog",
+  "de": "Verschleißmarke bei Felgenbremsen beachten.",
+  "en": "With rim brakes, watch the wear mark.",
+  "it": "Con i freni a pattino osserva l’indicatore di usura."
+ },
+ {
+  "context": "Katalog",
+  "de": "Auf Spiel und Rauigkeit prüfen.",
+  "en": "Check for play and roughness.",
+  "it": "Controlla gioco e ruvidità."
+ },
+ {
+  "context": "Katalog",
+  "de": "Auf Durchrutschen und Geräusche prüfen.",
+  "en": "Check for slipping and noise.",
+  "it": "Controlla slittamenti e rumori."
+ },
+ {
+  "context": "Katalog",
+  "de": "Laufrad auf Seitenschlag einspannen.",
+  "en": "Check the wheel for side-to-side wobble.",
+  "it": "Controlla se la ruota è scentrata."
+ },
+ {
+  "context": "Katalog",
+  "de": "Standrohre reinigen, Öl und Dichtungen tauschen.",
+  "en": "Clean the stanchions, change oil and seals.",
+  "it": "Pulisci gli steli, cambia olio e guarnizioni."
+ },
+ {
+  "context": "Katalog",
+  "de": "Öl und Dichtungen tauschen.",
+  "en": "Change oil and seals.",
+  "it": "Cambia olio e guarnizioni."
+ },
+ {
+  "context": "Katalog",
+  "de": "Auf Auslöseforce und Verschleiß prüfen.",
+  "en": "Check release tension and wear.",
+  "it": "Controlla la forza di sgancio e l’usura."
+ },
+ {
+  "context": "Katalog",
+  "de": "Ladezyklen beachten. Herstellerangaben variieren (meist 500–1000 Zyklen).",
+  "en": "Mind the charge cycles. Brands differ (usually 500–1000 cycles).",
+  "it": "Tieni conto dei cicli di ricarica. I valori variano (di solito 500–1000 cicli)."
+ },
+ {
+  "context": "Katalog",
+  "de": "Herstellerservice empfohlen.",
+  "en": "Service by the brand recommended.",
+  "it": "Consigliata l’assistenza del produttore."
+ },
+ {
+  "context": "Katalog",
+  "de": "Nur bei Motoren mit Getriebeöl (z.B. Bosch CX Gen4, Shimano EP8).",
+  "en": "Only for motors with gear oil (e.g. Bosch CX Gen4, Shimano EP8).",
+  "it": "Solo per motori con olio ingranaggi (ad es. Bosch CX Gen4, Shimano EP8)."
+ },
+ {
+  "context": "Katalog",
+  "de": "Firmware-Updates prüfen.",
+  "en": "Check for firmware updates.",
+  "it": "Controlla gli aggiornamenti del firmware."
+ },
+ {
+  "context": "Katalog",
+  "de": "Kette vor dem Wachsen rückstandsfrei entwachsen/reinigen (z.B. Ultraschall). Bei Nässe früher auffrischen.",
+  "en": "Strip and clean the chain completely before waxing (e.g. ultrasonic). Refresh sooner in the wet.",
+  "it": "Prima di cerare pulisci a fondo la catena (ad es. a ultrasuoni). Con il bagnato rinnova prima."
+ },
+ {
+  "context": "Katalog",
+  "de": "Flüssigwachs (z.B. Tropfwachs) hält kürzer als Tauchwachs, besonders bei Nässe.",
+  "en": "Liquid wax (drip wax) does not last as long as hot wax, especially in the wet.",
+  "it": "La cera liquida (a gocce) dura meno di quella a caldo, soprattutto con il bagnato."
+ },
+ {
+  "context": "Katalog",
+  "de": "Klassisches Nass-/Trockenschmiermittel. Bei Regen deutlich früher nachschmieren.",
+  "en": "Classic wet or dry lube. Reapply much sooner in the rain.",
+  "it": "Classico lubrificante wet o dry. Con la pioggia rilubrifica molto prima."
+ },
+ {
+  "context": "Katalog",
+  "de": "Elektronische Schaltung (z.B. Shimano Di2, SRAM AXS). Ladeintervall variiert stark je nach Akkugröße/Nutzung, hier nur als Erinnerung.",
+  "en": "Electronic shifting (e.g. Shimano Di2, SRAM AXS). Charging intervals vary a lot with battery size and use, this is just a reminder.",
+  "it": "Cambio elettronico (ad es. Shimano Di2, SRAM AXS). L’intervallo di ricarica varia molto con batteria e uso, qui è solo un promemoria."
+ },
+ {
+  "context": "Katalog",
+  "de": "Auf Risse, Verrutschen oder Durchscheuern prüfen, v.a. bei Tubeless.",
+  "en": "Check for cracks, slipping or wear, especially with tubeless.",
+  "it": "Controlla crepe, spostamenti o usura, soprattutto con il tubeless."
+ },
+ {
+  "context": "Katalog",
+  "de": "Auf Risse, lockere Streben und Scheuern am Reifen prüfen.",
+  "en": "Check for cracks, loose stays and rubbing on the tire.",
+  "it": "Controlla crepe, astine allentate e sfregamenti sul copertone."
+ },
+ {
+  "context": "Katalog",
+  "de": "Schrauben auf festen Sitz prüfen, v.a. bei Lastentransport.",
+  "en": "Check that the bolts are tight, especially when carrying loads.",
+  "it": "Controlla che le viti siano ben strette, soprattutto con carichi."
+ },
+ {
+  "context": "Katalog",
+  "de": "Klemmung und Gelenk auf Spiel prüfen.",
+  "en": "Check the clamp and hinge for play.",
+  "it": "Controlla il gioco di morsetto e snodo."
+ },
+ {
+  "context": "Katalog",
+  "de": "Knopfzelle oder Akku je nach Hersteller (z.B. 4iiii, Quarq, Assioma).",
+  "en": "Coin cell or rechargeable battery, depending on the brand (e.g. 4iiii, Quarq, Assioma).",
+  "it": "Batteria a bottone o ricaricabile, a seconda del produttore (ad es. 4iiii, Quarq, Assioma)."
+ }
+]

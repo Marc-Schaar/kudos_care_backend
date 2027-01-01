@@ -1,6 +1,7 @@
 import logging
 import statistics
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from datetime import date as dt_date
@@ -22,8 +23,10 @@ from app_auth.models import Profile, StravaConnection
 from app_maintenance.api.tasks import recompute_weather_wear_for_bike
 from app_maintenance.models import Bike
 from app_radcomputer.models import RadcomputerSettings
+from core.region import answer_language, distance, rain, speed, temperature
 
 from ..models import (
+    AUTOMATIC_SOURCES,
     IndoorMount,
     Ride,
     RideSource,
@@ -33,7 +36,7 @@ from ..models import (
 )
 from .ride_figures import FIELDS as FIGURES
 from .ride_figures import figures_from_strava
-from .ride_matching import find_matching_ride
+from .ride_matching import find_matching_ride, find_overlapping_ride
 from .ride_rain import (
     SOURCE_ROUTE,
     build_ride_rain,
@@ -95,6 +98,11 @@ def indoor_mount(activity_data: dict, profile) -> str:
     sport = activity_data.get("sport_type") or activity_data.get("type")
     if not activity_data.get("trainer") and sport != "VirtualRide":
         return ""
+    return usual_mount(profile)
+
+
+def usual_mount(profile) -> str:
+    """Wie das Rad auf der Rolle steht, wenn es nur „Rolle“ heißt."""
     settings = RadcomputerSettings.objects.filter(profile=profile).first()
     return settings.trainer_mount if settings else IndoorMount.DIRECT
 
@@ -333,16 +341,23 @@ def enrich_ride(ride: Ride, profile, stream_data: dict | None) -> None:
     if ride.bike_id:
         recompute_weather_wear_for_bike.delay(ride.bike_id)
 
-    if stream_data:
-        RideStream.objects.update_or_create(
-            ride=ride,
-            defaults={
-                "latlngs": stream_data.get("latlng", {}).get("data"),
-                "time_series": stream_data.get("time", {}).get("data"),
-                "avg_headwind": avg_headwind,
-                **raw_stream_fields(stream_data),
-            },
-        )
+    save_stream(ride, stream_data, avg_headwind)
+
+
+def save_stream(
+    ride: Ride, stream_data: dict | None, avg_headwind: float | None
+) -> None:
+    if not stream_data:
+        return
+    RideStream.objects.update_or_create(
+        ride=ride,
+        defaults={
+            "latlngs": stream_data.get("latlng", {}).get("data"),
+            "time_series": stream_data.get("time", {}).get("data"),
+            "avg_headwind": avg_headwind,
+            **raw_stream_fields(stream_data),
+        },
+    )
 
 
 def add_weather(ride: Ride, profile, stream_data: dict | None) -> float | None:
@@ -488,6 +503,13 @@ def link_to_local_ride(activity_data: dict, profile) -> Ride | None:
             start_local=parse_datetime(activity_data.get("start_date_local") or ""),
             distance_m=activity_data.get("distance"),
             queryset=Ride.objects.filter(strava_id__isnull=True),
+        ) or find_overlapping_ride(
+            profile,
+            start_utc=parse_datetime(activity_data.get("start_date") or ""),
+            elapsed_s=activity_data.get("elapsed_time"),
+            queryset=Ride.objects.filter(
+                strava_id__isnull=True, source__in=AUTOMATIC_SOURCES
+            ),
         )
         if local is None:
             return None
@@ -543,14 +565,16 @@ def build_ride_summary_prompt(ride: Ride) -> tuple[str, str]:
     weather = ride.weather_data or {}
     distance_km = round(ride.distance / 1000, 1) if ride.distance else None
     duration_min = round(ride.elapsed_time / 60) if ride.elapsed_time else None
-    rain = ride_precipitation(weather, ride.start_date, ride.elapsed_time)
-    precipitation = round(rain, 1) if rain is not None else None
+    precipitation = ride_precipitation(weather, ride.start_date, ride.elapsed_time)
+
+    def written(value: float | None, unit: Callable[[float], str]) -> str:
+        return "unbekannt" if value is None else unit(value)
 
     system_prompt = (
         "Du bist ein Assistent für eine Fahrrad-Wartungs-App mit Strava-Integration. Du "
         "bekommst bereits fertig berechnete Kennzahlen zu einer einzelnen Fahrt (Distanz, "
         "Dauer, Wetter, Gegenwind). Fasse die Fahrt in 2-3 kurzen, allgemeinverständlichen "
-        "Sätzen auf Deutsch zusammen, wie ein kurzer Rückblick. Nutze ausschließlich die "
+        f"Sätzen auf {answer_language()} zusammen, wie ein kurzer Rückblick. Nutze ausschließlich die "
         "gegebenen Zahlen — führe KEINE eigenen Berechnungen durch und erfinde KEINE "
         "zusätzlichen Werte oder Statistiken. Fehlende Werte einfach weglassen, nicht "
         "erwähnen. Halte den Ton sachlich, aber freundlich. Antworte nur mit dem Text, "
@@ -560,12 +584,15 @@ def build_ride_summary_prompt(ride: Ride) -> tuple[str, str]:
         f"Name der Fahrt: {ride.name}\n"
         f"Fahrrad: {ride.bike.name if ride.bike else 'unbekannt'}\n"
         f"Datum: {ride.start_date}\n"
-        f"Distanz: {distance_km} km\n"
+        f"Distanz: {written(distance_km, lambda km: distance(km, 1))}\n"
         f"Dauer: {duration_min} Minuten\n"
-        f"Durchschnittstemperatur: {_mean(weather.get('temperature_2m'))} °C\n"
-        f"Durchschnittlicher Niederschlag: {precipitation} mm/h\n"
-        f"Durchschnittliche Windgeschwindigkeit: {_mean(weather.get('wind_speed_10m'))} km/h\n"
-        f"Durchschnittlicher Gegenwind: {weather.get('avg_headwind')} km/h\n"
+        "Durchschnittstemperatur: "
+        f"{written(_mean(weather.get('temperature_2m')), temperature)}\n"
+        "Durchschnittlicher Niederschlag pro Stunde: "
+        f"{written(precipitation, rain)}\n"
+        "Durchschnittliche Windgeschwindigkeit: "
+        f"{written(_mean(weather.get('wind_speed_10m')), speed)}\n"
+        f"Durchschnittlicher Gegenwind: {written(weather.get('avg_headwind'), speed)}\n"
     )
     return system_prompt, user_prompt
 

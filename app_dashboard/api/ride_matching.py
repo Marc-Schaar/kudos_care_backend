@@ -15,6 +15,10 @@ zusätzlich die FIT-Datei. Der Abgleich läuft in dieser Reihenfolge:
 
 Zwei Fahrten desselben Athleten, die innerhalb von zwei Minuten starten und gleich lang
 sind, sind in der Praxis dieselbe.
+
+Für Fahrten aus den Gesundheitsdaten des Telefons reicht das nicht: dort liegt auch, was
+die Uhr nebenher aufgezeichnet hat, zehn Minuten später gestartet und drei Kilometer
+kürzer. Für sie gilt zusätzlich `find_overlapping_ride()`.
 """
 
 import uuid
@@ -28,6 +32,9 @@ from ..models import Ride
 
 START_TOLERANCE = timedelta(minutes=2)
 DISTANCE_TOLERANCE = 0.05
+#: Ab diesem Anteil der kürzeren Fahrt sind zwei gleichzeitige Fahrten eine.
+SAME_TIME = 0.5
+LONGEST_RIDE = timedelta(days=2)
 
 
 def find_matching_ride(
@@ -68,11 +75,53 @@ def find_matching_ride(
         for ride in rides.filter(time_filter).only(
             "id", "distance", "start_date", "start_date_utc", "strava_id", "source"
         )
-        if _same_distance(ride.distance, distance_m)
+        if same_distance(ride.distance, distance_m)
     ]
     if not candidates:
         return None
     return min(candidates, key=lambda r: _time_gap(r, start_utc, start_local))
+
+
+def find_overlapping_ride(
+    profile: Profile,
+    *,
+    start_utc: datetime | None,
+    elapsed_s: float | None,
+    queryset=None,
+) -> Ride | None:
+    """
+    War in dieser Zeit schon eine Fahrt? Niemand fährt zwei Räder gleichzeitig: liegt
+    mindestens die Hälfte der kürzeren Fahrt in der anderen, sind es zwei Aufzeichnungen
+    derselben. Die mit der längsten gemeinsamen Zeit gewinnt.
+    """
+    if start_utc is None or not elapsed_s:
+        return None
+    rides = queryset if queryset is not None else Ride.objects.all()
+    near = rides.filter(
+        athlete=profile,
+        start_date_utc__gt=start_utc - LONGEST_RIDE,
+        start_date_utc__lt=start_utc + timedelta(seconds=elapsed_s),
+        elapsed_time__gt=0,
+    ).only("id", "start_date_utc", "elapsed_time", "strava_id", "source")
+    shared = [
+        (common, ride)
+        for ride in near
+        if (
+            common := shared_time(
+                start_utc, elapsed_s, ride.start_date_utc, ride.elapsed_time
+            )
+        )
+    ]
+    return max(shared, key=lambda pair: pair[0])[1] if shared else None
+
+
+def shared_time(
+    start_a: datetime, seconds_a: float, start_b: datetime, seconds_b: float
+) -> float:
+    """Gemeinsame Sekunden, 0 wenn es zu wenige für dieselbe Fahrt sind."""
+    offset = (start_b - start_a).total_seconds()
+    common = min(seconds_a, offset + seconds_b) - max(0.0, offset)
+    return common if common >= SAME_TIME * min(seconds_a, seconds_b) > 0 else 0.0
 
 
 def _as_uuid(value) -> uuid.UUID | None:
@@ -84,7 +133,7 @@ def _as_uuid(value) -> uuid.UUID | None:
         return None
 
 
-def _same_distance(a: float | None, b: float | None) -> bool:
+def same_distance(a: float | None, b: float | None) -> bool:
     if a is None or b is None:
         # Ohne Strecke auf einer Seite entscheidet die Zeit allein — eine Rolle ohne
         # Distanz, die zur selben Minute startet, ist dieselbe Fahrt.

@@ -5,6 +5,8 @@ from django.contrib.auth.models import User
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
+from core.region import Units
+
 
 class Profile(models.Model):
     """
@@ -74,6 +76,16 @@ class Profile(models.Model):
     # Gesetzt, solange das Wetter alter Fahrten nachgeholt wird; Sperre und
     # Lebenszeichen zugleich (app_dashboard/api/weather_backfill.py).
     weather_backfill_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    # Sprache und Einheiten für alles, was ohne Anfrage entsteht, vor allem Mails
+    # (core/region.py). Die App meldet beides, sobald es von hier abweicht.
+    language = models.CharField(max_length=2, default="de")
+    units = models.CharField(max_length=6, choices=Units.choices, default=Units.METRIC)
+
+    # Wann beim Nutzer Morgen ist, für die Nachricht am Tag (app_notifications/daily.py).
+    timezone = models.CharField(max_length=64, default="Europe/Berlin")
+    # „Heute lohnt es sich": kommt nur als Nachricht auf ein angemeldetes Gerät, nie als Mail.
+    ride_tips_enabled = models.BooleanField(default=True)
 
     # In der App erfasste Fahrten automatisch zu Strava hochladen, sobald Strava
     # verbunden ist. Je Fahrt abwählbar (`upload_to_strava` beim Import).

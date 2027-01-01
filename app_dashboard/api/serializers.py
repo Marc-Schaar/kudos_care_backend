@@ -2,14 +2,19 @@ import json
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from django.utils.translation import gettext as _
 from rest_framework import serializers
 
 from app_auth.models import StravaConnection
 from app_maintenance.models import Bike
 from app_radcomputer.serializers import RIDE_SPORT_TYPES
 
-from ..models import IndoorMount, Ride, RideSource, StravaUpload
+from ..models import HEALTH_SOURCES, IndoorMount, Ride, RideSource, StravaUpload
 from .aero import validate_markers
+from .ride_outline import outline
+
+#: Was die Fahrtenliste vom Wetter braucht (`ride-insights.ts` im Frontend).
+LISTED_WEATHER = ("time", "precipitation", "temperature_2m", "ride_rain")
 
 
 class StravaAuthSerializer(serializers.Serializer):
@@ -17,6 +22,9 @@ class StravaAuthSerializer(serializers.Serializer):
 
 
 class StravaSyncStatusSerializer(serializers.ModelSerializer[StravaConnection]):
+    # Gespeichert ist der deutsche Text (der Worker kennt keine Anfrage), übersetzt wird hier.
+    sync_error = serializers.SerializerMethodField()
+
     class Meta:
         model = StravaConnection
         fields = [
@@ -28,6 +36,9 @@ class StravaSyncStatusSerializer(serializers.ModelSerializer[StravaConnection]):
             "sync_progress_current",
             "sync_progress_total",
         ]
+
+    def get_sync_error(self, connection: StravaConnection) -> str:
+        return _(connection.sync_error) if connection.sync_error else ""
 
 
 class RideSerializer(serializers.ModelSerializer[Ride]):
@@ -57,6 +68,22 @@ class RideSerializer(serializers.ModelSerializer[Ride]):
         ]
 
     strava_upload_status = serializers.SerializerMethodField()
+    track = serializers.SerializerMethodField()
+    weather_data = serializers.SerializerMethodField()
+
+    def get_track(self, ride: Ride) -> str | None:
+        """Nur die Form: die Liste zeichnet sie 48 px groß, nicht auf eine Karte."""
+        return outline(ride.track)
+
+    def get_weather_data(self, ride: Ride) -> dict | None:
+        """Nur, woraus die Liste „nass“ und die Temperatur liest."""
+        if ride.weather_data is None:
+            return None
+        return {
+            key: ride.weather_data[key]
+            for key in LISTED_WEATHER
+            if key in ride.weather_data
+        }
 
     def get_strava_upload_status(self, ride: Ride) -> str | None:
         """`pending`/`processing`/`done`/`failed`, `None` ohne Upload."""
@@ -79,7 +106,7 @@ def _validate_zone(value: str) -> str:
     try:
         ZoneInfo(value)
     except (ZoneInfoNotFoundError, ValueError):
-        raise serializers.ValidationError("Unbekannte Zeitzone.")
+        raise serializers.ValidationError(_("Unbekannte Zeitzone."))
     return value
 
 
@@ -116,7 +143,7 @@ class AeroPositionsField(serializers.JSONField):
             try:
                 data = json.loads(data)
             except ValueError:
-                raise serializers.ValidationError("Kein gültiges JSON.")
+                raise serializers.ValidationError(_("Kein gültiges JSON."))
         try:
             return validate_markers(data)
         except ValueError as exc:
@@ -133,15 +160,41 @@ class RideImportSerializer(StravaOptionsMixin):
 
     file = serializers.FileField()
     source = serializers.ChoiceField(
-        choices=[RideSource.RECORDER, RideSource.FILE], default=RideSource.FILE
+        choices=[RideSource.RECORDER, RideSource.FILE, *HEALTH_SOURCES],
+        default=RideSource.FILE,
+    )
+    # Nur aus den Gesundheitsdaten: welche App oder Uhr aufgezeichnet hat.
+    device_name = serializers.CharField(
+        required=False, allow_blank=True, max_length=120
     )
     external_id = serializers.UUIDField(required=False, allow_null=True)
     bike = _BikeField(required=False, allow_null=True)
     name = serializers.CharField(required=False, allow_blank=True, max_length=255)
     timezone = serializers.CharField(required=False, allow_blank=True, max_length=64)
+    # Eine von vielen aus einem Archiv (`bulk_import.py`).
+    bulk = serializers.BooleanField(default=False)
+    # „Trotzdem speichern“, obwohl die Datei eine andere Sportart nennt.
+    any_sport = serializers.BooleanField(default=False)
 
     def validate_timezone(self, value):
         return _validate_zone(value)
+
+
+class _FoundRideSerializer(serializers.Serializer):
+    external_id = serializers.UUIDField()
+    start = serializers.DateTimeField()
+    distance_m = serializers.FloatField(required=False, allow_null=True, min_value=0)
+    # Nur für Fahrten aus den Gesundheitsdaten: dann zählt auch, ob in dieser Zeit schon
+    # eine andere Aufzeichnung lief (`ride_matching.find_overlapping_ride`).
+    elapsed_s = serializers.FloatField(
+        required=False, allow_null=True, min_value=0, max_value=7 * 24 * 3600
+    )
+
+
+class ImportCheckSerializer(serializers.Serializer):
+    """`POST activities/import/check/` — welche dieser Fahrten sind schon da?"""
+
+    rides = _FoundRideSerializer(many=True, allow_empty=False, max_length=500)
 
 
 class ManualRideSerializer(StravaOptionsMixin):
@@ -163,7 +216,7 @@ class ManualRideSerializer(StravaOptionsMixin):
         # ein Tippfehler im Datum.
         naive = value.replace(tzinfo=None)
         if naive > datetime.now() + timedelta(days=1):
-            raise serializers.ValidationError("Die Fahrt liegt in der Zukunft.")
+            raise serializers.ValidationError(_("Die Fahrt liegt in der Zukunft."))
         return naive
 
 
@@ -180,5 +233,5 @@ class RideUpdateSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         if not attrs:
-            raise serializers.ValidationError("Nichts zu ändern.")
+            raise serializers.ValidationError(_("Nichts zu ändern."))
         return attrs

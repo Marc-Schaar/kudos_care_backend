@@ -1,5 +1,12 @@
 from django.urls import path
 
+from .pass_views import (
+    BikePassHandoverView,
+    BikePassLinkView,
+    BikePassView,
+    ClaimPassView,
+    PublicPassView,
+)
 from .views import (
     AssemblyActivateView,
     AssemblyAddItemView,
@@ -119,6 +126,23 @@ urlpatterns = [
         BikeHistoryView.as_view(),
         name="bike-history",
     ),
+    path(
+        "maintenance/bikes/<int:bike_id>/pass/",
+        BikePassView.as_view(),
+        name="bike-pass",
+    ),
+    path(
+        "maintenance/bikes/<int:bike_id>/pass/link/",
+        BikePassLinkView.as_view(),
+        name="bike-pass-link",
+    ),
+    path(
+        "maintenance/bikes/<int:bike_id>/pass/handover/",
+        BikePassHandoverView.as_view(),
+        name="bike-pass-handover",
+    ),
+    path("pass/<str:token>/", PublicPassView.as_view(), name="public-pass"),
+    path("pass/<str:token>/claim/", ClaimPassView.as_view(), name="public-pass-claim"),
     path(
         "maintenance/bikes/<int:pk>/stats/",
         BikeYearStatsView.as_view(),

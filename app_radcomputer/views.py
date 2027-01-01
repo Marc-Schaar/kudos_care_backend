@@ -16,6 +16,7 @@ import requests
 from django.core.cache import cache
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils.translation import gettext as _
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -67,14 +68,16 @@ class RadcomputerView(APIView):
         except requests.HTTPError:
             # Refresh abgelehnt: Zugriff in Strava widerrufen.
             return None, _error(
-                "Die Strava-Verbindung ist abgelaufen. Bitte neu anmelden.", 401
+                _("Die Strava-Verbindung ist abgelaufen. Bitte neu anmelden."), 401
             )
         except requests.RequestException:
             logger.exception("Strava nicht erreichbar")
-            return None, _error("Strava ist gerade nicht erreichbar.", 502)
+            return None, _error(_("Strava ist gerade nicht erreichbar."), 502)
         if res.status_code == 429:
             return None, _error(
-                "Strava-Anfragelimit erreicht. Bitte in 15 Minuten erneut versuchen.",
+                _(
+                    "Strava-Anfragelimit erreicht. Bitte in 15 Minuten erneut versuchen."
+                ),
                 429,
             )
         return res, None
@@ -98,7 +101,12 @@ class RouteListView(RadcomputerView):
         if err:
             return err
         if res.status_code != 200:
-            return _error(f"Strava antwortet mit HTTP {res.status_code}.", 502)
+            return _error(
+                _("Strava antwortet mit HTTP {status_code}.").format(
+                    status_code=res.status_code
+                ),
+                502,
+            )
         routes = [
             {
                 # id_str: Routen-IDs sind länger, als eine JS-Zahl genau abbilden kann.
@@ -124,16 +132,21 @@ class RouteGpxView(RadcomputerView):
     def get(self, request, route_id: str):
         profile = self.get_athlete()
         if not route_id.isdigit():
-            return _error("Ungültige Routen-ID.", 400)
+            return _error(_("Ungültige Routen-ID."), 400)
         res, err = self.strava(
             profile, "GET", f"/routes/{route_id}/export_gpx", timeout=30
         )
         if err:
             return err
         if res.status_code == 404:
-            return _error("Route nicht gefunden oder privat ohne Freigabe.", 404)
+            return _error(_("Route nicht gefunden oder privat ohne Freigabe."), 404)
         if res.status_code != 200:
-            return _error(f"Strava antwortet mit HTTP {res.status_code}.", 502)
+            return _error(
+                _("Strava antwortet mit HTTP {status_code}.").format(
+                    status_code=res.status_code
+                ),
+                502,
+            )
         return HttpResponse(
             res.content, content_type="application/gpx+xml; charset=utf-8"
         )
@@ -207,7 +220,10 @@ class SavedPlaceListView(RadcomputerView):
                 existing = place
                 break
         if existing is None and len(places) >= MAX_PLACES:
-            return _error(f"Höchstens {MAX_PLACES} Orte speicherbar.", 400)
+            return _error(
+                _("Höchstens {max} Orte speicherbar.").format(max=MAX_PLACES),
+                400,
+            )
 
         place = existing or SavedPlace(profile=profile)
         place.data = data
@@ -253,7 +269,10 @@ class SavedWorkoutListView(RadcomputerView):
         mine = SavedWorkout.objects.filter(profile=profile)
         known = mine.filter(file_name=data["file_name"]).exists()
         if not known and mine.count() >= MAX_WORKOUTS:
-            return _error(f"Höchstens {MAX_WORKOUTS} Trainings speicherbar.", 400)
+            return _error(
+                _("Höchstens {max} Trainings speicherbar.").format(max=MAX_WORKOUTS),
+                400,
+            )
         workout, created = SavedWorkout.objects.update_or_create(
             profile=profile,
             file_name=data["file_name"],
@@ -330,21 +349,21 @@ class WindView(RadcomputerView):
             consent = request.query_params.get("consent") == "1"
         if not consent:
             return _error(
-                "Für Winddaten fehlt die Einwilligung in die Wetterdaten.",
+                _("Für Winddaten fehlt die Einwilligung in die Wetterdaten."),
                 status.HTTP_403_FORBIDDEN,
                 code="weather_consent_required",
             )
         lat = _coordinate(request.query_params.get("lat"), 90)
         lon = _coordinate(request.query_params.get("lon"), 180)
         if lat is None or lon is None:
-            return _error("lat und lon fehlen oder sind ungültig.", 400)
+            return _error(_("lat und lon fehlen oder sind ungültig."), 400)
 
         key = f"rc-wind:{lat:.{WIND_COORD_DIGITS}f}:{lon:.{WIND_COORD_DIGITS}f}"
         payload = cache.get(key)
         if payload is None:
             payload = _fetch_wind(lat, lon)
             if payload is None:
-                return _error("Winddaten sind gerade nicht verfügbar.", 502)
+                return _error(_("Winddaten sind gerade nicht verfügbar."), 502)
             cache.set(key, payload, WIND_CACHE_SECONDS)
         return Response(payload)
 

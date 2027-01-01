@@ -26,11 +26,14 @@ import re
 
 import requests
 from django.db import transaction
+from django.utils import translation
+from django.utils.translation import gettext, gettext_noop
 
 from app_auth.api.utils import StravaNotConnected, strava_request
 from app_auth.models import Profile
 from app_maintenance.api.tasks import recompute_weather_wear_for_bike
 
+from .. import ride_source
 from ..models import Ride, RideSource, StravaUpload, StravaUploadStatus
 
 logger = logging.getLogger("my_app_debug")
@@ -109,14 +112,18 @@ def upload_step(ride_id: int) -> str:
             return _start(upload, ride)
         return _poll(upload, ride)
     except StravaNotConnected:
-        _finish(upload, StravaUploadStatus.FAILED, "Strava ist nicht mehr verbunden.")
+        _finish(
+            upload,
+            StravaUploadStatus.FAILED,
+            gettext_noop("Strava ist nicht mehr verbunden."),
+        )
         return UploadOutcome.FAILED
     except requests.HTTPError:
         # Token-Refresh abgelehnt: Zugriff bei Strava widerrufen.
         _finish(
             upload,
             StravaUploadStatus.FAILED,
-            "Die Strava-Verbindung ist abgelaufen. Bitte neu verbinden.",
+            gettext_noop("Die Strava-Verbindung ist abgelaufen. Bitte neu verbinden."),
         )
         return UploadOutcome.FAILED
     except requests.RequestException:
@@ -127,16 +134,14 @@ def upload_step(ride_id: int) -> str:
 def _start(upload: StravaUpload, ride: Ride) -> str:
     options = upload.options or {}
     if ride.source_file:
-        with ride.source_file.open("rb") as fh:
-            content = fh.read()
-        data_type = ride.source_file.name.rsplit(".", 1)[-1].lower()
+        content, data_type = ride_source.read(ride)
         res = strava_request(
             ride.athlete,
             "POST",
             f"{STRAVA_API}/uploads",
             data={
                 "data_type": data_type,
-                "name": ride.name or "Radfahrt",
+                "name": ride.name or _default_name(ride),
                 "description": str(options.get("description") or "")[:2000],
                 "commute": "1" if options.get("commute") else "0",
                 "trainer": "1" if options.get("trainer") else "0",
@@ -153,7 +158,7 @@ def _start(upload: StravaUpload, ride: Ride) -> str:
         "POST",
         f"{STRAVA_API}/activities",
         data={
-            "name": ride.name or "Radfahrt",
+            "name": ride.name or _default_name(ride),
             "sport_type": options.get("sport_type") or "Ride",
             "start_date_local": ride.start_date.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "elapsed_time": ride.elapsed_time or 0,
@@ -335,6 +340,12 @@ def _transient(res) -> str | None:
     if res.status_code == 429 or res.status_code >= 500:
         return UploadOutcome.RETRY
     return None
+
+
+def _default_name(ride) -> str:
+    """Name auf Strava, wenn die Fahrt keinen hat, in der Sprache des Fahrers."""
+    with translation.override(ride.athlete.language):
+        return gettext("Radfahrt")
 
 
 def _error_text(res) -> str:

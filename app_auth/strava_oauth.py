@@ -17,6 +17,9 @@ import requests
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.utils.translation import gettext as _
+
+from core.region import current_language
 
 from .models import Profile, StravaConnection
 
@@ -50,7 +53,8 @@ def exchange_code(code: str, scope: str) -> StravaGrant:
     granted_scopes = {s.strip() for s in scope.split(",") if s.strip()}
     if scope and "activity:read_all" not in granted_scopes:
         raise StravaOAuthError(
-            "Zugriff auf private Aktivitäten wurde nicht erlaubt.", "scope_insufficient"
+            _("Zugriff auf private Aktivitäten wurde nicht erlaubt."),
+            "scope_insufficient",
         )
     try:
         response = requests.post(
@@ -66,18 +70,18 @@ def exchange_code(code: str, scope: str) -> StravaGrant:
         data = response.json()
     except (requests.exceptions.RequestException, ValueError) as exc:
         raise StravaOAuthError(
-            "Verbindungsfehler zur Strava API", "strava_unreachable", str(exc)
+            _("Verbindungsfehler zur Strava API"), "strava_unreachable", str(exc)
         )
     if response.status_code != 200:
         raise StravaOAuthError(
-            "Strava-Token-Austausch fehlgeschlagen", "token_exchange_failed", data
+            _("Strava-Token-Austausch fehlgeschlagen"), "token_exchange_failed", data
         )
 
     athlete_data = data.get("athlete") or {}
     athlete_id = athlete_data.get("id")
     if not athlete_id:
         raise StravaOAuthError(
-            "Strava hat keinen Athleten mitgeliefert.", "token_exchange_failed"
+            _("Strava hat keinen Athleten mitgeliefert."), "token_exchange_failed"
         )
     return StravaGrant(
         athlete_id=athlete_id,
@@ -109,7 +113,9 @@ def login_with_strava(grant: StravaGrant) -> tuple[Profile, bool]:
         user, _ = get_user_model().objects.get_or_create(
             username=f"strava_{grant.athlete_id}"
         )
-        profile, _ = Profile.objects.get_or_create(user=user)
+        profile, _ = Profile.objects.get_or_create(
+            user=user, defaults={"language": current_language()}
+        )
         StravaConnection.objects.create(
             profile=profile, athlete_id=grant.athlete_id, **grant.tokens
         )
