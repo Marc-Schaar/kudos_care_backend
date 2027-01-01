@@ -7,6 +7,8 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.functional import cached_property
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy, ngettext
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -14,13 +16,14 @@ from rest_framework.views import APIView
 
 from app_auth.consent import ai_consent_required_response, has_ai_consent
 from app_auth.models import Profile
-from app_auth.profiles import profile_for
+from app_auth.profiles import in_own_units, profile_for
 from app_billing.entitlements import HasPro, has_pro, pro_required_response
 from app_dashboard.api.strava_policy import (
     component_has_strava_data,
     components_have_strava_data,
     strava_data_response,
 )
+from app_maintenance.catalog import stored_name
 from app_maintenance.models import (
     AssemblyStatus,
     Bike,
@@ -37,6 +40,7 @@ from app_maintenance.models import (
     MaintenanceIntervalKind,
     MaintenanceKind,
 )
+from core.region import written_for
 
 from . import lifecycle
 from .ai_providers import generate_reviewed_text
@@ -213,7 +217,7 @@ class ComponentTemplateDetailView(AthleteMixin, generics.RetrieveUpdateDestroyAP
         except ProtectedError:
             return Response(
                 {
-                    "error": "Diese Vorlage wird noch von einem Teil benutzt.",
+                    "error": _("Diese Vorlage wird noch von einem Teil benutzt."),
                     "code": "template_in_use",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -279,7 +283,12 @@ class ComponentSlotDetailView(AthleteMixin, generics.RetrieveUpdateDestroyAPIVie
         parts = slot.components.count()
         if parts and request.query_params.get("confirm") != "true":
             return _confirm_required(
-                f"Damit verschwinden {parts} Teil(e) samt ihres Verlaufs.", parts
+                ngettext(
+                    "Damit verschwindet {n} Teil samt Verlauf.",
+                    "Damit verschwinden {n} Teile samt Verlauf.",
+                    parts,
+                ).format(n=parts),
+                parts,
             )
         slot.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -523,7 +532,7 @@ class ComponentCheckView(ComponentActionView):
         if check is None:
             return Response(
                 {
-                    "error": "Es gibt keine Prüfung zum Zurücknehmen.",
+                    "error": _("Es gibt keine Prüfung zum Zurücknehmen."),
                     "code": "no_check",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -568,6 +577,7 @@ class ComponentWeatherExplanationView(AthleteMixin, APIView):
 
     permission_classes = [IsAuthenticated, HasPro]
 
+    @in_own_units
     def get(self, request, pk):
         component = get_object_or_404(
             Component, pk=pk, slot__bike__athlete=self.get_athlete()
@@ -576,7 +586,9 @@ class ComponentWeatherExplanationView(AthleteMixin, APIView):
         if not component.weather_wear_ride_count:
             return Response(
                 {
-                    "error": "Noch keine wetterbereinigten Verschleißdaten vorhanden.",
+                    "error": _(
+                        "Noch keine wetterbereinigten Verschleißdaten vorhanden."
+                    ),
                     "code": "no_data",
                 },
                 status=status.HTTP_404_NOT_FOUND,
@@ -587,7 +599,8 @@ class ComponentWeatherExplanationView(AthleteMixin, APIView):
 
         force_refresh = request.query_params.get("refresh") == "true"
         is_stale = (
-            component.weather_wear_explanation_generated_at is None
+            component.weather_wear_explanation_for != written_for()
+            or component.weather_wear_explanation_generated_at is None
             or component.weather_wear_computed_at is None
             or component.weather_wear_explanation_generated_at
             < component.weather_wear_computed_at
@@ -612,17 +625,21 @@ class ComponentWeatherExplanationView(AthleteMixin, APIView):
         if explanation is None:
             return Response(
                 {
-                    "error": "KI-Erklärung aktuell nicht verfügbar. Bitte später erneut versuchen.",
+                    "error": _(
+                        "KI-Erklärung aktuell nicht verfügbar. Bitte später erneut versuchen."
+                    ),
                     "code": "ai_unavailable",
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
         component.weather_wear_explanation = explanation
+        component.weather_wear_explanation_for = written_for()
         component.weather_wear_explanation_generated_at = timezone.now()
         component.save(
             update_fields=[
                 "weather_wear_explanation",
+                "weather_wear_explanation_for",
                 "weather_wear_explanation_generated_at",
             ]
         )
@@ -650,6 +667,7 @@ class ComponentCheckInstructionsView(AthleteMixin, APIView):
 
     permission_classes = [IsAuthenticated, HasPro]
 
+    @in_own_units
     def get(self, request, pk):
         component = get_object_or_404(
             Component, pk=pk, slot__bike__athlete=self.get_athlete()
@@ -661,7 +679,10 @@ class ComponentCheckInstructionsView(AthleteMixin, APIView):
         wear = compute_wear(component)
 
         force_refresh = request.query_params.get("refresh") == "true"
-        is_stale = component.check_instructions_status != wear["warn_status_overall"]
+        is_stale = (
+            component.check_instructions_status != wear["warn_status_overall"]
+            or component.check_instructions_for != written_for()
+        )
 
         if component.check_instructions and not is_stale and not force_refresh:
             return Response(
@@ -681,7 +702,9 @@ class ComponentCheckInstructionsView(AthleteMixin, APIView):
         if instructions is None:
             return Response(
                 {
-                    "error": "KI-Prüfanleitung aktuell nicht verfügbar. Bitte später erneut versuchen.",
+                    "error": _(
+                        "KI-Prüfanleitung aktuell nicht verfügbar. Bitte später erneut versuchen."
+                    ),
                     "code": "ai_unavailable",
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -689,11 +712,13 @@ class ComponentCheckInstructionsView(AthleteMixin, APIView):
 
         component.check_instructions = instructions
         component.check_instructions_status = wear["warn_status_overall"]
+        component.check_instructions_for = written_for()
         component.check_instructions_generated_at = timezone.now()
         component.save(
             update_fields=[
                 "check_instructions",
                 "check_instructions_status",
+                "check_instructions_for",
                 "check_instructions_generated_at",
             ]
         )
@@ -760,7 +785,7 @@ class BikeYearStatsView(AthleteMixin, APIView):
                 year = None
             if year is None or not 2000 <= year <= this_year:
                 return Response(
-                    {"error": "Ungültiges Jahr.", "code": "invalid_year"},
+                    {"error": _("Ungültiges Jahr."), "code": "invalid_year"},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
         return Response(bike_year_stats(bike, year))
@@ -780,6 +805,7 @@ class BikeConditionReportView(AthleteMixin, APIView):
 
     permission_classes = [IsAuthenticated, HasPro]
 
+    @in_own_units
     def get(self, request, pk):
         bike = get_object_or_404(Bike, pk=pk, athlete=self.get_athlete())
 
@@ -811,7 +837,9 @@ class BikeConditionReportView(AthleteMixin, APIView):
         if not component_summaries:
             return Response(
                 {
-                    "error": "Keine montierten Komponenten für einen Zustandsbericht vorhanden.",
+                    "error": _(
+                        "Keine montierten Komponenten für einen Zustandsbericht vorhanden."
+                    ),
                     "code": "no_data",
                 },
                 status=status.HTTP_404_NOT_FOUND,
@@ -845,15 +873,24 @@ class BikeConditionReportView(AthleteMixin, APIView):
         if report is None:
             return Response(
                 {
-                    "error": "KI-Zustandsbericht aktuell nicht verfügbar. Bitte später erneut versuchen.",
+                    "error": _(
+                        "KI-Zustandsbericht aktuell nicht verfügbar. Bitte später erneut versuchen."
+                    ),
                     "code": "ai_unavailable",
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
         bike.condition_report = report
+        bike.condition_report_for = written_for()
         bike.condition_report_generated_at = timezone.now()
-        bike.save(update_fields=["condition_report", "condition_report_generated_at"])
+        bike.save(
+            update_fields=[
+                "condition_report",
+                "condition_report_for",
+                "condition_report_generated_at",
+            ]
+        )
 
         return Response(
             {
@@ -927,7 +964,7 @@ def _build_assembly_from_request(
         assembly = BikeAssembly(
             bike=bike,
             group=group,
-            name=data.get("name", "") or "",
+            name=stored_name(data.get("name", "") or "", group.name),
             installed_at=installed_at,
             status=(AssemblyStatus.ACTIVE if activate else AssemblyStatus.PARKED),
         )
@@ -1025,12 +1062,14 @@ def _validate_assembly_items(
     }
     for item in data.get("parts", []):
         if item["template_id"] not in part_ids:
-            return f"Template {item['template_id']} gehört nicht als Verschleißteil zu '{group.name}'."
+            return _(
+                "Vorlage {id} gehört nicht als Verschleißteil zu '{group}'."
+            ).format(id=item["template_id"], group=group.label)
 
         existing_slot_id = item.get("existing_slot_id")
         reuse_component_id = item.get("reuse_component_id")
         if existing_slot_id and reuse_component_id:
-            return "existing_slot_id und reuse_component_id schließen sich aus."
+            return _("existing_slot_id und reuse_component_id schließen sich aus.")
 
         if existing_slot_id:
             slot = ComponentSlot.objects.filter(
@@ -1040,12 +1079,13 @@ def _validate_assembly_items(
                 template_id=item["template_id"],
             ).first()
             if slot is None:
-                return (
-                    f"Vorhandene Komponente {existing_slot_id} wurde nicht gefunden — "
-                    "entweder nicht mehr ungruppiert oder falsches Template."
-                )
+                return _(
+                    "Teil {id} gibt es an diesem Rad nicht ohne Baugruppe."
+                ).format(id=existing_slot_id)
             if slot.mounted_component is None:
-                return f"Vorhandene Komponente {existing_slot_id} hat kein montiertes Teil."
+                return _("Auf Platz {id} ist kein Teil montiert.").format(
+                    id=existing_slot_id
+                )
 
         if reuse_component_id:
             component = (
@@ -1058,13 +1098,14 @@ def _validate_assembly_items(
                 .first()
             )
             if component is None:
-                return (
-                    f"Ausgebautes Teil {reuse_component_id} wurde nicht gefunden — "
-                    "entweder inzwischen montiert oder falsches Template."
-                )
+                return _(
+                    "Das ausgebaute Teil {id} ist schon montiert oder passt nicht hierher."
+                ).format(id=reuse_component_id)
     for item in data.get("intervals", []):
         if item["template_id"] not in consumable_ids:
-            return f"Template {item['template_id']} gehört nicht als Verbrauchsmaterial zu '{group.name}'."
+            return _(
+                "Vorlage {id} gehört nicht als Verbrauchsmaterial zu '{group}'."
+            ).format(id=item["template_id"], group=group.label)
     return None
 
 
@@ -1267,14 +1308,16 @@ class BikeAssemblyListView(AthleteMixin, APIView):
         group_id = data.get("group_id")
         if not group_id:
             return Response(
-                {"error": "group_id fehlt."}, status=status.HTTP_400_BAD_REQUEST
+                {"error": _("group_id fehlt.")}, status=status.HTTP_400_BAD_REQUEST
             )
         group = get_object_or_404(ComponentGroup, pk=group_id)
 
         if not group.applies_to(bike.bike_type):
             return Response(
                 {
-                    "error": f"Baugruppe '{group.name}' passt nicht zum Bike-Typ.",
+                    "error": _("Baugruppe '{group}' passt nicht zum Bike-Typ.").format(
+                        group=group.label
+                    ),
                     "code": "bike_type_mismatch",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -1289,8 +1332,9 @@ class BikeAssemblyListView(AthleteMixin, APIView):
             if existing is not None:
                 return Response(
                     {
-                        "error": f"'{group.name}' gibt es an diesem Rad schon. Ergänze "
-                        "die Teile dort.",
+                        "error": _(
+                            "'{group}' gibt es an diesem Rad schon. Ergänze die Teile dort."
+                        ).format(group=group.label),
                         "code": "area_exists",
                         "assembly_id": existing.pk,
                     },
@@ -1367,8 +1411,13 @@ class BikeAssemblyDetailView(AthleteMixin, generics.RetrieveUpdateDestroyAPIView
         parts = Component.objects.filter(slot__assembly=assembly).count()
         if parts and request.query_params.get("confirm") != "true":
             return _confirm_required(
-                f"Damit verschwinden {parts} Teil(e) samt ihres Verlaufs. Zum "
-                "Aufbewahren der Geschichte stattdessen ausmustern.",
+                ngettext(
+                    "Damit verschwindet {n} Teil samt Verlauf. Zum Aufbewahren der "
+                    "Geschichte stattdessen ausmustern.",
+                    "Damit verschwinden {n} Teile samt Verlauf. Zum Aufbewahren der "
+                    "Geschichte stattdessen ausmustern.",
+                    parts,
+                ).format(n=parts),
                 parts,
             )
         assembly.delete()
@@ -1408,7 +1457,9 @@ class AssemblyAddItemView(AthleteMixin, APIView):
         if assembly.is_retired:
             return Response(
                 {
-                    "error": f"'{assembly.display_name}' ist ausgemustert.",
+                    "error": _("'{assembly}' ist ausgemustert.").format(
+                        assembly=assembly.display_name
+                    ),
                     "code": "assembly_retired",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -1422,8 +1473,9 @@ class AssemblyAddItemView(AthleteMixin, APIView):
         if template is None:
             return Response(
                 {
-                    "error": "Dieses Element gehört nicht zu "
-                    f"'{assembly.group.name}'.",
+                    "error": _("Dieses Element gehört nicht zu '{group}'.").format(
+                        group=assembly.group.label
+                    ),
                     "code": "template_not_in_group",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -1437,7 +1489,9 @@ class AssemblyAddItemView(AthleteMixin, APIView):
             ).exists():
                 return Response(
                     {
-                        "error": f"'{template.name}' ist in dieser Baugruppe schon angelegt.",
+                        "error": _(
+                            "'{template}' ist in dieser Baugruppe schon angelegt."
+                        ).format(template=template.label),
                         "code": "already_present",
                     },
                     status=status.HTTP_400_BAD_REQUEST,
@@ -1461,7 +1515,9 @@ class AssemblyAddItemView(AthleteMixin, APIView):
         if ComponentSlot.objects.filter(assembly=assembly, template=template).exists():
             return Response(
                 {
-                    "error": f"'{template.name}' ist in dieser Baugruppe schon angelegt.",
+                    "error": _(
+                        "'{template}' ist in dieser Baugruppe schon angelegt."
+                    ).format(template=template.label),
                     "code": "already_present",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -1488,11 +1544,11 @@ def _plan_data(plan: lifecycle.ActivationPlan) -> dict:
     """Der Wechsel in Worten — für die Vorschau und die Meldung danach."""
     return {
         "activate": [
-            {"id": a.pk, "name": a.display_name, "group_name": a.group.name}
+            {"id": a.pk, "name": a.display_name, "group_name": a.group.label}
             for a in plan.activate
         ],
         "park": [
-            {"id": a.pk, "name": a.display_name, "group_name": a.group.name}
+            {"id": a.pk, "name": a.display_name, "group_name": a.group.label}
             for a in plan.park
         ],
         "mount": [
@@ -1694,7 +1750,9 @@ class MaintenanceIntervalLogView(AthleteMixin, APIView):
 # unveraendert funktioniert.
 
 AI_UNAVAILABLE_RESPONSE = {
-    "error": "Kudo ist gerade nicht erreichbar. Du kannst dein Bike weiterhin manuell einrichten.",
+    "error": gettext_lazy(
+        "Kudo ist gerade nicht erreichbar. Du kannst dein Bike weiterhin manuell einrichten."
+    ),
     "code": "ai_unavailable",
 }
 

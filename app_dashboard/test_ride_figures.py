@@ -259,7 +259,7 @@ class JointTextPromptTests(SimpleTestCase):
             elapsed_time=6000, moving_time=5400, weather_data={"avg_headwind": 4.2}
         )
         self.assertIn("Fahrzeit: 90 Minuten", prompt)
-        self.assertIn("negativ = Rückenwind): 4.2 km/h", prompt)
+        self.assertIn("negativ = Rückenwind): 4 km/h", prompt)
         for missing in ("Höhenmeter", "Leistung", "None"):
             self.assertNotIn(missing, prompt)
 

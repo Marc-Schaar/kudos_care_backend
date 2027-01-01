@@ -5,6 +5,9 @@ from datetime import date, datetime
 
 from django.db.models import Max, Q
 from django.utils import timezone
+from django.utils.functional import Promise
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy as _lazy
 
 from app_auth.models import Profile
 from app_dashboard.api.ride_rain import ride_precipitation
@@ -20,6 +23,15 @@ from app_maintenance.models import (
     MaintenanceInterval,
     MountPosition,
     WeatherSensitivityCoefficient,
+)
+from core.region import (
+    answer_language,
+    climb,
+    distance,
+    rain,
+    speed,
+    temperature,
+    written_for,
 )
 
 from ..models import WarnLevel
@@ -62,10 +74,10 @@ def _mean(values: list[float] | None) -> float | None:
 
 
 DRIVER_LABELS = {
-    "rain": "Regen",
-    "heat": "Hitze",
-    "cold": "Kälte",
-    "wind": "Wind",
+    "rain": _lazy("Regen"),
+    "heat": _lazy("Hitze"),
+    "cold": _lazy("Kälte"),
+    "wind": _lazy("Wind"),
 }
 
 
@@ -600,12 +612,12 @@ def attach_segment_wear(breakdown: dict, segments: list[dict]) -> dict:
     return breakdown
 
 
-def _minutes(seconds: int | None) -> int | None:
-    return round(seconds / 60) if seconds else None
+def _in_minutes(seconds: float) -> str:
+    return f"{round(seconds / 60)} Minuten"
 
 
-def _rounded(value: float | None) -> int | None:
-    return round(value) if value is not None else None
+def _known_distance(km: float | None) -> str:
+    return "unbekannt" if km is None else distance(km)
 
 
 def build_ride_wear_impact_prompt(ride, breakdown: dict) -> tuple[str, str]:
@@ -619,7 +631,7 @@ def build_ride_wear_impact_prompt(ride, breakdown: dict) -> tuple[str, str]:
         "berechnete Zahlen zu einer EINZELNEN Fahrt: wie sie war und wie stark sie die "
         "Komponenten des Fahrrads abgenutzt hat — inklusive des wetterbedingten "
         "Aufschlags gegenüber der reinen Distanz. Schreibe 3-4 kurze, "
-        "allgemeinverständliche Sätze auf Deutsch. Zuerst ein bis zwei Sätze Rückblick, "
+        f"allgemeinverständliche Sätze auf {answer_language()}. Zuerst ein bis zwei Sätze Rückblick, "
         "was die Fahrt besonders gemacht hat (Bedingungen, Gegenwind, Länge). Dann, was "
         "sie die Teile gekostet hat, und nenne dabei konkret die Bedingung, die den "
         "Aufschlag verursacht hat (z.B. 'Regen' statt 'widrige Bedingungen'). Die "
@@ -633,24 +645,30 @@ def build_ride_wear_impact_prompt(ride, breakdown: dict) -> tuple[str, str]:
     conditions = breakdown.get("conditions") or {}
     lines = [
         f"Fahrt: {ride.name}",
-        f"Distanz: {breakdown.get('distance_km')} km",
+        f"Distanz: {distance(breakdown.get('distance_km') or 0, 1)}",
     ]
     facts = (
-        ("Dauer mit Pausen", _minutes(ride.elapsed_time), "Minuten"),
-        ("Fahrzeit", _minutes(ride.moving_time), "Minuten"),
-        ("Höhenmeter", None if ride.indoor else _rounded(ride.ascent_m), "m"),
-        ("Durchschnittliche Leistung", _rounded(ride.avg_watts), "Watt"),
-        ("Durchschnittlicher Niederschlag", conditions.get("precipitation"), "mm/h"),
-        ("Durchschnittstemperatur", conditions.get("temperature"), "°C"),
-        ("Durchschnittliche Windgeschwindigkeit", conditions.get("wind_speed"), "km/h"),
+        ("Dauer mit Pausen", ride.elapsed_time or None, _in_minutes),
+        ("Fahrzeit", ride.moving_time or None, _in_minutes),
+        ("Höhenmeter", None if ride.indoor else ride.ascent_m, climb),
+        ("Durchschnittliche Leistung", ride.avg_watts, lambda w: f"{round(w)} Watt"),
+        (
+            "Durchschnittlicher Niederschlag",
+            conditions.get("precipitation"),
+            lambda mm: f"{rain(mm)} pro Stunde",
+        ),
+        ("Durchschnittstemperatur", conditions.get("temperature"), temperature),
+        ("Durchschnittliche Windgeschwindigkeit", conditions.get("wind_speed"), speed),
         (
             "Durchschnittlicher Gegenwind (negativ = Rückenwind)",
             (ride.weather_data or {}).get("avg_headwind"),
-            "km/h",
+            speed,
         ),
     )
     lines += [
-        f"{label}: {value} {unit}" for label, value, unit in facts if value is not None
+        f"{label}: {written(value)}"
+        for label, value, written in facts
+        if value is not None
     ]
     if ride.indoor:
         lines.append("Auf der Rolle gefahren, also ohne Wetter.")
@@ -659,7 +677,7 @@ def build_ride_wear_impact_prompt(ride, breakdown: dict) -> tuple[str, str]:
         driver = category.get("dominant_driver_display") or "keine besondere Bedingung"
         lines.append(
             f"- {category['category_display']}: +{category['extra_pct']}% "
-            f"(+{category['extra_km']} km), Haupttreiber: {driver}"
+            f"(+{distance(category['extra_km'], 1)}), Haupttreiber: {driver}"
         )
         for component in category["components"]:
             share = component["share_of_life_pct"]
@@ -683,6 +701,8 @@ def ride_wear_impact_is_stale(ride) -> bool:
     """
     generated_at = ride.wear_impact_generated_at
     if generated_at is None or not ride.wear_impact_summary:
+        return True
+    if ride.wear_impact_for != written_for():
         return True
     if ride.bike_id is None:
         return False
@@ -709,21 +729,21 @@ def build_weather_explanation_prompt(
     system_prompt = (
         "Du bist ein Assistent für eine Fahrrad-Wartungs-App. Du bekommst bereits fertig "
         "berechnete Kennzahlen zum wetterbedingten Verschleiß einer Fahrradkomponente. "
-        "Erkläre dem Nutzer in 2-3 kurzen, allgemeinverständlichen Sätzen auf Deutsch, WARUM "
-        "der wetterbereinigte Verschleiß höher ist als der reine Kilometerstand vermuten "
+        "Erkläre dem Nutzer in 2-3 kurzen, allgemeinverständlichen Sätzen auf "
+        f"{answer_language()}, WARUM der wetterbereinigte Verschleiß höher ist als der reine Kilometerstand vermuten "
         "lässt. Nutze ausschließlich die gegebenen Zahlen — führe KEINE eigenen Berechnungen "
         "durch und erfinde KEINE zusätzlichen Werte oder Statistiken. Halte den Ton sachlich "
         "und konkret (z.B. 'Regen' statt 'widrige Bedingungen'). Antworte nur mit dem "
         "Erklärtext, ohne Einleitung, ohne Anführungszeichen."
     )
     user_prompt = (
-        f"Komponente: {template.name} ({template.get_category_display()})\n"
-        f"Roh-Kilometerstand seit Einbau: {wear.get('wear_km')} km\n"
-        f"Wetterbereinigter Verschleiß: {component.weather_wear_km} km\n"
+        f"Komponente: {template.label} ({template.get_category_display()})\n"
+        f"Roh-Kilometerstand seit Einbau: {_known_distance(wear.get('wear_km'))}\n"
+        f"Wetterbereinigter Verschleiß: {_known_distance(component.weather_wear_km)}\n"
         f"Mehrverschleiß durch Wetter: "
         f"{multiplier_pct if multiplier_pct is not None else 'unbekannt'}%\n"
         f"Anzahl berücksichtigter Fahrten: {component.weather_wear_ride_count}\n"
-        f"Empfohlene Lebensdauer: {component.effective_warn_km} km\n"
+        f"Empfohlene Lebensdauer: {_known_distance(component.effective_warn_km)}\n"
         f"Aktueller wetterbereinigter Status: {wear.get('warn_status_weather_km')}\n"
     )
     return system_prompt, user_prompt
@@ -744,8 +764,8 @@ def build_check_instructions_prompt(
     system_prompt = (
         "Du bist ein Assistent für eine Fahrrad-Wartungs-App. Ein Nutzer möchte wissen, "
         "wie er eine bestimmte Fahrradkomponente selbst prüfen kann. Gib eine kurze, "
-        "praktische Schritt-für-Schritt-Anleitung auf Deutsch (3-6 Punkte als Liste mit "
-        "Bindestrichen), worauf beim Prüfen zu achten ist, welche einfachen Hilfsmittel "
+        f"praktische Schritt-für-Schritt-Anleitung auf {answer_language()} (3-6 Punkte "
+        "als Liste mit Bindestrichen), worauf beim Prüfen zu achten ist, welche einfachen Hilfsmittel "
         "ggf. nötig sind, und welche Anzeichen für einen notwendigen Austausch sprechen. "
         "Nutze den angegebenen Verschleiß-Status nur, um die Dringlichkeit einzuordnen — "
         "erfinde KEINE eigenen Zahlen oder Messwerte. Weise bei sicherheitskritischen "
@@ -754,10 +774,11 @@ def build_check_instructions_prompt(
         "ohne Einleitung, ohne Anführungszeichen."
     )
     user_prompt = (
-        f"Komponente: {template.name} ({template.get_category_display()})\n"
-        f"Verschleiß seit Einbau: {wear.get('wear_km')} km / {wear.get('wear_days')} Tage\n"
-        f"Wetterbereinigter Verschleiß: {component.weather_wear_km} km\n"
-        f"Empfohlene Lebensdauer: {component.effective_warn_km} km / "
+        f"Komponente: {template.label} ({template.get_category_display()})\n"
+        f"Verschleiß seit Einbau: {_known_distance(wear.get('wear_km'))} / "
+        f"{wear.get('wear_days')} Tage\n"
+        f"Wetterbereinigter Verschleiß: {_known_distance(component.weather_wear_km)}\n"
+        f"Empfohlene Lebensdauer: {_known_distance(component.effective_warn_km)} / "
         f"{component.effective_warn_days} Tage\n"
         f"Aktueller Gesamt-Status: {wear.get('warn_status_overall')}\n"
     )
@@ -774,7 +795,7 @@ def bike_condition_report_is_stale(bike: Bike) -> bool:
     daher die Max-Aggregation über die drei Signalquellen.
     """
     generated_at = bike.condition_report_generated_at
-    if generated_at is None:
+    if generated_at is None or bike.condition_report_for != written_for():
         return True
 
     latest_ride = bike.rides.aggregate(latest=Max("created_at"))["latest"]
@@ -810,7 +831,7 @@ def build_bike_condition_report_prompt(
         "Du bist ein Assistent für eine Fahrrad-Wartungs-App. Du bekommst bereits fertig "
         "berechnete Verschleiß-Kennzahlen aller aktuell montierten Komponenten eines "
         "Fahrrads. Fasse den Gesamtzustand in 3-5 kurzen, allgemeinverständlichen Sätzen "
-        "auf Deutsch zusammen: welche Komponenten kritisch oder bald fällig sind und "
+        f"auf {answer_language()} zusammen: welche Komponenten kritisch oder bald fällig sind und "
         "welche unproblematisch sind. Nutze ausschließlich die gegebenen Zahlen — führe "
         "KEINE eigenen Berechnungen durch und erfinde KEINE zusätzlichen Werte oder "
         "Komponenten. Halte den Ton sachlich und konkret. Antworte nur mit dem Text, "
@@ -819,14 +840,14 @@ def build_bike_condition_report_prompt(
 
     lines = [
         f"Fahrrad: {bike.name} ({bike.get_bike_type_display()})",
-        f"Gesamtkilometer: {bike.total_distance_km}",
+        f"Insgesamt gefahren: {_known_distance(bike.total_distance_km)}",
         "Komponenten:",
     ]
     for summary in component_summaries:
         lines.append(
             f"- {summary['name']} ({summary['category']}): "
-            f"{summary['wear_km']} km / {summary['wear_days']} Tage seit Einbau, "
-            f"wetterbereinigt {summary['weather_wear_km']} km, "
+            f"{_known_distance(summary['wear_km'])} / {summary['wear_days']} Tage seit "
+            f"Einbau, wetterbereinigt {_known_distance(summary['weather_wear_km'])}, "
             f"Status: {summary['warn_status_overall']}"
         )
     user_prompt = "\n".join(lines)
@@ -999,23 +1020,24 @@ def get_predicted_unsafe_bikes(profile: Profile) -> list[dict]:
 #: Unter dieser Schwelle lohnt kein Satz über Wetterverschleiß.
 WEATHER_NOTE_MIN_PCT = 5
 
-# Mit Artikel und Verbform, weil der Satz sonst "Bremsen verschleißt" sagt.
-_CATEGORY_PHRASES: dict[str, tuple[str, bool]] = {
-    ComponentCategory.DRIVETRAIN: ("der Antrieb", False),
-    ComponentCategory.BRAKES: ("die Bremsen", True),
-    ComponentCategory.WHEELS: ("die Laufräder", True),
-    ComponentCategory.SUSPENSION: ("die Federung", False),
-    ComponentCategory.COCKPIT: ("das Cockpit", False),
-    ComponentCategory.FRAME: ("Rahmen und Lager", True),
-    ComponentCategory.ELECTRIC: ("der E-Antrieb", False),
-    ComponentCategory.LIGHTING: ("die Beleuchtung", False),
-    ComponentCategory.ACCESSORIES: ("das Zubehör", False),
+# Satzteile mit Verb, weil der Satz sonst "Bremsen verschleißt" sagt. Zusammengesetzt in
+# `weather_wear_note`; jede Sprache stellt den Satz dort um, wie sie ihn braucht.
+_WEARS: dict[str, Promise] = {
+    ComponentCategory.DRIVETRAIN: _lazy("verschleißt der Antrieb"),
+    ComponentCategory.BRAKES: _lazy("verschleißen die Bremsen"),
+    ComponentCategory.WHEELS: _lazy("verschleißen die Laufräder"),
+    ComponentCategory.SUSPENSION: _lazy("verschleißt die Federung"),
+    ComponentCategory.COCKPIT: _lazy("verschleißt das Cockpit"),
+    ComponentCategory.FRAME: _lazy("verschleißen Rahmen und Lager"),
+    ComponentCategory.ELECTRIC: _lazy("verschleißt der E-Antrieb"),
+    ComponentCategory.LIGHTING: _lazy("verschleißt die Beleuchtung"),
+    ComponentCategory.ACCESSORIES: _lazy("verschleißt das Zubehör"),
 }
 _DRIVER_PHRASES = {
-    "rain": "Bei Nässe",
-    "heat": "Bei der Hitze",
-    "cold": "Bei der Kälte",
-    "wind": "Bei dem Wind",
+    "rain": _lazy("Bei Nässe"),
+    "heat": _lazy("Bei der Hitze"),
+    "cold": _lazy("Bei der Kälte"),
+    "wind": _lazy("Bei dem Wind"),
 }
 
 
@@ -1041,17 +1063,17 @@ def weather_wear_note(
             "extra_pct": round(best[0]) if best else 0,
             "category": best[1] if best else None,
             "driver": None,
-            "text": "Kein Wetteraufschlag: das Rad verschleißt normal.",
+            "text": _("Kein Wetteraufschlag: das Rad verschleißt normal."),
         }
 
     extra, category, driver = best
-    subject, plural = _CATEGORY_PHRASES.get(category, ("das Rad", False))
-    verb = "verschleißen" if plural else "verschleißt"
-    text = (
-        f"{_DRIVER_PHRASES[driver]} {verb} {subject} etwa {round(extra)} % schneller."
+    text = _("{when} {wears} etwa {pct} % schneller.").format(
+        when=_DRIVER_PHRASES[driver],
+        wears=_WEARS.get(category, _lazy("verschleißt das Rad")),
+        pct=round(extra),
     )
     if driver == "rain" and ComponentCategory.DRIVETRAIN in coeffs:
-        text += " Die Kette danach reinigen und ölen."
+        text += " " + _("Die Kette danach reinigen und ölen.")
     return {
         "extra_pct": round(extra),
         "category": category,
@@ -1099,6 +1121,9 @@ def ride_day_weather(bike: Bike, day: date) -> dict:
         .distinct()
     )
     report = {k: v for k, v in forecast.items() if k != "hourly"}
+    # Die Vorhersage liegt im Cache für alle Sprachen, mit den deutschen Wörtern.
+    for key in ("condition", "wind_from"):
+        report[key] = _(report[key]) if report[key] else None
     report["wear"] = weather_wear_note(
         forecast["hourly"], bike_coefficients(bike, categories)
     )

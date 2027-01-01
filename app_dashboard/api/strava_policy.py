@@ -25,6 +25,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Iterable
 
 from django.db.models import Q
+from django.utils.translation import gettext_lazy
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -35,7 +36,7 @@ if TYPE_CHECKING:
 
 STRAVA_DATA_CODE = "strava_data_no_ai"
 
-STRAVA_DATA_MESSAGE = (
+STRAVA_DATA_MESSAGE = gettext_lazy(
     "Stravas Regeln erlauben keine KI-Texte zu Daten aus Strava. Die berechneten Zahlen "
     "bleiben."
 )

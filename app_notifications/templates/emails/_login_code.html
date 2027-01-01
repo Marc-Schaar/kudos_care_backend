@@ -1,10 +1,14 @@
-{% if code %}
+{% load i18n %}{% if code %}
 <p>
-  Steht dort, wo du die Mail angefordert hast, ein Feld für einen Code? Dann gib ihn dort ein:
+  {% blocktranslate trimmed %}
+    Steht dort, wo du die Mail angefordert hast, ein Feld für einen Code? Dann gib ihn dort ein:
+  {% endblocktranslate %}
 </p>
 <p style="margin: 0 0 24px; font-size: 32px; line-height: 1.2; font-weight: 700; letter-spacing: 0.08em; white-space: nowrap;">{{ code }}</p>
 <p class="hint">
-  Der Code gilt 15 Minuten. Gib ihn nur in Kudos Care ein und sag ihn niemandem, auch nicht
-  am Telefon.
+  {% blocktranslate trimmed %}
+    Der Code gilt 15 Minuten. Gib ihn nur in Kudos Care ein und sag ihn niemandem, auch nicht
+    am Telefon.
+  {% endblocktranslate %}
 </p>
 {% endif %}

@@ -115,6 +115,10 @@ class Ride(models.Model):
     # Zwischengespeicherte KI-generierte Zusammenfassung der Fahrt (siehe
     # app_dashboard/api/services.py::build_ride_summary_prompt).
     ai_summary = models.TextField(blank=True, default="")
+    # Sprache und Einheiten des Texts (core/region.py::written_for).
+    ai_summary_for = models.CharField(
+        max_length=12, default="de-metric", editable=False
+    )
     ai_summary_generated_at = models.DateTimeField(null=True, blank=True)
 
     # Zwischengespeicherte KI-Erklaerung, was diese Fahrt die Komponenten gekostet hat
@@ -126,6 +130,9 @@ class Ride(models.Model):
         blank=True,
         default="",
         help_text="Zwischengespeicherte KI-Erklaerung (Deutsch) des Verschleiss-Anteils dieser Fahrt.",
+    )
+    wear_impact_for = models.CharField(
+        max_length=12, default="de-metric", editable=False
     )
     wear_impact_generated_at = models.DateTimeField(
         null=True,

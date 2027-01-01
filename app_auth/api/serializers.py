@@ -1,4 +1,8 @@
+from django.conf import settings
+from django.utils.translation import gettext as _
 from rest_framework import serializers
+
+from core.region import Units
 
 
 class StravaAuthSerializer(serializers.Serializer):
@@ -30,7 +34,10 @@ class UserSettingsSerializer(serializers.Serializer):
         required=False, allow_null=True, min_value=30, max_value=250
     )
 
+    language = serializers.ChoiceField(choices=settings.LANGUAGES, required=False)
+    units = serializers.ChoiceField(choices=Units.choices, required=False)
+
     def validate(self, attrs):
         if not attrs:
-            raise serializers.ValidationError("Mindestens eine Einstellung angeben.")
+            raise serializers.ValidationError(_("Mindestens eine Einstellung angeben."))
         return attrs

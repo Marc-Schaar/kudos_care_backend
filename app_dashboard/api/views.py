@@ -6,6 +6,8 @@ from django.core.serializers import serialize
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_noop
 from rest_framework import status
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
@@ -18,6 +20,7 @@ from app_auth.models import StravaConnection
 from app_auth.profiles import (
     STRAVA_NOT_CONNECTED_CODE,
     StravaNotConnectedError,
+    in_own_units,
     profile_for,
     strava_connection_for,
 )
@@ -31,9 +34,10 @@ from app_maintenance.api.services import (
 )
 from app_maintenance.api.tasks import recompute_weather_wear_for_bike
 from app_notifications.services import send_disconnect_confirmation
+from core.region import written_for
 
 from ..models import Ride, RideSource, StravaUpload, StravaUploadStatus
-from .aero import ride_aero
+from .aero import localized, ride_aero
 from .ingest import DuplicateRide, IngestResult, ingest_file, ingest_manual
 from .ride_files import RideFileError, parse_ride_file
 from .ride_rain import ride_precipitation
@@ -110,7 +114,7 @@ class StravaSyncCancelView(APIView):
         StravaConnection.objects.filter(pk=connection.pk, sync_status="running").update(
             sync_status="cancelled",
             sync_finished_at=timezone.now(),
-            sync_error="Manuell abgebrochen",
+            sync_error=gettext_noop("Manuell abgebrochen"),
         )
         return Response({"status": "cancelled"}, status=status.HTTP_200_OK)
 
@@ -144,7 +148,7 @@ def _upload_state(ride: Ride) -> dict:
         return {"status": "done", "strava_id": ride.strava_id}
     if upload is None:
         return {"status": "off"}
-    return {"status": upload.status, "error": upload.error or None}
+    return {"status": upload.status, "error": _(upload.error) if upload.error else None}
 
 
 def _start_upload_if_wanted(profile, ride: Ride, data: dict) -> dict:
@@ -205,7 +209,7 @@ class ActivityStravaUploadView(APIView):
             return Response({"status": "done", "strava_id": ride.strava_id})
         if ride.source == RideSource.STRAVA:
             return Response(
-                {"error": "Diese Fahrt kommt von Strava.", "code": "strava_ride"},
+                {"error": _("Diese Fahrt kommt von Strava."), "code": "strava_ride"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         serializer = RideStravaUploadSerializer(data=request.data)
@@ -216,8 +220,10 @@ class ActivityStravaUploadView(APIView):
         if reason:
             return Response(
                 {
-                    "error": "Für den Upload fehlt die Strava-Erlaubnis „Aktivitäten "
-                    "hochladen“.",
+                    "error": _(
+                        "Für den Upload fehlt die Strava-Erlaubnis „Aktivitäten "
+                        "hochladen“."
+                    ),
                     "code": reason,
                 },
                 status=status.HTTP_403_FORBIDDEN,
@@ -262,8 +268,10 @@ class StravaConnectionView(APIView):
             ).count()
             return Response(
                 {
-                    "error": "Trennen muss bestätigt werden (?confirm=true). Dabei "
-                    "werden alle Fahrten gelöscht, die von Strava kommen.",
+                    "error": _(
+                        "Trennen muss bestätigt werden (?confirm=true). Dabei "
+                        "werden alle Fahrten gelöscht, die von Strava kommen."
+                    ),
                     "code": "confirmation_required",
                     "strava_rides": count,
                 },
@@ -323,7 +331,7 @@ class ActivityImportView(APIView):
         except DuplicateRide as exc:
             return Response(
                 {
-                    "error": "Diese Fahrt ist schon da.",
+                    "error": _("Diese Fahrt ist schon da."),
                     "code": "duplicate_ride",
                     "ride_id": exc.ride.pk,
                 },
@@ -429,8 +437,10 @@ class ActivityDetailView(APIView):
         if ride.source == RideSource.STRAVA:
             return Response(
                 {
-                    "error": "Diese Fahrt kommt von Strava. Lösche sie dort, sonst "
-                    "käme sie beim nächsten Abgleich zurück.",
+                    "error": _(
+                        "Diese Fahrt kommt von Strava. Lösche sie dort, sonst "
+                        "käme sie beim nächsten Abgleich zurück."
+                    ),
                     "code": "strava_ride",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -499,7 +509,7 @@ class ActivityAeroView(APIView):
             Ride.objects.select_related("bike", "streams"), id=id, athlete=profile
         )
         refresh = request.query_params.get("refresh") == "true"
-        return Response(ride_aero(ride, profile, refresh=refresh))
+        return Response(localized(ride_aero(ride, profile, refresh=refresh)))
 
 
 class ActivityAeroHistoryView(APIView):
@@ -528,7 +538,7 @@ class ActivityAeroHistoryView(APIView):
             rides = rides.filter(bike_id=bike_id)
         entries = []
         for ride in rides[: limit * 2]:
-            result = ride_aero(ride, profile)
+            result = localized(ride_aero(ride, profile))
             if result.get("status") != "ok":
                 continue
             entries.append(
@@ -571,13 +581,14 @@ class ActivitySummaryView(APIView):
 
     permission_classes = [IsAuthenticated, HasPro]
 
+    @in_own_units
     def get(self, request, id):
         ride = get_object_or_404(Ride, id=id, athlete__user=request.user)
 
         if ride.distance is None and ride.elapsed_time is None:
             return Response(
                 {
-                    "error": "Keine Fahrtdaten für eine Zusammenfassung vorhanden.",
+                    "error": _("Keine Fahrtdaten für eine Zusammenfassung vorhanden."),
                     "code": "no_data",
                 },
                 status=status.HTTP_404_NOT_FOUND,
@@ -587,7 +598,11 @@ class ActivitySummaryView(APIView):
             return strava_data_response()
 
         force_refresh = request.query_params.get("refresh") == "true"
-        if ride.ai_summary and not force_refresh:
+        if (
+            ride.ai_summary
+            and ride.ai_summary_for == written_for()
+            and not force_refresh
+        ):
             return Response(
                 {
                     "summary": ride.ai_summary,
@@ -605,15 +620,20 @@ class ActivitySummaryView(APIView):
         if summary is None:
             return Response(
                 {
-                    "error": "KI-Zusammenfassung aktuell nicht verfügbar. Bitte später erneut versuchen.",
+                    "error": _(
+                        "KI-Zusammenfassung aktuell nicht verfügbar. Bitte später erneut versuchen."
+                    ),
                     "code": "ai_unavailable",
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
         ride.ai_summary = summary
+        ride.ai_summary_for = written_for()
         ride.ai_summary_generated_at = timezone.now()
-        ride.save(update_fields=["ai_summary", "ai_summary_generated_at"])
+        ride.save(
+            update_fields=["ai_summary", "ai_summary_for", "ai_summary_generated_at"]
+        )
 
         return Response(
             {
@@ -643,6 +663,7 @@ class ActivityWearImpactView(APIView):
 
     permission_classes = [IsAuthenticated, HasPro]
 
+    @in_own_units
     def get(self, request, id):
         ride = get_object_or_404(Ride, id=id, athlete__user=request.user)
 
@@ -650,7 +671,7 @@ class ActivityWearImpactView(APIView):
         if not breakdown["component_count"]:
             return Response(
                 {
-                    "error": "Für diese Fahrt sind keine Komponenten hinterlegt.",
+                    "error": _("Für diese Fahrt sind keine Komponenten hinterlegt."),
                     "code": "no_data",
                 },
                 status=status.HTTP_404_NOT_FOUND,
@@ -658,7 +679,7 @@ class ActivityWearImpactView(APIView):
 
         # Dieselben Abschnitte wie im Detail-Request (gleiche Funktion, gleiche
         # Eingaben), damit der Index zu `wind_segments` passt.
-        segments, _ = compute_ride_wind(
+        segments, _source = compute_ride_wind(
             ride, hourly_from_weather_data(ride.weather_data)
         )
         attach_segment_wear(breakdown, segments)
@@ -727,8 +748,15 @@ class ActivityWearImpactView(APIView):
             )
 
         ride.wear_impact_summary = summary
+        ride.wear_impact_for = written_for()
         ride.wear_impact_generated_at = timezone.now()
-        ride.save(update_fields=["wear_impact_summary", "wear_impact_generated_at"])
+        ride.save(
+            update_fields=[
+                "wear_impact_summary",
+                "wear_impact_for",
+                "wear_impact_generated_at",
+            ]
+        )
 
         return Response(
             {

@@ -1,8 +1,10 @@
 from datetime import date
 from typing import cast
 
+from django.utils.translation import gettext as _
 from rest_framework import serializers
 
+from app_maintenance.catalog import catalog_label, stored_name
 from app_maintenance.models import (
     Bike,
     BikeAssembly,
@@ -262,7 +264,7 @@ class ComponentTemplateSerializer(serializers.ModelSerializer[ComponentTemplate]
         source="get_category_display", read_only=True
     )
     group_name = serializers.CharField(
-        source="group.name", read_only=True, default=None
+        source="group.label", read_only=True, default=None
     )
 
     class Meta:
@@ -298,6 +300,13 @@ class ComponentTemplateSerializer(serializers.ModelSerializer[ComponentTemplate]
             "measure_kind",
             "wears_indoor",
         ]
+
+    def to_representation(self, instance: ComponentTemplate) -> dict:
+        data = super().to_representation(instance)
+        data["name"] = instance.label
+        if instance.owner_id is None:
+            data["notes"] = catalog_label(instance.notes)
+        return data
 
 
 class ComponentCheckSerializer(serializers.ModelSerializer[ComponentCheck]):
@@ -408,7 +417,7 @@ class ComponentSerializer(serializers.ModelSerializer[Component]):
     def validate_installed_at(self, value):
         if value is not None and value > ride_clock_now().date():
             raise serializers.ValidationError(
-                "Das Einbaudatum darf nicht in der Zukunft liegen."
+                _("Das Einbaudatum darf nicht in der Zukunft liegen.")
             )
         return value
 
@@ -542,7 +551,9 @@ class ComponentCheckCreateSerializer(serializers.Serializer):
         ):
             raise serializers.ValidationError(
                 {
-                    "condition_pct": "Für diesen Komponententyp ist keine Zustandsschätzung möglich."
+                    "condition_pct": _(
+                        "Für diesen Komponententyp ist keine Zustandsschätzung möglich."
+                    )
                 }
             )
         return attrs
@@ -562,7 +573,9 @@ class ComponentCheckCreateSerializer(serializers.Serializer):
         if value is None or (
             kind == MeasureKind.CHAIN_WEAR and value not in CHAIN_READINGS
         ):
-            raise serializers.ValidationError({"measure_value": "Ungültiger Messwert."})
+            raise serializers.ValidationError(
+                {"measure_value": _("Ungültiger Messwert.")}
+            )
         attrs["condition_pct"] = condition_from_measure(
             kind, value, self.context.get("shown_wear_pct")
         )
@@ -810,15 +823,25 @@ class MaintenanceIntervalSerializer(serializers.ModelSerializer[MaintenanceInter
     def validate_last_done_at(self, value):
         if value is not None and value > ride_clock_now().date():
             raise serializers.ValidationError(
-                "Das Datum darf nicht in der Zukunft liegen."
+                _("Das Datum darf nicht in der Zukunft liegen.")
             )
         return value
 
     def update(self, instance, validated_data):
+        if "label" in validated_data:
+            validated_data["label"] = stored_name(
+                validated_data["label"], instance.label
+            )
         # Wer das Datum korrigiert, korrigiert auch, ab wann die km zählen.
         if "last_done_at" in validated_data:
             instance.km_baseline_at = moment_for(validated_data["last_done_at"])
         return super().update(instance, validated_data)
+
+    def to_representation(self, instance: MaintenanceInterval) -> dict:
+        return {
+            **super().to_representation(instance),
+            "label": instance.display_label,
+        }
 
     def _ledger(self, obj: MaintenanceInterval) -> RideLedger:
         return ride_ledger(cast(dict, self.context), obj.bike_id)
@@ -873,6 +896,13 @@ class ComponentGroupSerializer(serializers.ModelSerializer[ComponentGroup]):
             "consumables",
             "has_active_instance",
         ]
+
+    def to_representation(self, instance: ComponentGroup) -> dict:
+        return {
+            **super().to_representation(instance),
+            "name": instance.label,
+            "notes": catalog_label(instance.notes),
+        }
 
     def _templates(self, obj: ComponentGroup, kind: str):
         context = cast(dict, self.context)
@@ -971,6 +1001,16 @@ class BikeAssemblySerializer(serializers.ModelSerializer[BikeAssembly]):
             "created_at",
             "updated_at",
         ]
+
+    def validate_name(self, value: str) -> str:
+        group = self.instance.group if self.instance else None
+        return stored_name(value, group.name) if group and value else value
+
+    def to_representation(self, instance: BikeAssembly) -> dict:
+        data = super().to_representation(instance)
+        # Im Feld zum Umbenennen steht, was auch sonst überall steht.
+        data["name"] = instance.display_name if instance.name else ""
+        return data
 
     def _ledger(self, obj: BikeAssembly) -> RideLedger:
         return ride_ledger(cast(dict, self.context), obj.bike_id)

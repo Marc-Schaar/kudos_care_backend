@@ -7,8 +7,13 @@ es diese Id nicht mehr; das Profil hängt 1:1 am Django-`User`, und den kennt di
 ohnehin (`login()`).
 """
 
+from functools import wraps
+
 from django.http import Http404
+from django.utils.translation import gettext as _
 from rest_framework.exceptions import NotAuthenticated, PermissionDenied
+
+from core.region import measured_in
 
 from .models import Profile, StravaConnection
 
@@ -33,12 +38,29 @@ def profile_for(request) -> Profile:
     return profile
 
 
+def in_own_units(view):
+    """
+    Für View-Methoden, deren Antwort Maße im Text nennt (KI-Texte): rechnet in den
+    Einheiten des Kontos. Die Sprache hat `LocaleMiddleware` da schon gesetzt.
+    """
+
+    @wraps(view)
+    def measured(self, request, *args, **kwargs):
+        with measured_in(profile_for(request).units):
+            return view(self, request, *args, **kwargs)
+
+    return measured
+
+
 class StravaNotConnectedError(PermissionDenied):
     """403 mit `code=strava_not_connected` — der Client bietet dann „Strava verbinden" an."""
 
     def __init__(self):
         super().__init__(
-            {"error": "Strava ist nicht verbunden.", "code": STRAVA_NOT_CONNECTED_CODE}
+            {
+                "error": _("Strava ist nicht verbunden."),
+                "code": STRAVA_NOT_CONNECTED_CODE,
+            }
         )
 
 

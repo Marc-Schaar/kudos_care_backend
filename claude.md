@@ -14,7 +14,8 @@ Montage getrackt, zusätzlich wetter-gewichtet (Regen/Hitze/Kälte/Wind pro Ride
 Eine optionale KI-Erklärung (Gemini/Groq) narriert auf Anfrage die berechneten Zahlen in
 Worten, berechnet aber nie selbst. Bei Wartungsbedarf (aktuell oder anhand einer
 Fahrt-Vorhersage) sowie bei Erstanmeldung verschickt die App automatisch E-Mails (Brevo SMTP,
-siehe `app_notifications`). UI-Sprache und viele Code-Kommentare sind Deutsch.
+siehe `app_notifications`). Quellsprache und viele Code-Kommentare
+sind Deutsch, dazu Englisch und Italienisch (siehe „Sprachen und Einheiten“).
 Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`.
 
 ## Tech Stack
@@ -39,6 +40,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   — zusätzlich zum Worker; in Produktion als eigenes Supervisor-Programm `celery-beat`
   eingerichtet, wird von `deploy.yml` mitneugestartet
 - Tests: `python manage.py test` (kein pytest konfiguriert, trotz anderslautender Vermutung)
+- Texte: `python tools/i18n/texts.py` (neue Texte in `locale/texts.json` eintragen, Sprachdateien bauen)
+- Mails ansehen: `python manage.py preview_emails --language en --units us`
 - Linter/Formatter: **`PYTHONUTF8=1 isort . && black . && flake8`** (isort vor black —
   black glättet danach, was isort umbricht). Alle drei stehen in `requirements.txt`;
   Konfiguration in `pyproject.toml` (black + isort mit `profile = "black"`) und `.flake8`
@@ -47,6 +50,28 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   UTF-8-Modus liest isort mit der ANSI-Codepage und überspringt jede Datei, die `→` oder
   `≈` enthält, *stillschweigend* — gemessen 8 Dateien, darunter `app_maintenance/models.py`
   und `api/views.py`. Der Lauf meldet trotzdem Erfolg.
+
+## Sprachen und Einheiten
+
+- **Texte:** Deutsch steht im Code, Englisch und Italienisch in `locale/texts.json`. Ablauf und
+  Stolperfallen in `tools/i18n/README.md`. Kein Text an den Nutzer ohne `_()`.
+- **Sprache einer Anfrage** kommt aus `Accept-Language` (setzt das Frontend), ohne oder mit einer
+  fremden Sprache gilt Deutsch. `LocaleMiddleware` stellt um, aber nicht zurück: Tests, die den
+  Header schicken, räumen mit `translation.deactivate` auf.
+- **Sprache im Konto:** `Profile.language` und `Profile.units` (`metric`/`uk`/`us`), das Gerät meldet
+  beides per `PATCH me/`. Sie gelten für alles ohne Anfrage: Mails aus Celery laufen in
+  `with reader(profile):`.
+- **Maße** (`core/region.py`): gerechnet, gespeichert und mit der App gesprochen wird nur metrisch.
+  Umgerechnet wird erst im fertigen Satz, also in Mails und KI-Texten (`distance()`, `speed()`,
+  `temperature()`, `weekday_and_date()`, …).
+- **Katalognamen** bleiben in der Datenbank deutsch, an ihnen hängen Migrationen, Prompts und
+  Namensregeln. Gezeigt wird `label`/`display_name`/`display_label` (`app_maintenance/catalog.py`).
+  Schickt die App den übersetzten Namen unverändert zurück, verhindert `stored_name()`, dass er so
+  gespeichert wird. Vorlagen mit `owner` werden nie übersetzt.
+- **KI-Texte:** der Prompt nennt `answer_language()`. Jeder gespeicherte Text hat ein Feld `*_for`
+  (`written_for()`, z.B. `en-us`) und gilt nur für diese Sprache und diese Einheiten.
+- **Gespeicherte Fehler** (`sync_error`, `StravaUpload.error`) liegen deutsch in der Datenbank und
+  werden beim Ausgeben übersetzt.
 
 ## Architektur — Apps
 
@@ -857,8 +882,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Statusform (◆/▲), die Zahl, nach der man handelt („312 km drüber"/„noch 18 Tage"),
   Herleitung und ein Balken. **Die Templates rechnen nichts** — `presentation.py` baut
   aus `compute_wear()` die `WearLine`s, gruppiert je Rad, formuliert Betreff
-  (nennt das dringendste Teil) und Überschrift und formatiert deutsche Daten
-  (`LANGUAGE_CODE` ist `en-us`, der `date`-Filter schriebe „Saturday"). Die
+  (nennt das dringendste Teil) und Überschrift, in Sprache und Einheiten des Empfängers
+  (`core/region.py`). Die
   Zahl kommt aus `wear_basis` (`compute_wear()`), aus dem auch `partRemaining()` im Frontend
   liest; nur die Formulierung steht an beiden Stellen. Design prüfen ohne Versand:
   `python manage.py preview_emails --text --open` (schickt die Beispieldaten durch
@@ -1292,6 +1317,9 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   ```json-Fences, kaputtes JSON und Provider-Ausfall. `KudoModelSuggestionTests`
   (leere Liste = „Hersteller unbekannt" vs. `None` = „KI kaputt" — ein Unterschied),
   `AssistantEndpointTests` (503-Pfad, fremdes Bike → 404, Auth).
+- `core/test_texts.py` (jeder Text und jeder Katalogname ist übersetzt, Platzhalter stimmen, die
+  `.mo` sind aktuell), `core/test_region.py` (Maße, Zahlen, Datum), `app_auth/test_language.py`
+  und `app_maintenance/test_language.py` (Header, Konto, Katalognamen, KI-Text je Sprache).
 - `app_notifications/test_frontend_url.py`: `FrontendUrlInEmailsTests` — kein Link in
   einer Mail zeigt auf localhost, und die Basis-URL kommt ausschließlich aus
   `settings.FRONTEND_URL` (nichts im Template festverdrahtet). Regressionstest gegen den

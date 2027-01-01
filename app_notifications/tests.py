@@ -205,6 +205,23 @@ class CheckComponentWarningsTests(ComponentWarningDigestTestsBase):
         component.refresh_from_db()
         self.assertEqual(component.last_warn_notified_status, "critical")
 
+    def test_mail_uses_language_and_units_of_the_account(self):
+        self.profile.language = "en"
+        self.profile.units = "us"
+        self.profile.save(update_fields=["language", "units"])
+        bike = self._make_bike("cwen")
+        self._add_ride_history(bike, count=5, last_ride_days_ago=1)
+        # 29 Tage mit fünf Fahrten zu je 20 km, erlaubt sind 50 km (31 mi).
+        self._make_overdue_component(bike, warn_days=None, warn_km=50)
+
+        check_component_warnings()
+
+        message = mail.outbox[0]
+        self.assertEqual(message.subject, "Chain: 31 mi over")
+        self.assertIn("1 part overdue", message.body)
+        self.assertIn("62 of 31 mi", message.body)
+        self.assertNotRegex(message.body, r"\d km|überfällig|drüber")
+
     def test_second_run_does_not_resend_for_unchanged_status(self):
         bike = self._make_bike("cw2")
         self._make_overdue_component(bike)

@@ -18,6 +18,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.contrib.auth import login, update_session_auth_hash
 from django.core.cache import cache
+from django.utils.translation import gettext as _
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -66,14 +67,16 @@ def deliver_link(req: LinkRequest, code: str | None = None) -> bool:
     link_url = f"{settings.FRONTEND_URL}/app/login/link?token={quote(req.token)}"
     if req.purpose == LinkPurpose.VERIFY:
         subject = (
-            "Konto bei Kudos Care anlegen" if req.new_account else "Adresse bestätigen"
+            _("Konto bei Kudos Care anlegen")
+            if req.new_account
+            else _("Adresse bestätigen")
         )
         template = "emails/verify_email.html"
     else:
         subject = (
-            "Neues Passwort festlegen"
+            _("Neues Passwort festlegen")
             if req.purpose == LinkPurpose.RESET
-            else "Dein Anmeldelink für Kudos Care"
+            else _("Dein Anmeldelink für Kudos Care")
         )
         template = "emails/login_link.html"
     return send_account_email(
@@ -100,8 +103,10 @@ def _accepted(request_id) -> Response:
 def _mail_unavailable() -> Response:
     return Response(
         {
-            "error": "Die Mail konnte gerade nicht verschickt werden. Bitte versuch es "
-            "gleich noch einmal.",
+            "error": _(
+                "Die Mail konnte gerade nicht verschickt werden. Bitte versuch es "
+                "gleich noch einmal."
+            ),
             "code": "email_unavailable",
         },
         status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -111,7 +116,7 @@ def _mail_unavailable() -> Response:
 def _email_in_use() -> Response:
     return Response(
         {
-            "error": "Diese Adresse gehört schon zu einem anderen Konto.",
+            "error": _("Diese Adresse gehört schon zu einem anderen Konto."),
             "code": "email_in_use",
         },
         status=status.HTTP_409_CONFLICT,
@@ -210,8 +215,10 @@ class EmailLinkConfirmView(APIView):
         except InvalidLink:
             return Response(
                 {
-                    "error": "Der Link ist abgelaufen oder wurde schon benutzt. Fordere "
-                    "einfach einen neuen an.",
+                    "error": _(
+                        "Der Link ist abgelaufen oder wurde schon benutzt. Fordere "
+                        "einfach einen neuen an."
+                    ),
                     "code": "link_invalid",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -250,7 +257,7 @@ class EmailCodeView(APIView):
         except InvalidLink:
             return Response(
                 {
-                    "error": "Der Code stimmt nicht oder ist abgelaufen.",
+                    "error": _("Der Code stimmt nicht oder ist abgelaufen."),
                     "code": "code_invalid",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -280,7 +287,7 @@ class PasswordLoginView(APIView):
         if user is None:
             return Response(
                 {
-                    "error": "Adresse oder Passwort stimmen nicht.",
+                    "error": _("Adresse oder Passwort stimmen nicht."),
                     "code": "invalid_credentials",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -313,8 +320,10 @@ class PasswordView(APIView):
         if profile.verified_email is None:
             return Response(
                 {
-                    "error": "Bestätige zuerst deine E-Mail-Adresse: mit ihr meldest du "
-                    "dich zusammen mit dem Passwort an.",
+                    "error": _(
+                        "Bestätige zuerst deine E-Mail-Adresse: mit ihr meldest du "
+                        "dich zusammen mit dem Passwort an."
+                    ),
                     "code": "email_not_verified",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -349,7 +358,10 @@ class VerifyEmailView(APIView):
         if req is None:
             if not profile.user.email:
                 return Response(
-                    {"error": "Es ist keine Adresse eingetragen.", "code": "no_email"},
+                    {
+                        "error": _("Es ist keine Adresse eingetragen."),
+                        "code": "no_email",
+                    },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             return Response({"status": "already_verified"})

@@ -193,6 +193,7 @@ MIDDLEWARE = [
     # Wie Djangos SessionMiddleware, zusätzlich die Session der Store-App im Header
     # (app_auth/app_session.py).
     "app_auth.app_session.AppSessionMiddleware",
+    "django.middleware.locale.LocaleMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -256,7 +257,12 @@ AUTH_PASSWORD_VALIDATORS = [
 # Internationalization
 # https://docs.djangoproject.com/en/6.0/topics/i18n/
 
-LANGUAGE_CODE = "en-us"
+# Die Texte stehen auf Deutsch im Code (Quellsprache), Englisch und Italienisch kommen aus
+# locale/ (gebaut mit tools/i18n/texts.py). Welche Sprache gilt, sagt `Accept-Language`;
+# die App schickt dort die Sprache ihrer Oberfläche, nicht die des Browsers.
+LANGUAGE_CODE = "de"
+LANGUAGES = [("de", "Deutsch"), ("en", "English"), ("it", "Italiano")]
+LOCALE_PATHS = [BASE_DIR / "locale"]
 
 TIME_ZONE = "UTC"
 

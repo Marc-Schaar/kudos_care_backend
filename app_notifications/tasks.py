@@ -1,6 +1,9 @@
 import logging
 
 from celery import shared_task
+from django.utils.translation import gettext as _
+
+from core.region import reader
 
 from .presentation import (
     group_predictions,
@@ -33,12 +36,13 @@ def send_welcome_email_task(profile_id: int):
         )
         return f"Profil {profile_id} nicht gefunden."
 
-    sent = send_templated_email(
-        profile,
-        subject="Willkommen bei Kudos Care",
-        template_name="emails/welcome.html",
-        context={"strava_connected": profile.has_strava},
-    )
+    with reader(profile):
+        sent = send_templated_email(
+            profile,
+            subject=_("Willkommen bei Kudos Care"),
+            template_name="emails/welcome.html",
+            context={"strava_connected": profile.has_strava},
+        )
     if sent:
         profile.welcome_email_sent_at = timezone.now()
         profile.save(update_fields=["welcome_email_sent_at"])
@@ -59,17 +63,18 @@ def _send_component_warning_digest(profile, bike=None) -> bool:
     if not warnings:
         return False
 
-    groups = group_warnings(warnings)
-    sent = send_templated_email(
-        profile,
-        subject=warning_subject(groups),
-        template_name="emails/component_warnings.html",
-        context={
-            "groups": groups,
-            "headline": warning_headline(groups),
-            "immediate": bike is not None,
-        },
-    )
+    with reader(profile):
+        groups = group_warnings(warnings)
+        sent = send_templated_email(
+            profile,
+            subject=warning_subject(groups),
+            template_name="emails/component_warnings.html",
+            context={
+                "groups": groups,
+                "headline": warning_headline(groups),
+                "immediate": bike is not None,
+            },
+        )
     if sent:
         for warning in warnings:
             if "interval" in warning:
@@ -151,17 +156,18 @@ def check_bike_unsafe_predictions():
         # Die Vorhersage ist Pro; die Warnung bei fälligen Teilen bleibt für alle.
         if not has_pro(profile):
             continue
-        predictions = get_predicted_unsafe_bikes(profile)
-        if not predictions:
-            continue
-
-        groups = group_predictions(predictions)
-        sent = send_templated_email(
-            profile,
-            subject=prediction_subject(groups),
-            template_name="emails/bike_unsafe_predictions.html",
-            context={"groups": groups},
-        )
+        # Der Wetter-Satz entsteht schon in der Prognose, also gehört auch sie hinein.
+        with reader(profile):
+            predictions = get_predicted_unsafe_bikes(profile)
+            if not predictions:
+                continue
+            groups = group_predictions(predictions)
+            sent = send_templated_email(
+                profile,
+                subject=prediction_subject(groups),
+                template_name="emails/bike_unsafe_predictions.html",
+                context={"groups": groups},
+            )
         if sent:
             sent_count += 1
             for prediction in predictions:

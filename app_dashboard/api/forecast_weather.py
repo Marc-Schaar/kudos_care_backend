@@ -21,6 +21,7 @@ from datetime import date, timedelta
 
 import requests
 from django.core.cache import cache
+from django.utils.translation import gettext_noop
 
 from .road_wetness import BEFORE_FIELDS, DRYING_FIELDS
 
@@ -51,21 +52,30 @@ HOURLY_FIELDS = (
 # WMO-Wettercodes, gröber zusammengefasst. Höhere Codes sind (grob) das schlimmere
 # Wetter, daher bestimmt der höchste Code im Fahrfenster das Wort.
 _CONDITIONS: list[tuple[int, str]] = [
-    (0, "Klar"),
-    (1, "Heiter"),
-    (2, "Wolkig"),
-    (3, "Bedeckt"),
-    (45, "Nebel"),
-    (51, "Niesel"),
-    (61, "Regen"),
-    (66, "Gefrierender Regen"),
-    (71, "Schnee"),
-    (80, "Schauer"),
-    (85, "Schneeschauer"),
-    (95, "Gewitter"),
+    (0, gettext_noop("Klar")),
+    (1, gettext_noop("Heiter")),
+    (2, gettext_noop("Wolkig")),
+    (3, gettext_noop("Bedeckt")),
+    (45, gettext_noop("Nebel")),
+    (51, gettext_noop("Niesel")),
+    (61, gettext_noop("Regen")),
+    (66, gettext_noop("Gefrierender Regen")),
+    (71, gettext_noop("Schnee")),
+    (80, gettext_noop("Schauer")),
+    (85, gettext_noop("Schneeschauer")),
+    (95, gettext_noop("Gewitter")),
 ]
 
-_COMPASS = ["Nord", "Nordost", "Ost", "Südost", "Süd", "Südwest", "West", "Nordwest"]
+_COMPASS = [
+    gettext_noop("Nord"),
+    gettext_noop("Nordost"),
+    gettext_noop("Ost"),
+    gettext_noop("Südost"),
+    gettext_noop("Süd"),
+    gettext_noop("Südwest"),
+    gettext_noop("West"),
+    gettext_noop("Nordwest"),
+]
 
 
 def condition_label(code: int | None) -> str | None:

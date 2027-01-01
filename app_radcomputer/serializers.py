@@ -1,5 +1,6 @@
 import re
 
+from django.utils.translation import gettext as _
 from rest_framework import serializers
 
 from .models import RadcomputerSettings, SavedWorkout
@@ -50,19 +51,23 @@ class RadcomputerSettingsSerializer(serializers.ModelSerializer):
         )
 
         if not isinstance(value, list):
-            raise serializers.ValidationError("Erwartet eine Liste von Positionen.")
+            raise serializers.ValidationError(_("Erwartet eine Liste von Positionen."))
         if len(value) > MAX_POSITIONS:
-            raise serializers.ValidationError(f"Höchstens {MAX_POSITIONS} Positionen.")
+            raise serializers.ValidationError(
+                _("Höchstens {max} Positionen.").format(max=MAX_POSITIONS)
+            )
         seen = set()
         out = []
         for item in value:
             key = item.get("key") if isinstance(item, dict) else None
             if key not in POSITION_NAMES or key in seen:
-                raise serializers.ValidationError("Unbekannte oder doppelte Position.")
+                raise serializers.ValidationError(
+                    _("Unbekannte oder doppelte Position.")
+                )
             name = (item.get("name") or POSITION_NAMES[key]).strip()
             if len(name) > MAX_POSITION_NAME:
                 raise serializers.ValidationError(
-                    f"Namen höchstens {MAX_POSITION_NAME} Zeichen."
+                    _("Namen höchstens {max} Zeichen.").format(max=MAX_POSITION_NAME)
                 )
             seen.add(key)
             out.append({"key": key, "name": name})
@@ -74,29 +79,33 @@ class RadcomputerSettingsSerializer(serializers.ModelSerializer):
         Format der Client-Felder. Welche Schlüssel es gibt, weiß nur der Client.
         """
         if not isinstance(value, list):
-            raise serializers.ValidationError("Erwartet eine Liste von Seiten.")
+            raise serializers.ValidationError(_("Erwartet eine Liste von Seiten."))
         if len(value) > MAX_DATA_PAGES:
             raise serializers.ValidationError(
-                f"Höchstens {MAX_DATA_PAGES} Datenseiten."
+                _("Höchstens {max} Datenseiten.").format(max=MAX_DATA_PAGES)
             )
         pages = []
         for page in value:
             if not isinstance(page, dict):
-                raise serializers.ValidationError("Jede Seite braucht name und fields.")
+                raise serializers.ValidationError(
+                    _("Jede Seite braucht name und fields.")
+                )
             name = page.get("name")
             fields = page.get("fields")
             if not isinstance(name, str) or not name.strip():
                 raise serializers.ValidationError("Jede Seite braucht einen Namen.")
             if len(name.strip()) > MAX_PAGE_NAME:
                 raise serializers.ValidationError(
-                    f"Seitennamen höchstens {MAX_PAGE_NAME} Zeichen."
+                    _("Seitennamen höchstens {max} Zeichen.").format(max=MAX_PAGE_NAME)
                 )
             if (
                 not isinstance(fields, list)
                 or not 1 <= len(fields) <= MAX_FIELDS_PER_PAGE
             ):
                 raise serializers.ValidationError(
-                    f"Jede Seite hat 1 bis {MAX_FIELDS_PER_PAGE} Felder."
+                    _("Jede Seite hat 1 bis {max} Felder.").format(
+                        max=MAX_FIELDS_PER_PAGE
+                    )
                 )
             if not all(isinstance(f, str) and FIELD_KEY.match(f) for f in fields):
                 raise serializers.ValidationError("Unbekanntes Feldformat.")
@@ -118,7 +127,7 @@ class SavedWorkoutSerializer(serializers.ModelSerializer):
 
     def validate_file_name(self, value: str) -> str:
         if not value.lower().endswith((".zwo", ".erg", ".mrc")):
-            raise serializers.ValidationError("Nur .zwo, .erg und .mrc.")
+            raise serializers.ValidationError(_("Nur .zwo, .erg und .mrc."))
         return value
 
 

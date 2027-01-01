@@ -2,6 +2,7 @@ import json
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from django.utils.translation import gettext as _
 from rest_framework import serializers
 
 from app_auth.models import StravaConnection
@@ -17,6 +18,9 @@ class StravaAuthSerializer(serializers.Serializer):
 
 
 class StravaSyncStatusSerializer(serializers.ModelSerializer[StravaConnection]):
+    # Gespeichert ist der deutsche Text (der Worker kennt keine Anfrage), übersetzt wird hier.
+    sync_error = serializers.SerializerMethodField()
+
     class Meta:
         model = StravaConnection
         fields = [
@@ -28,6 +32,9 @@ class StravaSyncStatusSerializer(serializers.ModelSerializer[StravaConnection]):
             "sync_progress_current",
             "sync_progress_total",
         ]
+
+    def get_sync_error(self, connection: StravaConnection) -> str:
+        return _(connection.sync_error) if connection.sync_error else ""
 
 
 class RideSerializer(serializers.ModelSerializer[Ride]):
@@ -79,7 +86,7 @@ def _validate_zone(value: str) -> str:
     try:
         ZoneInfo(value)
     except (ZoneInfoNotFoundError, ValueError):
-        raise serializers.ValidationError("Unbekannte Zeitzone.")
+        raise serializers.ValidationError(_("Unbekannte Zeitzone."))
     return value
 
 
@@ -116,7 +123,7 @@ class AeroPositionsField(serializers.JSONField):
             try:
                 data = json.loads(data)
             except ValueError:
-                raise serializers.ValidationError("Kein gültiges JSON.")
+                raise serializers.ValidationError(_("Kein gültiges JSON."))
         try:
             return validate_markers(data)
         except ValueError as exc:
@@ -163,7 +170,7 @@ class ManualRideSerializer(StravaOptionsMixin):
         # ein Tippfehler im Datum.
         naive = value.replace(tzinfo=None)
         if naive > datetime.now() + timedelta(days=1):
-            raise serializers.ValidationError("Die Fahrt liegt in der Zukunft.")
+            raise serializers.ValidationError(_("Die Fahrt liegt in der Zukunft."))
         return naive
 
 
@@ -180,5 +187,5 @@ class RideUpdateSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         if not attrs:
-            raise serializers.ValidationError("Nichts zu ändern.")
+            raise serializers.ValidationError(_("Nichts zu ändern."))
         return attrs
