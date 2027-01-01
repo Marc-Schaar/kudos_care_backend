@@ -86,42 +86,26 @@ class WearLine:
 
 def wear_line(name: str, component: Any, wear: dict) -> WearLine:
     """
-    Baut die Zeile aus dem Ergebnis von `compute_wear()`. Maßgeblich ist die Achse, die am
-    weitesten ist; km zählen inklusive Wetteraufschlag, wie im Frontend.
+    Baut die Zeile aus dem Ergebnis von `compute_wear()`. Die Zahl ist `wear_basis`, also
+    die Achse, die den Status bestimmt hat: nach einer Prüfung ab der Prüfung gezählt,
+    bei der Vorhersage schon auf die nächste Fahrt projiziert. Gleiche Darstellung wie
+    `partRemaining()`/`partDetail()` im Frontend.
     """
-    wear_km = wear.get("wear_km") or 0.0
-    # Aus dem Ergebnis, nicht vom Teil: bei der Vorhersage ist es auf die nächste
-    # Fahrt projiziert, und die Zeile muss die Zahl zeigen, die den Status bestimmt hat.
-    weather_km = (
-        wear["weather_wear_km"]
-        if "weather_wear_km" in wear
-        else getattr(component, "weather_wear_km", None)
-    ) or 0.0
-    used_km = max(wear_km, weather_km)
-    limit_km = getattr(component, "effective_warn_km", None)
-    limit_days = getattr(component, "effective_warn_days", None)
-    wear_days = wear.get("wear_days")
-
-    ratio_km = used_km / limit_km if limit_km else None
-    ratio_days = (
-        wear_days / limit_days if limit_days and wear_days is not None else None
-    )
-
-    if ratio_km is not None and (ratio_days is None or ratio_km >= ratio_days):
-        remaining = _distance_to_limit(used_km, limit_km, "km")
-        detail = f"{format_count(used_km)} von {format_count(limit_km)} km"
-        # Unter 1 % wäre der Aufschlag Rundungsrauschen (wie `weatherSurplusKm()`).
-        if weather_km - wear_km >= wear_km * 0.01 and weather_km > wear_km:
-            detail += " mit Wetteraufschlag"
-        ratio = ratio_km
-    elif ratio_days is not None:
-        remaining = _distance_to_limit(wear_days, limit_days, "days")
-        detail = f"{format_count(wear_days)} von {format_count(limit_days)} Tagen"
-        ratio = ratio_days
-    else:
-        remaining = ""
+    basis = wear.get("wear_basis")
+    if basis is None:
+        wear_km = wear.get("wear_km") or 0.0
+        remaining, ratio = "", None
         detail = f"{format_count(wear_km)} km" if wear_km else ""
-        ratio = None
+    else:
+        used, limit = basis["used"], basis["limit"]
+        unit = "km" if basis["unit"] == "km" else "Tagen"
+        remaining = _distance_to_limit(used, limit, basis["unit"])
+        detail = f"{format_count(used)} von {format_count(limit)} {unit}"
+        if basis["weather"]:
+            detail += " mit Wetteraufschlag"
+        if basis["since_check"]:
+            detail += " seit der Prüfung"
+        ratio = used / limit
 
     return WearLine(
         name=name,

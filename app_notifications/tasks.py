@@ -166,6 +166,6 @@ def check_bike_unsafe_predictions():
             sent_count += 1
             for prediction in predictions:
                 bike = prediction["bike"]
-                bike.predicted_unsafe_notified_for_date = prediction["predicted_date"]
+                bike.predicted_unsafe_notified_for_date = prediction["dedupe_date"]
                 bike.save(update_fields=["predicted_unsafe_notified_for_date"])
     return f"{sent_count} Vorhersage-Mail(s) versendet."

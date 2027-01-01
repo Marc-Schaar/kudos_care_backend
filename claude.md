@@ -76,6 +76,13 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Opt-out; die Links zeigen auf `FRONTEND_URL/app/login/link`. Drosselung: DRF
   `ScopedRateThrottle` (`auth_login`, `auth_email`) plus höchstens 3 Links je Adresse in
   15 min (`PER_ADDRESS_LIMIT`, still verworfen).
+  **Code neben dem Link** (`app_auth/login_code.py`): der Link öffnet sich im Standardbrowser,
+  nicht dort, wo jemand gerade eine Fahrt speichern will (Bluefy, Store-App, anderes Gerät).
+  `email-link/` antwortet deshalb mit einer `request`-Id, die Mail trägt sechs Ziffern,
+  `email-code/ {request, code}` meldet genau dieses Fenster an. Gespeichert ist nur der HMAC
+  (`LoginCode`), 15 min, 5 Versuche je Anfrage, 6 Codes je Konto und Stunde. Die Zähler
+  stehen in der Datenbank: der Default-Cache ist je Prozess ein eigener. Link und Code
+  verbrauchen sich gegenseitig (`account_state()`).
   **Strava** (`app_auth/strava_oauth.py`): `POST /api/strava/auth/` meldet mit Strava an
   (legt bei Bedarf Konto + Verbindung an), `POST /api/strava/connect/` hängt Strava an das
   eingeloggte Konto. Ein Strava-Konto, das schon einem anderen Kudos-Konto gehört → 409
@@ -87,7 +94,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `athlete_id` (`null` ohne Strava), `strava_connected`, `email`, `login_email`,
   `email_verified`, `has_password`, `auto_upload_to_strava`, `email_notifications_enabled`,
   `rider_weight_kg` (Aero-Auswertung, freiwillig, `null` löscht),
-  `needs_email`, die Einwilligungen und `can_upload`/`private_routes`; `PATCH me/`
+  `needs_email`, die Einwilligungen, `ask_for_weather` und `can_upload`/`private_routes`; `PATCH me/`
   (`UserSettingsSerializer`) schreibt `email` an den Django-`User`, alles andere ans
   `Profile`. Wird zum ersten Mal eine Adresse gesetzt und `welcome_email_sent_at`
   ist noch leer, wird die bei der Erstanmeldung ins Leere gelaufene Willkommens-Mail
@@ -114,6 +121,14 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `ai_consent_required`; `wear-impact` gibt stattdessen die Zahlen mit
   `ai_consent_required: true`. **Die Prüfung gehört direkt vor den Anbieter-Aufruf**, Gecachtes
   bleibt lesbar. Neue KI-Endpoints brauchen dieselbe Prüfung, Tests die Einwilligung im Setup.
+  **Nach dem Wetter fragt die Startseite** nach der ersten Fahrt (`app_auth/weather_prompt.py`,
+  `ask_for_weather` in `me/`); „Nicht jetzt" ist `PATCH me/ {weather_prompt_declined: true}` und
+  gilt 30 Tage, das zweite Nein und jeder Widerruf für immer. **Zustimmen holt das Wetter alter
+  Fahrten nach** (`app_dashboard/api/weather_backfill.py`, Task `backfill_ride_weather`): in
+  Häppchen, die sich selbst weiterreichen, je Konto eine Kette (`Profile.weather_backfill_at`),
+  Einwilligung vor jeder Fahrt neu gelesen, Verschleiß erst am Ende neu gerechnet.
+  `calibration_consent_at` ist die Ausnahme ohne Dritte: sie erlaubt, Prüfungen und Fahrten für
+  die Kalibrierung aller auszuwerten (`app_maintenance/api/calibration.py`).
   **Keine KI auf Strava-Daten** (`app_dashboard/api/strava_policy.py`): Stravas API Policy
   (ab 1. Juni 2026, §5.3) verbietet Strava-Daten „directly or indirectly“ im Betrieb einer
   KI, ausdrücklich auch im Kontextfenster und für alles daraus Abgeleitete — eine
@@ -122,6 +137,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Zusammenfassung → 403 `strava_data_no_ai`, `wear-impact` → Zahlen mit
   `strava_data: true`; Wetter-Erklärung, Prüfanleitung und Zustandsbericht prüfen, ob eine
   Strava-Fahrt in den Nutzungszeiträumen der Teile liegt (eine vor dem Einbau zählt nicht).
+  Beim Trennen verschwinden die Fahrten, ihre km stecken aber im Übertrag: darum setzt
+  `strava_disconnect.py` `Component.has_strava_history`, und die Sperre bleibt.
   **Diese Prüfung steht vor dem Cache**, anders als die Einwilligung: ein gespeicherter
   Text dazu ist selbst abgeleitete Strava-Daten. Migration `app_maintenance/0033` hat die
   vorhandenen gelöscht. Neue KI-Endpoints brauchen diese Prüfung ebenso. Kudo (Rad-Assistent)
@@ -168,8 +185,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `external_id` beim Strava-Upload), `Ride.start_date_utc` (echte UTC für den Abgleich;
   NULL bei Altfahrten), `Ride.source_file` (die hochgeladene Datei, unverändert).
   `POST /api/activities/import/` (multipart: GPX/TCX/FIT aus dem Radcomputer oder vom
-  Gerät), `POST /api/activities/manual/`, `PATCH /api/activities/<id>/` (Name, Rad — ein
-  Radwechsel rechnet beide Räder neu), `DELETE /api/activities/<id>/` (nur nicht von Strava
+  Gerät), `POST /api/activities/manual/`, `PATCH /api/activities/<id>/` (Name, Rad, `indoor` — ein
+  Radwechsel rechnet beide Räder neu; liegt die Fahrt auf Strava, siehe `push_ride_edit()`), `DELETE /api/activities/<id>/` (nur nicht von Strava
   stammende Fahrten; 400 `strava_ride` sonst, weil der nächste Sync sie zurückbrächte).
   `api/ride_files.py` liest die Dateien in eine Form (`ParsedRide`), deren Punkte
   `stream_data()` in die Form von Stravas Streams bringt — Wind, Regen und Verschleiß
@@ -182,16 +199,35 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `RideFileStorage` unter `RIDE_FILES_ROOT`: ohne URL, nie ausgeliefert, mit der Fahrt
   gelöscht (`signals.py`). Darum führt `RideSerializer` seine Felder ausdrücklich und
   `RideAdmin` blendet die Datei aus.
+  **Rollenfahrten:** `Ride.indoor` (`IndoorMount`: `direct` = Direktantrieb, `wheel_on` =
+  Hinterrad auf der Rolle, leer = draußen), beim Import aus dem Radcomputer mitgeschickt. Die
+  Position wird dann verworfen (kein Wetter, kein Wohnort), die Messreihen bleiben am
+  `RideStream`, Aero lässt sie aus. Von Strava kommt nur „Rolle“ (`trainer` oder `VirtualRide`),
+  der Aufbau aus `RadcomputerSettings.trainer_mount` (`services.indoor_mount()`). `PATCH
+  activities/<id>/` mit `indoor` korrigiert es: `set_indoor()` verwirft das Wetter oder holt es
+  nach. **`add_weather()` fragt für Rollenfahrten nie ab**, `recompute_wind` lässt sie aus. Welche
+  Teile sie verschleißen, regelt `app_maintenance/api/usage.py`.
   **`api/ride_matching.py::find_matching_ride()` ist die einzige Stelle, die entscheidet,
   ob eine Fahrt schon da ist**: `external_id`, sonst Startzeit ± 2 min (UTC; Altfahrten
   über Ortszeit) und Strecke ± 5 %. Beim Datei-Import → 409 `duplicate_ride`, beim
   Strava-Import → nur verknüpfen (siehe unten).
+  **`api/ride_figures.py` ist die einzige Quelle für Fahrzeit, Höhenmeter und Leistung**
+  (`Ride.moving_time`, `ascent_m`, `avg_watts`; leer = unbekannt, nie geschätzt): von Strava
+  `figures_from_strava()` (Watt nur bei `device_watts`, sonst ist es Stravas Schätzung), aus
+  Dateien die Werte der FIT-Sitzung, sonst `measure()` aus den Messreihen (2 m Hysterese wie im
+  Radcomputer). Altfahrten: Strava-Fahrten füllt der nächste Sync (`fill_missing_figures()`,
+  **nur leere dieser drei Felder**, Name und Rad bleiben, wie der Nutzer sie geändert hat),
+  eigene `manage.py backfill_ride_figures [--athlete] [--dry-run]`, gehört zum Deploy.
   **Upload zu Strava** (`api/strava_upload.py`, Model `StravaUpload` je Fahrt, Task
   `upload_ride_to_strava`): erst speichern, dann im Hintergrund hochladen (Datei →
   `POST /uploads` mit der `external_id`, Fahrt ohne Datei → `POST /activities`), mit
   Backoff nachfragen, am Ende `strava_id` setzen und Rad/Radtyp/Feed per
   `PUT /activities` nachtragen. Automatisch nach `Profile.auto_upload_to_strava`, je Fahrt
   abwählbar (`upload_to_strava`), erneut über `POST activities/<id>/strava-upload/`.
+  **Bearbeiten geht auch an Strava:** `push_ride_edit()` überträgt Name, Rad und Rolle im
+  selben Request; die Antwort nennt in `strava_update`, was daraus wurde (`done`,
+  `bike_unknown`, `scope_missing`, `strava_not_connected`, `failed`, `null` = liegt nicht dort).
+  Hier ist immer schon gespeichert; derselbe PATCH noch einmal ist der erneute Versuch.
   „duplicate of activity N" von Strava (das Gerät hat sie selbst hochgeladen) → verknüpfen
   statt Fehler. **Kein Duplikat beim Zurückmelden:** Webhook, voller Sync und Radcomputer
   laufen alle durch `sync_activity_to_db`, das zuerst `link_to_local_ride()` versucht (unter
@@ -208,7 +244,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `prior_km`/`prior_weather_km` um den Strava-Anteil erhöht, und — sonst würde eine fällige
   Kette wieder grün — `ComponentCheck.carried_km` (km nach der letzten Prüfung) und
   `MaintenanceInterval.carried_km` (km seit der letzten Erledigung, gebunden an
-  `carried_km_baseline`; eine neue Erledigung zählt ohne Übertrag). Ein Webhook-`delete` auf
+  `carried_km_baseline`; eine neue Erledigung zählt ohne Übertrag); dasselbe für die
+  Wetter-Achse in `ComponentCheck.carried_weather_km`. Ein Webhook-`delete` auf
   eine eigene Fahrt entknüpft sie nur.
   **Auf Strava gelöscht** (`api/strava_deleted.py::forget_strava_activity()`): Strava-Fahrten
   weg, eigene entknüpft, Räder neu gerechnet. Policy §6.3 verlangt das binnen 48 h, §6.2
@@ -271,11 +308,14 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `GET /api/activities/<id>/wear-impact/?refresh=true` liefert, was **diese eine Fahrt**
   die Komponenten gekostet hat (siehe `app_maintenance`); der Endpoint gibt die Zahlen
   auch dann zurück, wenn die KI ausfällt (`ai_unavailable: true` statt 503) — der
-  Erzähltext ist die Zugabe, die Zahlen sind die Aussage.
+  Erzähltext ist die Zugabe, die Zahlen sind die Aussage. `?numbers_only=true` fragt nie
+  eine KI (Zahlen plus höchstens gültiger Cache); damit lädt die Fahrt-Seite von selbst.
   Endpoint `GET /api/activities/<id>/summary/?refresh=true`
   liefert eine gecachte KI-Zusammenfassung der Fahrt (Distanz/Dauer/Wetter/Gegenwind);
   Cache-Felder `Ride.ai_summary`/`ai_summary_generated_at`, keine Staleness-Prüfung nötig
   da Ride-Zahlen nach dem Import unveränderlich sind (anders als beim Bike-Zustandsbericht).
+  Das Frontend nutzt ihn nicht mehr (der Text aus `wear-impact/` beschreibt Fahrt und
+  Verschleiß zusammen); er bleibt für ältere Store-Apps.
   **`api/aero.py` ist die einzige Quelle für Aerodynamik** (CdA, Vergleich von
   Sitzpositionen); der Radcomputer rechnet live mit einer markierten Kopie
   (`core/aero.ts` im Frontend, dasselbe Testbeispiel 250 W/36 km/h → 0,3513). Leistungsbilanz
@@ -409,12 +449,21 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `MaintenanceLog` (Historie der Erledigungen), `WeatherSensitivityCoefficient`
   (Regen/Hitze/Kälte/Wind-Gewichtung je `ComponentCategory`, geseedet in Migration `0006`
   bzw. für neu hinzugekommene Kategorien in Folgemigrationen wie `0011`,
-  Basis für eine spätere Kalibrierung aus `ComponentCheck.condition_pct`-Verlauf; die
+  das Regengewicht von Antrieb und Bremsen lässt sich kalibrieren, siehe `api/calibration.py`; die
   Landing-Page rechnet ohne Anmeldung und hält eine Kopie von Formel und Startwerten in
   `kudos_care_frontend/.../app-landing/models/wear-formula.ts`, Änderungen dort nachziehen),
   `ComponentCheck` (Log eines Checks/Release, optional `condition_pct` + Snooze;
   `baseline_moment()` = ab hier zählen die km für den Warn-Status neu, plus `carried_km`
-  für km, deren Fahrten beim Trennen von Strava gelöscht wurden;
+  für km, deren Fahrten beim Trennen von Strava gelöscht wurden. **`condition_pct` begrenzt,
+  was danach noch übrig ist** (`limit_after_check()`: „noch 20 %“ = 20 % der Lebensdauer ab der
+  Prüfung, 0 % = sofort fällig), außer der Nutzer legt mit `snooze_km`/`snooze_days` selbst
+  fest, wann er wieder prüft. Zustand kommt als Messwert (`measure_kind`/`measure_value`,
+  Umrechnung nur in `measurement.py`; welche Messung ein Teil hat, sagt
+  `ComponentTemplate.measure_kind`), `shown_wear_pct` hält fest, was die App dabei anzeigte.
+  Die Wetter-km bei der
+  Prüfung rechnet `WeatherWearService._refresh_check_baselines()` bei jedem Recompute nach,
+  sonst machten nachgetragene Vor-km ein freigegebenes Teil wieder rot.
+  `previous_notified_status` merkt sich den Mail-Dedupe fürs Zurücknehmen;
   `DELETE components/<id>/check/` nimmt die letzte Prüfung zurück).
   `AthleteMixin` (`api/views.py`) scoped alle Querysets auf das Profil des eingeloggten
   Users (`app_auth/profiles.py::profile_for()`).
@@ -449,6 +498,35 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   die Tage-Achse auf ein zukünftiges Datum, `extra_km` (geschätzte Strecke der nächsten
   Fahrt) zählt auf km- und Wetter-Achse mit Faktor 1 — beides für Fahrt-Vorhersage-Mail
   und Prognose. Ohne `extra_km` sah die Vorhersage km-begrenzte Teile nie kommen.
+  **`wear_basis`** (`unit`/`used`/`limit`/`weather`/`tacho`/`since_check`, `deciding_axis()`) ist
+  die Achse, die den Status bestimmt, in Zahlen. `tacho` sind auf der Wetter-Achse die
+  gefahrenen km desselben Zeitraums (sonst `null`); der Wetteraufschlag neben `used` kommt nur
+  daraus, nie aus `weather_wear_km - wear_km`, das zählt immer ab dem Einbau. Jeder Text „noch X“/„X drüber“ in App und Mail
+  kommt daraus, nie aus `wear_km` gegen `effective_warn_km` — sonst steht nach einer
+  Freigabe „863 km drüber“ neben Grün. „Wieder prüfen in X km“ gilt auch für die
+  Wetter-Achse.
+  **Bremsen gehören ans einzelne Rad, nicht an den Radtyp:** `Bike.front_brake`/`rear_brake`
+  (`BrakeType`: `disc` | `disc_cable` | `rim` | `rim_bb` = Felge am Tretlager, nur hinten;
+  leer = nicht angegeben). Gelesen wird immer `Bike.brakes` (`{"front", "rear"}`): Angabe,
+  sonst aus den montierten Teilen, sonst Vorgabe je Typ. Bild und Bremspunkte im Frontend
+  hängen daran. `ComponentTemplate.brake_types` sagt, zu welchen Bremsen ein Teil passt;
+  ist es gesetzt, entscheidet `template.fits(bike_type, brakes)` nach der Bremse statt nach
+  `applicable_bike_types` (vorher bekam ein Zeitfahrrad gar keine Beläge angeboten). Gilt für
+  `GET groups/?bike_id=`, `available_groups`, `group_detail` und Kudo. Migration `0037` setzt
+  die Werte im Katalog; die Fixture bleibt ohne das Feld, weil Migration `0002` sie lädt.
+  **Am Tretlager (`rear_brake=rim_bb`) zählt Regen für die Teile der Hinterradbremse stärker**
+  (`services.coefficient_for()`, `BOTTOM_BRACKET_BRAKE_RAIN_EXTRA` = +0.2 aufs Regengewicht;
+  Richtwert, keine Messung). Wer Gewichte je Teil braucht, geht darüber, wer eine Zahl je
+  Kategorie braucht, über `bike_coefficients()`: dort und in `ride_wear_breakdown` gilt der
+  Wert des am stärksten betroffenen Teils. Ein Wechsel von/zu `rim_bb` rechnet das Rad sofort
+  neu; Bestandsräder brauchen nach dem Deploy einmal `recompute_weather_wear`.
+  **Rolle:** `ComponentTemplate.wears_indoor` (`IndoorWear`: `always` | `wheel_on` = nur auf der
+  Reifenrolle | `never`) und `usage.counts_indoor()` sind die einzige Regel, für welche Teile eine
+  Fahrt mit `Ride.indoor` zählt: Antrieb immer, Kassette/Hinterrad nur `wheel_on`, Vorderrad,
+  Bremsen, Federung nie. Gelesen in `RideLedger` (eine Summe je Wert), `rides_of()` und
+  `ride_wear_breakdown()`; wer km je Teil zählt, muss `wears` mitgeben. Intervalle nehmen den Wert
+  ihrer Vorlage, sonst der Baugruppe; eigene Vorlagen leiten ihn aus Kategorie und Seite ab. Neue
+  Katalogteile brauchen ihn in der Migration. Das Rad liefert `indoor_distance_km` als Anteil.
   **`api/usage.py` ist die einzige Quelle dafür, wann ein Teil am Rad war und wie viele
   km darauf fallen** (analog zu `app_dashboard/api/wind.py`). Die Regel ist ein Satz:
   **eine Fahrt gehört den Teilen, die zu ihrem Startzeitpunkt am Rad waren.** km werden
@@ -607,6 +685,19 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   (kein Zahlen-Vergleich nötig) — ungültig sobald sich `warn_status_overall` seit der letzten
   Generierung geändert hat (typischerweise nach einer Freigabe via `ComponentCheckView`).
   Management-Command `recompute_weather_wear.py` (Backfill, `--dry-run`).
+  **Eigene Lebensdauer** (`api/life.py`, `GET components/<id>/life-estimate/`): Vorschlag aus den
+  Prüfungen desselben Fahrers an Teilen derselben Vorlage, ab zwei Messungen und 15 % Abweichung;
+  übernommen per PATCH als `custom_warn_km`.
+  **Kalibrierung** (`api/calibration.py`, `manage.py calibrate_wear [--category] [--dry-run]`):
+  schätzt das Regengewicht von Antrieb/Bremsen zusammen mit dem Tempo jedes Teils — getrennt
+  hielte sie einen kräftigen Fahrer für schlechtes Wetter. Hitze/Kälte/Wind bleiben Startwerte.
+  Nur Nutzer mit `Profile.calibration_consent_at`, **nie Teile mit Strava-Fahrten**, nur bekannte
+  Vorgeschichte und ≥ 95 % der km mit Wetter. Ein Lauf ändert nichts, er speichert einen
+  `CalibrationRun` (nur Summen); zum Vorschlag wird er erst ab 300 Teilen/100 Nutzern, kleiner
+  Unsicherheit und besserer Vorhersage bei ungesehenen Nutzern, höchstens ±0,2 je Lauf.
+  **Freigeben/Zurücknehmen nur als Admin-Aktion**; danach rechnet `recompute_after_calibration`
+  alle Räder neu, dadurch umgesprungene Ampeln gelten als gemeldet (sonst eine Mail-Welle).
+  Danach `wear-formula.ts` im Frontend nachziehen.
   **`api/lifecycle.py` ist die einzige Stelle für Zustandswechsel** von Teilen und
   Baugruppen: aufziehen, abnehmen, ausmustern, wiederherstellen, umziehen, Laufrad
   wechseln. Die Views rufen nur diese Funktionen auf; sie halten die Nutzungszeiträume
@@ -615,13 +706,16 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   (`on`): Zukunft → 400 `future_date`, eine Geschichte, die nicht aufgeht (Tausch vor
   dem Einbau, Wechsel vor dem letzten Einsatz), → 400 `date_before_mount` statt stiller
   Korrektur.
-  *Einzelne Teile* (`components/<id>/mount|unmount|retire|restore|move/`):
+  *Einzelne Teile* (`components/<id>/mount|unmount|retire|restore|undo-replace|move/`):
   `mount_component()` zieht ein Teil auf und legt das bisherige ins Regal — ab da zählen
   die km für das neue, das alte bleibt bei seiner Zahl stehen, und beim
   Hin-und-Herwechseln zweier Beläge zählt jeder nur seine eigenen km.
   `unmount_component()` → `spare`, `retire_component()` → `retired` (und löst seine
   Kopplungen, sonst kehrte es beim nächsten Laufradwechsel zurück), `restore_component()`
-  → zurück ins Regal. `move_component()` zieht ein Teil auf einen Platz **gleicher Art
+  → zurück ins Regal. `undo_replace(new, old, linked_to)` nimmt „Ersetzen“ zurück: löscht das neue Teil und lässt den
+  letzten Zeitraum des alten weiterlaufen (kein zweiter, sonst fehlten beim Rückdatieren Fahrten); die
+  beim Ausmustern gelösten Kopplungen schickt der Client als `linked_assembly_ids` mit (400
+  `not_replaced`, wenn das neue nicht mehr sitzt). `move_component()` zieht ein Teil auf einen Platz **gleicher Art
   am selben Rad** um (der Reifen vom Alu- aufs Carbon-Laufrad) und nimmt seine km mit,
   weil sie an seinen Zeiträumen hängen, nicht am Slot (400 `slot_mismatch` sonst).
   `add_component(slot, mount=...)` (`POST slots/<id>/components/`) legt ein neues Teil
@@ -631,7 +725,9 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   zieht dabei den Beginn der Baugruppe mit zurück (`pull_first_period_back()`); eine Zeit
   im Keller dazwischen fällt per `intersect_windows()` heraus. Ohne das zeigte der
   naheliegende Ablauf „Baugruppe heute anlegen, dann die Teile aufs echte Datum
-  setzen" 0 km. Nach vorne geschoben wird nie. **`POST bikes/<id>/installed-at/`**
+  setzen" 0 km. Nach vorne geschoben wird nie. Saß in der Zeit ein Vorgänger im selben
+  Platz, endet er am neuen Einbautag (`_make_room()`), geht das nicht auf → 400
+  `date_before_mount`; sonst zählte jede Fahrt für beide Teile. **`POST bikes/<id>/installed-at/`**
   (`set_installed_on_bulk()`) setzt das für alle montierten Teile auf einmal, optional
   auf eine Baugruppe begrenzt; ohne Begrenzung nur, was am Rad ist — ein geparkter Satz
   hat seine eigene Geschichte. `set_prior_km()` gibt der Wetter-Achse dieselbe
@@ -704,15 +800,18 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   aktiven "Laufrad hinten"-Satz desselben Bikes um; ohne aktiven Satz bleibt der Slot
   ungruppiert.
   **`api/history.py` ist die einzige Quelle für den Verlauf eines Rads**
-  (`GET bikes/<id>/history/` → `{"events": [...]}`, neueste zuerst, vier Queries
-  unabhängig von der Menge). Gebaut aus dem, was ohnehin gespeichert ist — ein eigenes
+  (`GET bikes/<id>/history/` → `{"events": [...]}`, neueste zuerst, Zahl der
+  Queries unabhängig von der Menge). Gebaut aus dem, was ohnehin gespeichert ist — ein eigenes
   Ereignis-Log gibt es nicht: Einbau/Ausmustern aus `Component.installed_at`/`retired_at`,
   jede `ComponentCheck`, jedes `MaintenanceLog`, Auf-/Abziehen aus den
   `AssemblyUsagePeriod`s **nur bei `kind=assembly`** (Laufradsätze), Ausmustern einer
   Baugruppe. **Bewusst nicht** aus den `ComponentUsagePeriod`s: die enden und beginnen bei
   jedem Laufradwechsel neu, als „ein-/ausgebaut" stünden dann Ereignisse da, die nie
   passiert sind. Das Ende einer Periode am Ausmusterungstag steht nur als „ausgemustert".
-  Die Einträge sind Daten (`kind`, `title`, `where`, `condition_pct`, `note`), keine Sätze;
+  Die Einträge sind Daten (`kind`, `title`, `part`, `product`, `where`, `condition_pct`, `km`,
+  `note`), keine Sätze. **Ein Tausch ist ein Eintrag**: ausgemustert und eingebaut am selben Tag im
+  selben Platz steht als `installed` mit `replaces` (`label`, `km` samt Vor-km, `previous_km` des
+  Teils davor), damit ein älterer Client ihn weiter versteht;
   formuliert wird im Client (`shared/utils/history.ts`).
   **`api/year_stats.py`** liefert die Jahresbilanz für den Showroom
   (`GET bikes/<id>/stats/?year=`, ohne `year` das laufende, Zukunft/Unsinn → 400
@@ -734,9 +833,10 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `intervals/<id>/` (PATCH/DELETE), `intervals/<id>/log/` (POST/DELETE),
   `bikes/<id>/slots/` (nur GET), `slots/<id>/` (GET/PATCH/DELETE),
   `slots/<id>/components/` (GET/POST), `components/<id>/` (GET/PATCH/DELETE),
-  `components/<id>/mount|unmount|retire|restore|move/`, `components/<id>/check/`
+  `components/<id>/mount|unmount|retire|restore|undo-replace|move/`, `components/<id>/check/`
   (POST/DELETE), `components/<id>/weather-explanation/`,
-  `components/<id>/check-instructions/`, `templates/`, `templates/<id>/`.
+  `components/<id>/check-instructions/`, `components/<id>/life-estimate/`, `templates/`,
+  `templates/<id>/`.
 - **`app_notifications`** — E-Mail-Versand, kein eigenes Domain-Model (keine Endpoints, kein
   `urls.py`). Dedupe-/Status-Felder für Benachrichtigungen liegen stattdessen direkt an den
   betroffenen Domain-Models (analog zu den KI-Cache-Feldern in `app_maintenance`):
@@ -759,9 +859,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   aus `compute_wear()` die `WearLine`s, gruppiert je Rad, formuliert Betreff
   (nennt das dringendste Teil) und Überschrift und formatiert deutsche Daten
   (`LANGUAGE_CODE` ist `en-us`, der `date`-Filter schriebe „Saturday"). Die
-  Restwert-Regel ist eine **Kopie von `partRemaining()`** im Frontend
-  (`app-maintenance/shared/utils/utils.ts`), damit Mail und App dieselbe Zahl nennen —
-  Änderungen dort nachziehen. Design prüfen ohne Versand:
+  Zahl kommt aus `wear_basis` (`compute_wear()`), aus dem auch `partRemaining()` im Frontend
+  liest; nur die Formulierung steht an beiden Stellen. Design prüfen ohne Versand:
   `python manage.py preview_emails --text --open` (schickt die Beispieldaten durch
   dieselben Helfer und gibt den Betreff mit aus). `send_templated_email()` gibt bei
   Opt-out/fehlender E-Mail/Versandfehler `False` zurück statt zu werfen. Drei E-Mail-Typen, alle über `tasks.py`: (1) Willkommens-Mail
@@ -785,15 +884,18 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   ist sie das schon, deckt (2) den Fall bereits ab, keine doppelte Mail. **Das gilt je
   Teil, nicht je Rad**: früher fiel das ganze Rad heraus, sobald irgendein Teil kritisch
   war, und ein liegengelassenes Teil schaltete die Vorhersage dauerhaft ab. Intervalle
-  werden genauso projiziert. Warum ein Rad keine Mail bekommt, zeigt
+  werden genauso projiziert. Dedupe über das **ungeklemmte** Datum (`next_ride_raw`): in einer
+  Pause ist das vorhergesagte Datum immer „heute“, die Mail käme sonst täglich. Warum ein Rad keine Mail bekommt, zeigt
   `python manage.py notification_diagnose [--profile ID]` (verschickt nichts, keine
   Adressen im Output), auf dem Server per Workflow `notification_diagnose.yml` samt
   Supervisor-Status von Worker und Beat. `tasks.py` liegt
   bewusst auf oberster Ebene statt unter `api/` (siehe Celery-Autodiscover-Hinweis unten).
 - **`app_strava_webhook`** — Strava-Push-Webhook, Endpoint **außerhalb** von `/api/`:
   `/strava/webhook/`. `GET` = Subscription-Challenge, `POST` → Celery-Task
-  `process_strava_webhook` (max_retries=3): `delete` → `forget_strava_activity()`, `create` importiert via
-  `StravaImportService`. Management-Command `resync_strava_activities.py` für manuelles
+  `process_strava_webhook`: `delete` → `forget_strava_activity()`, `create` importiert via
+  `StravaImportService`. **Der Webhook ist nicht signiert**, jeder kann ihn aufrufen: vor
+  Löschen und Trennen fragt `_strava_refuses()` deshalb bei Strava nach (Aktivität 401/404
+  bzw. `/athlete` 401). Netzfehler, 429 und 5xx → später erneut statt löschen. Management-Command `resync_strava_activities.py` für manuelles
   Re-Enqueue fehlgeschlagener Imports.
 - **`app_radcomputer`** — Backend für den Radcomputer im Frontend (Fahrt aufzeichnen am
   Lenker). **Aufgezeichnete Fahrten gehen nicht hier durch**, sondern an
@@ -805,6 +907,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   `strava_not_connected`). Der Upload zu Strava braucht `activity:write`; der Login fragt es
   mit an, Strava lässt es aber abwählen — fehlt es in `StravaConnection.scope`, meldet der
   Import `strava_upload.status = scope_missing` und das Frontend holt die Erlaubnis nach.
+  **Ohne Konto:** nur `wind/` antwortet auch Gästen, mit `consent=1` (die Einwilligung steht auf
+  dem Gerät) und gedrosselt (`guest_wind`); mit Konto zählt allein die im Konto.
   `GET wind/?lat=&lon=` liefert den **aktuellen** Wind am Standort (Open-Meteo-Forecast,
   `speed_kmh`/`gusts_kmh`/`direction_deg` meteorologisch = woher, wie `api/wind.py`), aus
   demselben Abruf außerdem `temperature_c` und `precipitation_mm` (Summe der letzten
@@ -814,7 +918,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Nachkommastellen (~1 km) gerundet, bevor sie rausgehen; das ist zugleich der
   Cache-Schlüssel (10 min, Djangos Default-Cache). Open-Meteo-Ausfall → 502, wird nicht
   gecacht. Koordinaten nie loggen. Der Radcomputer fragt alle 10 min bzw. 5 km neu.
-  Dazu zwei Models, beide per CASCADE am `Profile` (Kontolöschung räumt sie mit
+  Dazu drei Models, alle per CASCADE am `Profile` (Kontolöschung räumt sie mit
   ab): `RadcomputerSettings` (1:1, explizite Felder mit Choices/Bereichen statt JSON —
   einzige Ausnahme `data_pages`, die frei belegten Datenseiten als
   `[{name, fields: [...]}]`: Seitenzahl und Felder sind frei, der Serializer prüft nur
@@ -832,6 +936,10 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Eindeutigkeit stellt die View her; `__str__` und Logs nennen nur die Id, nicht
   entschlüsselbare Einträge werden übersprungen und geloggt statt die Liste zu sprengen.
   Kein Admin für beide.
+  Dazu `SavedWorkout` (geladene Trainingsdateien, `GET|POST workouts/`, `DELETE workouts/<id>/`,
+  max. 50, nur `.zwo`/`.erg`/`.mrc` bis 100.000 Zeichen, gleicher Dateiname ersetzt): der
+  Inhalt liegt unverändert da, gelesen wird er nur im Client. `RadcomputerSettings.trainer_mount` =
+  Aufbau der Rolle, Vorgabe für `Ride.indoor`.
 - **`app_billing`** — Kudos Pro (Plan: `kudos_care_frontend/docs/plaene/monetarisierung.md`).
   `Entitlement` je Profil: `source` (`web`|`apple`|`google`|`grant`), `status`,
   `expires_at` (leer = unbefristet), `external_id` (Paddle `sub_…`, eindeutig je Quelle),
@@ -881,7 +989,8 @@ Django Built-in `User` (kein `AUTH_USER_MODEL`-Override), 1:1 verknüpft mit `Pr
 optional daran eine `StravaConnection`. Drei Wege hinein, alle enden in `login()`; danach
 findet jede View das Profil über `request.user`:
 - **E-Mail-Link** (`/api/auth/email-link/` → Mail → `/app/login/link?token=…` im Frontend →
-  `/api/auth/email-link/confirm/`), legt bei Bedarf das Konto an.
+  `/api/auth/email-link/confirm/`), legt bei Bedarf das Konto an. Dieselbe Mail trägt einen
+  Code für `/api/auth/email-code/`.
 - **Passwort** (`/api/auth/login/`), nur mit bestätigter Adresse.
 - **Strava-OAuth** (`code` → `POST /api/strava/auth/`): tauscht Token, findet das Konto über
   die `StravaConnection` oder legt `User`+`Profile`+Verbindung an. Ist schon jemand
@@ -1006,6 +1115,9 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
 - `app_dashboard/test_ride_rain.py`: Zuordnung der 15-Minuten-Werte, fehlende Werte gelten
   als unbekannt statt trocken, Stunden-Fallback nach Fahrtanteil, Streckenpunkte nur mit
   eigener Einwilligung und gerundet, keine Koordinaten im Log.
+- `app_dashboard/test_weather_backfill.py`: Zustimmen startet genau eine Kette, Widerruf mittendrin
+  stoppt sie vor der nächsten Abfrage, nichts ohne Einwilligung, Häppchen und Ausfall von
+  Open-Meteo, keine Koordinaten im Log. `app_auth/test_weather_prompt.py`: wann gefragt wird.
 - `app_dashboard/test_road_wetness.py`: Regenstufen, Verdunstung (jeder Treiber trocknet
   schneller, fehlende Werte rechnen vorsichtig), Guss vor dem Start zählt an grauen Tagen und
   nicht bei Sonne, kurzer Schauer zählt mit seiner Dauer plus nasser Straße, `before`-Block
@@ -1043,12 +1155,18 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   `app_notifications.tasks.check_component_warnings_for_bike` aus, aber nicht bei Fehlschlag),
   `WeatherWearParkedAssemblyTests` (Fahrten aus einer Parkphase zählen nicht mit, ohne
   Parklücke zählt alles seit Einbau, ein geparkter Satz sammelt nichts Neues).
+- `app_maintenance/test_indoor.py`: Rollenfahrten zählen auf km-, Wetter-, Fahrt- und
+  Intervall-Rechnung für dieselben Teile, Trennen von Strava ändert keine Zahl, Import und
+  Korrektur (`indoor`), kein Wetter für virtuelle Orte.
 - `app_maintenance/test_usage_periods.py`: reine Fenster-Arithmetik aus `api/usage.py`
   (`SimpleTestCase`, keine DB — im Stil von `app_dashboard/test_wind.py`): `RideLedgerTests`
   (halboffene Fenster, Summen über mehrere Fenster), `ClipWindowsTests` (Baseline nach
   Prüfung/Erledigung), `IntersectWindowsTests` (Rückdatieren überspringt die Kellerzeit),
   `RideClockTests` (die Uhr der Fahrten, `moment_for`), `BackfillConversionTests` (die
   Umrechnung aus Migration `0025` verschiebt keine angezeigten km).
+- `app_maintenance/test_consistency.py`: Text und Ampel widersprechen sich nicht
+  (`wear_basis`, Freigabe, Snooze auf der Wetter-Achse, nachgetragene Vor-km), Rückdatieren
+  zählt keine Fahrt doppelt, Zurücknehmen löst keine zweite Mail aus.
 - `app_maintenance/test_part_lifecycle.py`: **die Abläufe der Teile-Verwaltung, von der
   API aus durchgespielt** (`api/lifecycle.py`) — jeder Test war im alten Stand falsch
   oder unmöglich. `TireSwapTests` (km zählen immer für den Reifen, der drauf ist; jede
@@ -1062,11 +1180,17 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   keine km und bleiben aus der Bike-Ampel), `WheelRetireTests` (Laufrad, Satz oder
   einzelnes Teil ausmustern, Ersatzteile bleiben Ersatz, gemeinsam Ausgemustertes kommt
   gemeinsam zurück), `MoveBetweenWheelsTests` (Reifen nimmt seine km mit),
-  `LinkValidationTests`, `AreaHasOneInstanceTests`, `CrudTests` (inkl. Lösch-Bestätigung,
+  `UndoReplaceTests`, `LinkValidationTests`, `AreaHasOneInstanceTests`, `CrudTests` (inkl. Lösch-Bestätigung,
   Athleten-Scoping, Auth), `CustomTemplateTests` (eigene Vorlagen sind privat),
   `IntervalBaselineTests`, `BulkInstalledAtOnParkedWheelsTests`, `NotificationDedupeTests`,
   `StatusFieldTests` (Constraint gegen zwei montierte Teile je Slot, Zeiträume folgen dem
   Status).
+- `app_maintenance/test_brakes.py`: Regenaufschlag am Tretlager (nur hinten, nur bei Nässe,
+  Wechsel rechnet neu), Bremse je Seite setzen (vorne nie am Tretlager),
+  Ableitung aus den Teilen, Katalog und Kudo bieten nur passende Bremsteile an.
+- `app_maintenance/test_calibration.py`: Messwerte → Zustand, Restlebensdauer nach der Prüfung,
+  eigene Lebensdauer; Kalibrierung an **simulierten** Teilen mit bekanntem Regengewicht, wessen
+  Daten zählen (Einwilligung, kein Strava), Sperren, Vorschau = Ergebnis, Freigabe/Rücknahme.
 - `app_maintenance/test_merge_area_twins.py`: `MergeUngroupedAreaTwinsTests` — Migration
   `0027` legt ungruppierte Alt-Plätze in den Platz ihres Bereichs zusammen; Kopplungen
   überleben, sind beide Plätze belegt, bleibt alles stehen.
@@ -1141,7 +1265,8 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   zuerst; **Kernfall** Laufradwechsel: der Reifen auf dem Laufrad bekommt neue Zeiträume,
   im Verlauf steht trotzdem nur ein „eingebaut" und das Auf-/Abziehen des Satzes; am
   selben Tag der Satz vor seinen Teilen; Ausmustern ist nicht zusätzlich „abgezogen";
-  Bereiche erzeugen kein Aufziehen; Query-Zahl wächst nicht mit den Einträgen; fremdes
+  Bereiche erzeugen kein Aufziehen; ein Tausch ist ein Eintrag mit den km des alten Teils
+  (Vor-km zählen mit, zwei Tausche am selben Tag bleiben zwei); Query-Zahl wächst nicht mit den Einträgen; fremdes
   Rad 404, Auth. Achtung beim Aufbau: eine **aktive** Baugruppe legt sich beim Speichern
   selbst einen offenen Zeitraum an — wer Zeiträume vorgeben will, legt sie geparkt an.
 - `app_maintenance/test_year_stats.py`: `BikeYearStatsTests` — nur Fahrten des Jahres,
@@ -1210,6 +1335,8 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   Webhook vor Upload-Ende verknüpft statt zu importieren, Kopie wird entfernt,
   Webhook-`delete`/-Widerruf, und **der Kernfall Trennen: Ampel, km, Wetter-km und
   Intervall-km sind vorher und nachher identisch**.
+  `app_dashboard/test_ride_figures.py`: die drei Kennzahlen je Quelle, Stravas geschätzte Watt
+  bleiben leer, Nachfüllen ändert Name und Rad nicht, Bearbeiten samt Übertragung an Strava.
 - `app_auth/tests.py`: `CurrentUserSettingsTests` (GET/PATCH `me/`, `needs_email`,
   Nachholen der Willkommens-Mail beim ersten Setzen einer Adresse — und nur dann),
   `StravaAuthCallbackWelcomeEmailTests` (Willkommens-Mail-Trigger nur bei
@@ -1226,8 +1353,7 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   eine Strava-Fahrt in ihren Zeiträumen liegt; Migration `0033` löscht nur Betroffenes.
   `app_dashboard/test_strava_deleted.py`: auf Strava Gelöschtes wird entfernt bzw.
   entknüpft, der Backfill löscht nur bei 404 auf Streams **und** Aktivität.
-  Keine eigenen Tests für `app_strava_webhook` (der `delete`-Pfad läuft über
-  `forget_strava_activity()`, `create` über `test_strava_roundtrip.py`).
+  Den Webhook samt Rückfrage bei Strava deckt `test_strava_roundtrip.py` ab.
 - `app_billing/tests.py`: ohne `BILLING_ENFORCED` hat jeder Pro; gültig/abgelaufen/gekündigt/
   pausiert; Pro-Endpoints → 403 `pro_required`, freie bleiben frei, erst der zweite
   Laufradsatz ist Pro; Webhook nur mit gültiger, frischer Signatur, Kündigung zum

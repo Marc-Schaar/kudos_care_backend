@@ -161,7 +161,7 @@ class BikeYearStatsTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["ride_count"], 1)
-        self.assertEqual(response.data["weather_wear"][0]["extra_km"], 20)
+        self.assertEqual(response.data["weather_wear"][0]["extra_km"], 40)
 
     def test_endpoint_defaults_to_this_year(self):
         url = reverse("bike-year-stats", args=[self.bike.pk])

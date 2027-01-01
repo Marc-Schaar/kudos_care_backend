@@ -343,3 +343,58 @@ class EditAndDeleteRideTests(RideImportTestCase):
             ).status_code,
             status.HTTP_404_NOT_FOUND,
         )
+
+
+def _indoor_tcx(start: datetime) -> bytes:
+    """Rolle: Leistung und Strecke, keine Position."""
+    points = "".join(
+        f"<Trackpoint><Time>{(start + timedelta(seconds=i)).isoformat()}</Time>"
+        f"<DistanceMeters>{i * 10.0}</DistanceMeters>"
+        f"<Extensions><Watts>{200 + i}</Watts></Extensions></Trackpoint>"
+        for i in range(4)
+    )
+    return (
+        '<?xml version="1.0"?><TrainingCenterDatabase><Activities><Activity>'
+        f'<Lap StartTime="{start.isoformat()}"><DistanceMeters>30</DistanceMeters>'
+        f"<Track>{points}</Track></Lap></Activity></Activities>"
+        "</TrainingCenterDatabase>"
+    ).encode()
+
+
+class IndoorRideTests(RideImportTestCase):
+    def test_keeps_distance_and_power_without_gps(self):
+        res = self.upload(
+            _indoor_tcx(WINTER), "rolle.tcx", bike=self.bike.pk, indoor="wheel_on"
+        )
+
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
+        ride = Ride.objects.get(pk=res.data["id"])
+        self.assertEqual((ride.indoor, ride.distance), ("wheel_on", 30))
+        self.assertEqual(ride.streams.latlngs, [])
+        self.assertEqual(ride.streams.watts, [200, 201, 202, 203])
+        self.assertEqual(ride.streams.time_series, [0, 1, 2, 3])
+        self.recompute.assert_called_once_with(self.bike.pk)
+        for path in ("", "aero/"):
+            detail = self.client.get(f"/api/activities/{ride.pk}/{path}")
+            self.assertEqual(detail.status_code, 200, path)
+        history = self.client.get("/api/activities/aero-history/")
+        self.assertEqual(history.status_code, 200)
+
+    def test_position_and_outside_weather_do_not_count(self):
+        self.profile.weather_consent_at = SUMMER
+        self.profile.save()
+        with patch(
+            "app_dashboard.api.services.WeatherService.get_historical_weather"
+        ) as weather:
+            res = self.upload(make_gpx(SUMMER), indoor="direct")
+
+        weather.assert_not_called()
+        ride = Ride.objects.get(pk=res.data["id"])
+        self.assertIsNone(ride.start_latlng)
+        self.assertIsNone(ride.track)
+        self.assertFalse(RideStream.objects.filter(ride=ride).exists())
+
+    def test_rides_are_outdoor_by_default(self):
+        res = self.upload(make_gpx(SUMMER))
+        self.assertEqual(Ride.objects.get(pk=res.data["id"]).indoor, "")
+        self.assertEqual(self.upload(make_gpx(WINTER), indoor="ja").status_code, 400)

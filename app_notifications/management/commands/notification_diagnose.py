@@ -16,7 +16,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 
 from app_auth.models import Profile
-from app_dashboard.api.services import predict_next_ride_date, predict_next_ride_km
+from app_dashboard.api.services import ride_rhythm
 from app_maintenance.api.serializers import compute_wear
 from app_maintenance.api.services import (
     _intervals_on_bike,
@@ -95,15 +95,15 @@ class Command(BaseCommand):
 
     def _bike(self, out, bike):
         ledger = RideLedger.for_bike(bike.pk)
-        predicted = predict_next_ride_date(bike)
+        rhythm = ride_rhythm(bike)
         out(f"   -- Rad {bike.pk} „{bike.name}“")
-        if predicted is None:
+        if rhythm is None:
             out("      Vorhersage: keine (zu wenig Fahrten mit diesem Rad).")
         else:
-            km = predict_next_ride_km(bike)
+            predicted, km = rhythm.next_ride, rhythm.median_km
             note = (
-                " — für dieses Datum schon verschickt"
-                if bike.predicted_unsafe_notified_for_date == predicted
+                " — für diese Vorhersage schon verschickt"
+                if bike.predicted_unsafe_notified_for_date == rhythm.next_ride_raw
                 else ""
             )
             out(

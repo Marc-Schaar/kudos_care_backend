@@ -1,6 +1,7 @@
+import copy
 import logging
 from collections.abc import Iterable
-from datetime import date
+from datetime import date, datetime
 
 from django.db.models import Max, Q
 from django.utils import timezone
@@ -10,17 +11,20 @@ from app_dashboard.api.ride_rain import ride_precipitation
 from app_dashboard.api.road_wetness import rain_tier, ride_wetness
 from app_maintenance.models import (
     Bike,
+    BrakeType,
     Component,
     ComponentCategory,
     ComponentCheck,
     ComponentSlot,
+    ComponentStatus,
     MaintenanceInterval,
+    MountPosition,
     WeatherSensitivityCoefficient,
 )
 
 from ..models import WarnLevel
 from .serializers import compute_wear
-from .usage import RideLedger, component_windows
+from .usage import RideLedger, component_windows, counts_indoor
 
 logger = logging.getLogger("my_app_debug")
 
@@ -42,6 +46,11 @@ WIND_FACTOR_CAP = 1.0
 # Eine Kette im nassen Winterbetrieb hält etwa ein Drittel so lange wie im Trockenen;
 # mit 2.0 war die Regenfahrt nach oben abgeschnitten, bevor sie diesen Wert erreichte.
 MAX_MULTIPLIER = 3.0
+# Eine Felgenbremse am Tretlager sitzt tief hinter der Kurbel, wo Spritzwasser und Dreck
+# vom Reifen ankommen; ihre Teile bekommen deshalb mehr Regengewicht als eine Bremse an der
+# Sitzstrebe. Richtwert, keine Messung: Fahrer berichten von mehr Schmutz, Zahlen zum
+# Verschleiß gibt es dazu nicht.
+BOTTOM_BRACKET_BRAKE_RAIN_EXTRA = 0.2
 
 
 def _clamp(value: float, lo: float, hi: float) -> float:
@@ -58,6 +67,60 @@ DRIVER_LABELS = {
     "cold": "Kälte",
     "wind": "Wind",
 }
+
+
+def _more_rain(coeff: WeatherSensitivityCoefficient) -> WeatherSensitivityCoefficient:
+    """Kopie mit dem Aufschlag der Tretlager-Bremse, nie gespeichert."""
+    exposed = copy.copy(coeff)
+    exposed.rain_sensitivity += BOTTOM_BRACKET_BRAKE_RAIN_EXTRA
+    return exposed
+
+
+def coefficient_for(
+    component: Component, coeff: WeatherSensitivityCoefficient
+) -> WeatherSensitivityCoefficient:
+    """
+    Das Gewicht der Kategorie, angepasst an den Platz des Teils. Einziger Fall: die
+    Hinterradbremse am Tretlager (`BOTTOM_BRACKET_BRAKE_RAIN_EXTRA`). Gelesen wird
+    `rear_brake` direkt, weil `Bike.brakes` diese Bremse nie aus den Teilen errät.
+    """
+    slot = component.slot
+    if (
+        slot.template.category == ComponentCategory.BRAKES
+        and slot.template.position == MountPosition.REAR
+        and slot.bike.rear_brake == BrakeType.RIM_BB
+    ):
+        return _more_rain(coeff)
+    return coeff
+
+
+def bike_coefficients(
+    bike: Bike, categories: Iterable[str]
+) -> list[WeatherSensitivityCoefficient]:
+    """
+    Gewichte je Kategorie fürs ganze Rad (Jahresbilanz, Fahrtag-Wetter). Eine Zahl je
+    Kategorie heißt: das am stärksten betroffene Teil zählt, wie in `ride_wear_breakdown`.
+    """
+    coefficients = list(
+        WeatherSensitivityCoefficient.objects.filter(category__in=set(categories))
+    )
+    if bike.rear_brake != BrakeType.RIM_BB:
+        return coefficients
+    has_rear_brake_part = (
+        ComponentSlot.objects.on_bike(bike)
+        .filter(
+            template__category=ComponentCategory.BRAKES,
+            template__position=MountPosition.REAR,
+            components__status=ComponentStatus.MOUNTED,
+        )
+        .exists()
+    )
+    if not has_rear_brake_part:
+        return coefficients
+    return [
+        _more_rain(coeff) if coeff.category == ComponentCategory.BRAKES else coeff
+        for coeff in coefficients
+    ]
 
 
 class WeatherWearCalculator:
@@ -197,42 +260,61 @@ class WeatherWearService:
     @staticmethod
     def calculate_weather_wear_km(component: Component) -> tuple[float, int]:
         """Reine Berechnung (liest DB, schreibt nicht). Gibt (weather_wear_km, ride_count) zurück."""
-        from app_dashboard.models import Ride
+        rides = WeatherWearService.weighted_rides(component)
+        return round(sum(km for _, km in rides), 1), len(rides)
 
-        coeff = WeatherSensitivityCoefficient.objects.filter(
-            category=component.slot.template.category
-        ).first()
+    @staticmethod
+    def rides_of(component: Component):
+        """Die Fahrten in den Nutzungszeiträumen des Teils."""
+        from app_dashboard.models import IndoorMount, Ride
+
+        # Ein Q-Zweig je Nutzungszeitraum — nur Fahrten, bei denen das Teil auch
+        # wirklich am Rad war. Halboffen, damit beim Tausch A → B jede Fahrt genau
+        # einem Teil gehört.
+        window_filter = Q()
+        for start, end in component_windows(component):
+            branch = Q(start_date__gte=start)
+            if end is not None:
+                branch &= Q(start_date__lt=end)
+            window_filter |= branch
+        if not window_filter:
+            return Ride.objects.none()
+
+        rides = Ride.objects.filter(
+            window_filter,
+            bike_id=component.slot.bike_id,
+            distance__isnull=False,
+        ).only("distance", "weather_data", "start_date", "elapsed_time", "indoor")
+        # Dieselbe Regel wie im RideLedger: auf der Rolle zählt nicht jedes Teil.
+        wears = component.slot.template.wears_indoor
+        skipped = [m for m in IndoorMount.values if not counts_indoor(wears, m)]
+        return rides.exclude(indoor__in=skipped) if skipped else rides
+
+    @staticmethod
+    def weighted_rides(
+        component: Component, coeff: WeatherSensitivityCoefficient | None = None
+    ) -> list[tuple[datetime, float]]:
+        """
+        (Start, Wetter-km) jeder Fahrt in den Nutzungszeiträumen des Teils. `coeff`
+        rechnet mit einem anderen Gewicht als dem gespeicherten (Vorschau).
+        """
+        coeff = (
+            coeff
+            or WeatherSensitivityCoefficient.objects.filter(
+                category=component.slot.template.category
+            ).first()
+        )
         if coeff is None:
             logger.warning(
                 "Keine WeatherSensitivityCoefficient fuer Kategorie %s (Komponente %s).",
                 component.slot.template.category,
                 component.pk,
             )
-            return 0.0, 0
+            return []
+        coeff = coefficient_for(component, coeff)
 
-        windows = component_windows(component)
-        if not windows:
-            return 0.0, 0
-
-        # Ein Q-Zweig je Nutzungszeitraum — nur Fahrten, bei denen das Teil auch
-        # wirklich am Rad war. Halboffen, damit beim Tausch A → B jede Fahrt genau
-        # einem Teil gehört.
-        window_filter = Q()
-        for start, end in windows:
-            branch = Q(start_date__gte=start)
-            if end is not None:
-                branch &= Q(start_date__lt=end)
-            window_filter |= branch
-
-        rides = Ride.objects.filter(
-            window_filter,
-            bike_id=component.slot.bike_id,
-            distance__isnull=False,
-        ).only("distance", "weather_data", "start_date", "elapsed_time")
-
-        total_km = 0.0
-        ride_count = 0
-        for ride in rides:
+        weighted: list[tuple[datetime, float]] = []
+        for ride in WeatherWearService.rides_of(component):
             distance_km = ride.distance / 1000
             multiplier = (
                 WeatherWearCalculator.ride_multiplier(
@@ -241,19 +323,55 @@ class WeatherWearService:
                 if ride.weather_data
                 else 1.0
             )
-            total_km += distance_km * multiplier
-            ride_count += 1
+            weighted.append((ride.start_date, distance_km * multiplier))
+        return weighted
 
-        return round(total_km, 1), ride_count
+    @staticmethod
+    def _refresh_check_baselines(
+        component: Component,
+        rides: list[tuple[datetime, float]],
+        total: float,
+        save: bool = True,
+    ) -> None:
+        """
+        Rechnet die Wetter-Baseline der Prüfungen aus den Fahrten nach. Als reiner
+        Schnappschuss zählte sie alles, was sich danach an der Zeit *vor* der Prüfung
+        änderte (Vor-km, Einbaudatum, nachimportierte Fahrt), als Verschleiß seither —
+        die km-Achse schneidet dagegen nach Zeit, und ein freigegebenes Teil wurde rot.
+        """
+        for check in component.checks.all():
+            if check.carried_km and check.carried_weather_km is None:
+                continue  # Altbestand nach „Strava trennen", siehe Model
+            since = check.baseline_moment()
+            ridden = sum(km for start, km in rides if start >= since)
+            baseline = round(total - ridden - (check.carried_weather_km or 0.0), 1)
+            if check.checked_at_weather_wear_km != baseline:
+                check.checked_at_weather_wear_km = baseline
+                if save:
+                    check.save(update_fields=["checked_at_weather_wear_km"])
+
+    @staticmethod
+    def project(component: Component, coeff: WeatherSensitivityCoefficient) -> None:
+        """
+        Setzt die Wetter-km, wie sie mit `coeff` wären, nur am Objekt im Speicher.
+        Braucht `prefetch_related("checks")`, sonst sieht `compute_wear` die alten
+        Baselines.
+        """
+        rides = WeatherWearService.weighted_rides(component, coeff)
+        total = round(sum(km for _, km in rides), 1) + (
+            component.prior_weather_km or 0.0
+        )
+        WeatherWearService._refresh_check_baselines(component, rides, total, save=False)
+        component.weather_wear_km = total
 
     @staticmethod
     def recompute_component(component: Component) -> Component:
-        weather_wear_km, ride_count = WeatherWearService.calculate_weather_wear_km(
-            component
-        )
+        rides = WeatherWearService.weighted_rides(component)
+        weather_wear_km, ride_count = round(sum(km for _, km in rides), 1), len(rides)
         # + prior_weather_km: was das Teil schon hatte, bevor es hier erfasst wurde —
         # analog zu prior_km in compute_wear().
         total = weather_wear_km + (component.prior_weather_km or 0.0)
+        WeatherWearService._refresh_check_baselines(component, rides, total)
         if (
             component.weather_wear_computed_at is not None
             and component.weather_wear_km == total
@@ -285,7 +403,7 @@ class WeatherWearService:
         components = (
             Component.objects.filter(slot__bike=bike, periods__isnull=False)
             .distinct()
-            .select_related("slot__template", "slot__assembly")
+            .select_related("slot__template", "slot__assembly", "slot__bike")
             .prefetch_related("periods")
         )
         count = 0
@@ -312,6 +430,9 @@ def ride_wear_breakdown(ride) -> dict:
     alle Bremsen-Teile teilen sich denselben Prozentsatz, nur der Anteil an der jeweils
     empfohlenen Lebensdauer unterscheidet sich je Komponente.
 
+    Ausnahme ist die Bremse am Tretlager (`coefficient_for`): dann steht an der Kategorie
+    der Wert des am stärksten betroffenen Teils, jedes Teil behält seinen eigenen.
+
     Berücksichtigt werden Komponenten, die **zum Zeitpunkt der Fahrt** am Rad waren —
     nicht die heute montierten: maßgeblich sind ihre Nutzungszeiträume. Nie montierte
     Ersatzteile und eine damals geparkte Baugruppe bleiben also draußen, ein seither
@@ -332,7 +453,7 @@ def ride_wear_breakdown(ride) -> dict:
             periods__started_at__lte=ride.start_date,
         )
         .distinct()
-        .select_related("slot__template", "slot__assembly")
+        .select_related("slot__template", "slot__assembly", "slot__bike")
     )
 
     coefficients = {
@@ -345,8 +466,9 @@ def ride_wear_breakdown(ride) -> dict:
     for component in components:
         template = component.slot.template
         coeff = coefficients.get(template.category)
-        if coeff is None:
+        if coeff is None or not counts_indoor(template.wears_indoor, ride.indoor):
             continue
+        coeff = coefficient_for(component, coeff)
 
         detail = WeatherWearCalculator.ride_multiplier_detail(
             ride.weather_data, coeff, ride.start_date, ride.elapsed_time
@@ -361,17 +483,20 @@ def ride_wear_breakdown(ride) -> dict:
             {
                 "category": template.category,
                 "category_display": template.get_category_display(),
-                "multiplier": round(multiplier, 3),
-                "extra_pct": round((multiplier - 1) * 100),
-                # Je Kategorie, nicht je Teil aufsummiert: der Aufschlag hängt am
-                # Multiplikator der Kategorie, und den zahlt jedes ihrer Teile gleich.
-                # Summiert stünde bei zwei Bremsteilen der doppelte Aufschlag da.
-                "extra_km": round(extra_km, 2),
-                "dominant_driver": detail["dominant_driver"],
-                "dominant_driver_display": DRIVER_LABELS.get(detail["dominant_driver"]),
+                "multiplier": 0.0,
                 "components": [],
             },
         )
+        if round(multiplier, 3) > entry["multiplier"]:
+            entry |= {
+                "multiplier": round(multiplier, 3),
+                "extra_pct": round((multiplier - 1) * 100),
+                # Je Kategorie, nicht je Teil aufsummiert: summiert stünde bei zwei
+                # Bremsteilen der doppelte Aufschlag da.
+                "extra_km": round(extra_km, 2),
+                "dominant_driver": detail["dominant_driver"],
+                "dominant_driver_display": DRIVER_LABELS.get(detail["dominant_driver"]),
+            }
         entry["components"].append(
             {
                 "id": component.pk,
@@ -475,20 +600,31 @@ def attach_segment_wear(breakdown: dict, segments: list[dict]) -> dict:
     return breakdown
 
 
+def _minutes(seconds: int | None) -> int | None:
+    return round(seconds / 60) if seconds else None
+
+
+def _rounded(value: float | None) -> int | None:
+    return round(value) if value is not None else None
+
+
 def build_ride_wear_impact_prompt(ride, breakdown: dict) -> tuple[str, str]:
     """
-    Baut (system_prompt, user_prompt) für die KI-Erklärung, was eine einzelne Fahrt die
-    Komponenten gekostet hat. Wie bei den anderen Prompt-Buildern rechnet die KI nichts
+    Baut (system_prompt, user_prompt) für den einen KI-Text einer Fahrt: wie sie war und
+    was sie die Komponenten gekostet hat. Wie bei den anderen Prompt-Buildern rechnet die KI nichts
     selbst — sie erzählt die bereits von `ride_wear_breakdown()` berechneten Zahlen.
     """
     system_prompt = (
         "Du bist ein Assistent für eine Fahrrad-Wartungs-App. Du bekommst bereits fertig "
-        "berechnete Zahlen dazu, wie stark eine EINZELNE Fahrt die Komponenten eines "
-        "Fahrrads abgenutzt hat — inklusive des wetterbedingten Aufschlags gegenüber der "
-        "reinen Distanz. Erkläre dem Nutzer in 2-3 kurzen, allgemeinverständlichen Sätzen "
-        "auf Deutsch, was ihn diese Fahrt gekostet hat, und nenne dabei konkret die "
-        "Bedingung, die den Aufschlag verursacht hat (z.B. 'Regen' statt 'widrige "
-        "Bedingungen'). Nutze ausschließlich die gegebenen Zahlen — führe KEINE eigenen "
+        "berechnete Zahlen zu einer EINZELNEN Fahrt: wie sie war und wie stark sie die "
+        "Komponenten des Fahrrads abgenutzt hat — inklusive des wetterbedingten "
+        "Aufschlags gegenüber der reinen Distanz. Schreibe 3-4 kurze, "
+        "allgemeinverständliche Sätze auf Deutsch. Zuerst ein bis zwei Sätze Rückblick, "
+        "was die Fahrt besonders gemacht hat (Bedingungen, Gegenwind, Länge). Dann, was "
+        "sie die Teile gekostet hat, und nenne dabei konkret die Bedingung, die den "
+        "Aufschlag verursacht hat (z.B. 'Regen' statt 'widrige Bedingungen'). Die "
+        "Kennzahlen stehen schon über dem Text, zähle sie nicht der Reihe nach auf. Lass "
+        "weg, was nicht angegeben ist. Nutze ausschließlich die gegebenen Zahlen — führe KEINE eigenen "
         "Berechnungen durch und erfinde KEINE zusätzlichen Werte. Gab es keinen "
         "nennenswerten Aufschlag, sage das ruhig deutlich. Antworte nur mit dem Text, "
         "ohne Einleitung, ohne Anführungszeichen."
@@ -498,11 +634,27 @@ def build_ride_wear_impact_prompt(ride, breakdown: dict) -> tuple[str, str]:
     lines = [
         f"Fahrt: {ride.name}",
         f"Distanz: {breakdown.get('distance_km')} km",
-        f"Durchschnittlicher Niederschlag: {conditions.get('precipitation')} mm/h",
-        f"Durchschnittstemperatur: {conditions.get('temperature')} °C",
-        f"Durchschnittliche Windgeschwindigkeit: {conditions.get('wind_speed')} km/h",
-        "Betroffene Komponenten-Kategorien:",
     ]
+    facts = (
+        ("Dauer mit Pausen", _minutes(ride.elapsed_time), "Minuten"),
+        ("Fahrzeit", _minutes(ride.moving_time), "Minuten"),
+        ("Höhenmeter", None if ride.indoor else _rounded(ride.ascent_m), "m"),
+        ("Durchschnittliche Leistung", _rounded(ride.avg_watts), "Watt"),
+        ("Durchschnittlicher Niederschlag", conditions.get("precipitation"), "mm/h"),
+        ("Durchschnittstemperatur", conditions.get("temperature"), "°C"),
+        ("Durchschnittliche Windgeschwindigkeit", conditions.get("wind_speed"), "km/h"),
+        (
+            "Durchschnittlicher Gegenwind (negativ = Rückenwind)",
+            (ride.weather_data or {}).get("avg_headwind"),
+            "km/h",
+        ),
+    )
+    lines += [
+        f"{label}: {value} {unit}" for label, value, unit in facts if value is not None
+    ]
+    if ride.indoor:
+        lines.append("Auf der Rolle gefahren, also ohne Wetter.")
+    lines.append("Betroffene Komponenten-Kategorien:")
     for category in breakdown.get("categories", []):
         driver = category.get("dominant_driver_display") or "keine besondere Bedingung"
         lines.append(
@@ -697,13 +849,8 @@ def interval_due(
     `as_of` verschiebt die Tage-, `extra_km` die km-Achse. Die Zeile baut
     `app_notifications.presentation.interval_line()` daraus.
     """
-    as_of = as_of or date.today()
     km = interval.km_since_done(ledger) + extra_km if interval.interval_km else None
-    days = (
-        (as_of - interval.last_done_at).days
-        if interval.interval_days and interval.last_done_at
-        else None
-    )
+    days = interval.days_since_done(as_of) if interval.interval_days else None
     return {
         "status": interval.status(ledger, as_of=as_of, extra_km=extra_km),
         "km": km,
@@ -716,7 +863,7 @@ def _intervals_on_bike(bike: Bike) -> list[MaintenanceInterval]:
     return [
         interval
         for interval in MaintenanceInterval.objects.filter(bike=bike).select_related(
-            "assembly"
+            "assembly__group", "template"
         )
         if interval.is_on_bike
     ]
@@ -772,7 +919,7 @@ def get_new_component_warnings(
 def get_predicted_unsafe_bikes(profile: Profile) -> list[dict]:
     """
     Ermittelt Bikes des Profils mit Teilen oder Pflege-Intervallen, die HEUTE noch nicht
-    kritisch sind, aber laut Fahrt-Vorhersage (predict_next_ride_date/predict_next_ride_km)
+    kritisch sind, aber laut Fahrt-Vorhersage (ride_rhythm)
     mit der naechsten voraussichtlichen Fahrt kritisch werden: Tage-Achse auf das
     vorhergesagte Datum projiziert, km- und Wetter-Achse um die geschaetzte Strecke dieser
     Fahrt erhoeht (siehe compute_wear(..., as_of=..., extra_km=...)).
@@ -783,19 +930,21 @@ def get_predicted_unsafe_bikes(profile: Profile) -> list[dict]:
     die Vorhersage für dieses Rad dauerhaft ab.
     """
     from app_dashboard.api.services import (  # inline: Cross-App, siehe Architektur-Notiz
-        predict_next_ride_date,
-        predict_next_ride_km,
+        ride_rhythm,
     )
 
     results = []
     bikes = Bike.objects.filter(athlete=profile, retired=False)
     for bike in bikes:
-        predicted_date = predict_next_ride_date(bike)
-        if predicted_date is None:
+        rhythm = ride_rhythm(bike)
+        if rhythm is None:
             continue
-        if bike.predicted_unsafe_notified_for_date == predicted_date:
+        # Dedupe über die ungeklemmte Schätzung: in einer Fahrpause ist `next_ride` jeden
+        # Tag „heute", und die Mail käme täglich. `next_ride_raw` ändert erst eine neue Fahrt.
+        if bike.predicted_unsafe_notified_for_date == rhythm.next_ride_raw:
             continue
-        predicted_km = predict_next_ride_km(bike) or 0.0
+        predicted_date = rhythm.next_ride
+        predicted_km = rhythm.median_km or 0.0
 
         slots = (
             ComponentSlot.objects.on_bike(bike)
@@ -836,6 +985,7 @@ def get_predicted_unsafe_bikes(profile: Profile) -> list[dict]:
             {
                 "bike": bike,
                 "predicted_date": predicted_date,
+                "dedupe_date": rhythm.next_ride_raw,
                 "predicted_km": predicted_km,
                 "components": projected_components,
                 "weather": ride_day_weather(bike, predicted_date)["report"],
@@ -869,18 +1019,16 @@ _DRIVER_PHRASES = {
 }
 
 
-def weather_wear_note(weather_hourly: dict, categories: Iterable[str]) -> dict:
+def weather_wear_note(
+    weather_hourly: dict, coefficients: Iterable[WeatherSensitivityCoefficient]
+) -> dict:
     """
     Was das vorhergesagte Wetter fürs Rad bedeutet: dieselbe Formel wie für vergangene
     Fahrten (`WeatherWearCalculator`), angewendet auf die Stundenwerte des Fahrfensters.
-    Genannt wird die am stärksten betroffene Kategorie unter den montierten Teilen.
+    Genannt wird die am stärksten betroffene Kategorie unter den montierten Teilen, die
+    Gewichte dazu kommen aus `bike_coefficients()`.
     """
-    coeffs = {
-        c.category: c
-        for c in WeatherSensitivityCoefficient.objects.filter(
-            category__in=set(categories)
-        )
-    }
+    coeffs = {c.category: c for c in coefficients}
     best: tuple[float, str, str | None] | None = None
     for category, coeff in coeffs.items():
         detail = WeatherWearCalculator.ride_multiplier_detail(weather_hourly, coeff)
@@ -951,7 +1099,9 @@ def ride_day_weather(bike: Bike, day: date) -> dict:
         .distinct()
     )
     report = {k: v for k, v in forecast.items() if k != "hourly"}
-    report["wear"] = weather_wear_note(forecast["hourly"], categories)
+    report["wear"] = weather_wear_note(
+        forecast["hourly"], bike_coefficients(bike, categories)
+    )
     return {"status": "ok", "report": report}
 
 
@@ -1013,7 +1163,9 @@ def next_ride_forecast(bike: Bike) -> dict:
             }
         )
 
-    intervals = MaintenanceInterval.objects.filter(bike=bike).select_related("assembly")
+    intervals = MaintenanceInterval.objects.filter(bike=bike).select_related(
+        "assembly__group", "template"
+    )
     for interval in intervals:
         if not interval.is_on_bike:
             continue

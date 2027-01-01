@@ -17,8 +17,9 @@ from django.core.cache import cache
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from app_auth.api.utils import StravaNotConnected, strava_request
@@ -31,10 +32,11 @@ from app_auth.profiles import (
 )
 
 from .crypto import InvalidToken
-from .models import RadcomputerSettings, SavedPlace
+from .models import RadcomputerSettings, SavedPlace, SavedWorkout
 from .serializers import (
     RadcomputerSettingsSerializer,
     SavedPlaceSerializer,
+    SavedWorkoutSerializer,
 )
 
 logger = logging.getLogger("my_app_debug")
@@ -225,6 +227,54 @@ class SavedPlaceDetailView(RadcomputerView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+# --- Gespeicherte Trainings ---------------------------------------------------------------
+
+MAX_WORKOUTS = 50
+
+
+class SavedWorkoutListView(RadcomputerView):
+    """
+    GET  /api/radcomputer/workouts/  — alle Trainings samt Inhalt, zuletzt benutzte zuerst
+                                       (der Client hält sie für die Fahrt ohne Netz vor).
+    POST /api/radcomputer/workouts/  — {name, file_name, content}; dieselbe Datei wird
+                                       ersetzt und rückt nach oben. 201 bzw. 200.
+    """
+
+    def get(self, request):
+        workouts = SavedWorkout.objects.filter(profile=self.get_athlete())
+        return Response(SavedWorkoutSerializer(workouts, many=True).data)
+
+    def post(self, request):
+        profile = self.get_athlete()
+        serializer = SavedWorkoutSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        mine = SavedWorkout.objects.filter(profile=profile)
+        known = mine.filter(file_name=data["file_name"]).exists()
+        if not known and mine.count() >= MAX_WORKOUTS:
+            return _error(f"Höchstens {MAX_WORKOUTS} Trainings speicherbar.", 400)
+        workout, created = SavedWorkout.objects.update_or_create(
+            profile=profile,
+            file_name=data["file_name"],
+            defaults={"name": data["name"], "content": data["content"]},
+        )
+        return Response(
+            SavedWorkoutSerializer(workout).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class SavedWorkoutDetailView(RadcomputerView):
+    """DELETE /api/radcomputer/workouts/<id>/"""
+
+    def delete(self, request, workout_id: int):
+        get_object_or_404(
+            SavedWorkout, id=workout_id, profile=self.get_athlete()
+        ).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 # --- Aktueller Wind ---------------------------------------------------------------------
 
 OPEN_METEO_FORECAST = "https://api.open-meteo.com/v1/forecast"
@@ -246,6 +296,12 @@ def _coordinate(raw: str | None, limit: float) -> float | None:
     return round(value, WIND_COORD_DIGITS)
 
 
+class GuestWindThrottle(AnonRateThrottle):
+    """Nur für Gäste. Der Radcomputer fragt alle zehn Minuten, eine Familie teilt eine IP."""
+
+    scope = "guest_wind"
+
+
 class WindView(RadcomputerView):
     """
     GET /api/radcomputer/wind/?lat=..&lon=..  — aktueller Wind am Standort.
@@ -258,11 +314,21 @@ class WindView(RadcomputerView):
 
     Live-Koordinaten gehen an einen Dritten, deshalb nur mit Wetter-Einwilligung (403
     `weather_consent_required`). Koordinaten werden nicht geloggt.
+
+    Auch ohne Konto: der Radcomputer läuft ohne Anmeldung. Die Einwilligung steht dann auf
+    dem Gerät und kommt als `consent=1` mit, gespeichert wird hier nichts. Mit Konto gilt
+    allein die Einwilligung im Konto.
     """
 
+    permission_classes = [AllowAny]
+    throttle_classes = [GuestWindThrottle]
+
     def get(self, request):
-        profile = self.get_athlete()
-        if not has_weather_consent(profile):
+        if request.user.is_authenticated:
+            consent = has_weather_consent(self.get_athlete())
+        else:
+            consent = request.query_params.get("consent") == "1"
+        if not consent:
             return _error(
                 "Für Winddaten fehlt die Einwilligung in die Wetterdaten.",
                 status.HTTP_403_FORBIDDEN,

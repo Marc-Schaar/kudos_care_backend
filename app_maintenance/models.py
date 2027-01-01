@@ -9,13 +9,16 @@ from django.db import models
 from app_auth.models import Profile
 
 from .api.usage import (
+    IndoorWear,
     RideLedger,
     assembly_km,
+    default_indoor_wear,
     interval_km_since_done,
     moment_for,
     ride_clock_now,
     start_of_day,
 )
+from .measurement import MeasureKind, consumed_pct
 
 if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
@@ -34,6 +37,30 @@ class BikeType(models.TextChoices):
     CX = "cx", "Cyclocross"
     TRIATHLON = "triathlon", "Triathlon/Zeitfahrrad"
     OTHER = "other", "Sonstiges"
+
+
+class BrakeType(models.TextChoices):
+    """
+    Bremse je Laufrad. Gehört ans einzelne Rad, nicht an den Radtyp: ein Zeitfahrrad gibt
+    es mit Scheibe, mit Felgenbremse an der Sitzstrebe und mit Felgenbremse am Tretlager.
+    Hydraulisch und mechanisch sind getrennt, weil daran hängt, ob Flüssigkeit oder ein
+    Zug fällig wird.
+    """
+
+    DISC = "disc", "Scheibe, hydraulisch"
+    DISC_CABLE = "disc_cable", "Scheibe, mit Zug"
+    RIM = "rim", "Felge"
+    #: Nur hinten: unter den Kettenstreben hinter dem Tretlager (Aero- und Zeitfahrräder).
+    RIM_BB = "rim_bb", "Felge am Tretlager"
+
+
+FRONT_BRAKE_CHOICES = [
+    choice for choice in BrakeType.choices if choice[0] != BrakeType.RIM_BB
+]
+
+#: Was gilt, solange weder der Nutzer noch die eingetragenen Teile etwas sagen.
+DEFAULT_BRAKE = BrakeType.DISC
+DEFAULT_BRAKE_BY_TYPE = {BikeType.OTHER: BrakeType.RIM}
 
 
 class ComponentCategory(models.TextChoices):
@@ -117,7 +144,12 @@ class BikeQuerySet(models.QuerySet):
         `aggregate(Sum)` — in den Listen-Serializern also einmal je Slot und
         je Intervall.
         """
-        return self.annotate(_total_distance_m=models.Sum("rides__distance"))
+        return self.annotate(
+            _total_distance_m=models.Sum("rides__distance"),
+            _indoor_distance_m=models.Sum(
+                "rides__distance", filter=models.Q(rides__indoor__gt="")
+            ),
+        )
 
 
 class Bike(models.Model):
@@ -142,6 +174,13 @@ class Bike(models.Model):
         null=True,
         blank=True,
         validators=[MinValueValidator(3), MaxValueValidator(40)],
+    )
+    # Leer = nicht angegeben, dann gilt `brakes` (aus den Teilen, sonst Vorgabe je Typ).
+    front_brake = models.CharField(
+        max_length=12, choices=FRONT_BRAKE_CHOICES, blank=True, default=""
+    )
+    rear_brake = models.CharField(
+        max_length=12, choices=BrakeType.choices, blank=True, default=""
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -186,6 +225,36 @@ class Bike(models.Model):
         return f"{self.name} ({self.get_bike_type_display()})"
 
     @property
+    def brakes(self) -> dict[str, str]:
+        """
+        Die Bremsen, mit denen Bild und Katalog rechnen: die Angabe des Nutzers, sonst was
+        die montierten Teile hergeben (Felgenbeläge → Felge), sonst die Vorgabe je Typ.
+        Rechnet auf geprefetchten Slots ohne eigene Query.
+        """
+        return {
+            "front": self.front_brake or self._guess_brake(MountPosition.FRONT),
+            "rear": self.rear_brake or self._guess_brake(MountPosition.REAR),
+        }
+
+    def _guess_brake(self, position: str) -> str:
+        slots = self.slots.all()
+        if "slots" not in getattr(self, "_prefetched_objects_cache", {}):
+            slots = slots.select_related("template").prefetch_related("components")
+        possible = None
+        for slot in slots:
+            fits = slot.template.brake_types
+            if not fits or slot.template.position != position:
+                continue
+            if slot.mounted_component is None:
+                continue
+            possible = set(fits) if possible is None else possible & set(fits)
+        # Reihenfolge der Choices: hydraulisch vor Zug, Sitzstrebe vor Tretlager.
+        for brake in BrakeType.values:
+            if possible and brake in possible:
+                return brake
+        return DEFAULT_BRAKE_BY_TYPE.get(BikeType(self.bike_type), DEFAULT_BRAKE).value
+
+    @property
     def total_distance_km(self) -> float | None:
         """
         Gesamtkilometer aus der Ride-Historie.
@@ -205,6 +274,17 @@ class Bike(models.Model):
         if total_m is None:
             return None
         return total_m / 1000  # Strava liefert Meter
+
+    @property
+    def indoor_distance_km(self) -> float:
+        """Der Anteil von `total_distance_km`, der auf der Rolle gefahren wurde."""
+        if hasattr(self, "_indoor_distance_m"):
+            indoor_m = self._indoor_distance_m
+        else:
+            indoor_m = self.rides.exclude(indoor="").aggregate(
+                total=models.Sum("distance")
+            )["total"]
+        return (indoor_m or 0) / 1000
 
 
 class MountPosition(models.TextChoices):
@@ -253,8 +333,7 @@ class ComponentGroup(models.Model):
     Baugruppe im Katalog, die mehrere ComponentTemplates verbindet, die
     physisch typischerweise zusammen gewechselt werden (z.B. "Laufrad vorne"
     umfasst Reifen/Felge/Nabenlager/Speichen/Felgenband vorne). Grundlage für
-    den Baugruppen-Flow (siehe app_maintenance/api/views.py::BikeAssemblyListView
-    und AssemblySwapView). Bewusst generisch gehalten — weitere Gruppen (z.B. "Bremse vorne") lassen
+    den Baugruppen-Flow (siehe app_maintenance/api/views.py::BikeAssemblyListView). Bewusst generisch gehalten — weitere Gruppen (z.B. "Bremse vorne") lassen
     sich rein über den Admin anlegen, ohne Codeänderung.
 
     Dient als Blueprint: pro Bike wird daraus eine `BikeAssembly`-Instanz
@@ -415,6 +494,30 @@ class ComponentTemplate(models.Model):
             "ein zweites Laufrad angelegt wird. Siehe BikeAssembly.linked_components."
         ),
     )
+    brake_types = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            "Liste von BrakeType-Keys, zu denen dieses Bremsteil gehört (Beläge, "
+            "Scheibe, Zug, Flüssigkeit). Ist sie gesetzt, entscheidet die Bremse des "
+            "Rads statt applicable_bike_types. Leer = kein Bremsteil."
+        ),
+    )
+    measure_kind = models.CharField(
+        max_length=12,
+        choices=MeasureKind.choices,
+        default=MeasureKind.ESTIMATE,
+        help_text="Womit man den Zustand bei einer Prüfung angibt (measurement.py).",
+    )
+    wears_indoor = models.CharField(
+        max_length=10,
+        choices=IndoorWear.choices,
+        default=IndoorWear.ALWAYS,
+        help_text=(
+            "Ob Fahrten auf der Rolle für dieses Teil zählen (api/usage.py). Bei eigenen "
+            "Vorlagen ergibt es sich aus Kategorie und Seite."
+        ),
+    )
     notes = models.TextField(blank=True)
 
     objects = ComponentTemplateQuerySet.as_manager()
@@ -431,11 +534,27 @@ class ComponentTemplate(models.Model):
     def __str__(self):
         return f"{self.get_category_display()} — {self.name}"
 
+    def save(self, *args, **kwargs):
+        if self.owner_id is not None:
+            self.wears_indoor = default_indoor_wear(self.category, self.position)
+        super().save(*args, **kwargs)
+
     def applies_to(self, bike_type: str) -> bool:
         """Gibt True zurück wenn diese Vorlage für den Fahrradtyp gilt."""
         if not self.applicable_bike_types:
             return True
         return bike_type in self.applicable_bike_types
+
+    def fits(self, bike_type: str, brakes: dict[str, str]) -> bool:
+        """
+        Passt die Vorlage an dieses Rad? Bei Bremsteilen zählt die Bremse und nicht der
+        Typ: sonst bekäme ein Zeitfahrrad gar keine Beläge und ein Rennrad nie eine
+        Scheibe angeboten. Ohne Seite reicht es, wenn eine der beiden Bremsen passt.
+        """
+        if not self.brake_types:
+            return self.applies_to(bike_type)
+        sides = [brakes[self.position]] if self.position else list(brakes.values())
+        return any(brake in self.brake_types for brake in sides)
 
 
 class AssemblyStatus(models.TextChoices):
@@ -629,6 +748,11 @@ class BikeAssembly(models.Model):
         self.full_clean()
         super().save(*args, **kwargs)
         self.sync_usage_period(usage_at)
+
+    @property
+    def wears_indoor(self) -> str:
+        """Zählen Rollenfahrten für die Laufleistung der Baugruppe? (api/usage.py)"""
+        return default_indoor_wear(self.group.category, self.group.position)
 
     def compute_km(self, ledger: RideLedger | None = None) -> float:
         """Gefahrene km MIT dieser Baugruppe — Summe über ihre Zeiten am Rad."""
@@ -961,6 +1085,11 @@ class Component(models.Model):
         help_text="warn_status_overall zum Zeitpunkt der letzten Warn-E-Mail.",
     )
 
+    # Beim Trennen von Strava gehen die km der gelöschten Fahrten in `prior_km` über.
+    # Sie bleiben aus Strava-Daten abgeleitet, also gilt die KI-Sperre weiter
+    # (app_dashboard/api/strava_policy.py), auch wenn keine Strava-Fahrt mehr da ist.
+    has_strava_history = models.BooleanField(default=False)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1145,17 +1274,28 @@ class ComponentCheck(models.Model):
         null=True,
         blank=True,
         help_text=(
-            "component.weather_wear_km zum Zeitpunkt der Prüfung — Baseline, damit "
-            "der wetterbereinigte Warn-Status nach einer Freigabe ebenfalls zurückgesetzt "
-            "wird (analog zu baseline_at für die km-Achse)."
+            "Wetter-km bis zur Prüfung — Baseline, damit der wetterbereinigte "
+            "Warn-Status nach einer Freigabe ebenfalls zurückgesetzt wird (analog zu "
+            "baseline_at für die km-Achse). Wird mit weather_wear_km neu gerechnet."
         ),
     )
     condition_pct = models.PositiveSmallIntegerField(
         null=True,
         blank=True,
         validators=[MinValueValidator(0), MaxValueValidator(100)],
-        help_text="Geschätzter Restzustand in %, nur falls vom Komponententyp unterstützt",
+        help_text=(
+            "Restzustand in %, nur falls vom Komponententyp unterstützt. Ohne eigenes "
+            "Prüfintervall gilt danach nur noch dieser Rest der Lebensdauer."
+        ),
     )
+    # Leer = frei geschätztes Prozent von vor den Messwerten, zählt nicht für die
+    # Kalibrierung.
+    measure_kind = models.CharField(
+        max_length=12, choices=MeasureKind.choices, blank=True, default=""
+    )
+    measure_value = models.FloatField(null=True, blank=True)
+    # Was die App in dem Moment anzeigte: zeigt, ob Nutzer nur die Zahl der App abtippen.
+    shown_wear_pct = models.FloatField(null=True, blank=True)
     snooze_km = models.FloatField(
         null=True,
         blank=True,
@@ -1171,6 +1311,13 @@ class ComponentCheck(models.Model):
     # trotzdem stehen bleiben. Gehört zu genau dieser Prüfung: eine neue setzt die
     # Baseline neu und zählt ohne Übertrag.
     carried_km = models.FloatField(default=0.0)
+    # Dasselbe für die Wetter-Achse. NULL = vor diesem Feld geprüft; hat die Prüfung
+    # dann schon einen `carried_km`, bleibt ihr Schnappschuss stehen, weil sich der
+    # Wetteranteil der gelöschten Fahrten nicht mehr rekonstruieren lässt.
+    carried_weather_km = models.FloatField(null=True, blank=True)
+    # Für „Prüfung zurücknehmen": stellt den Mail-Dedupe wieder her, sonst käme
+    # dieselbe Warnung ein zweites Mal.
+    previous_notified_status = models.CharField(max_length=20, blank=True, default="")
     note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -1185,6 +1332,30 @@ class ComponentCheck(models.Model):
 
     def baseline_moment(self) -> datetime:
         return self.baseline_at or start_of_day(self.checked_at)
+
+    def limit_after_check(self, limit: float | None) -> float | None:
+        """
+        Was nach dieser Prüfung von der Lebensdauer noch übrig ist. Vorher gab es nach
+        „noch 20 %" wieder die volle Lebensdauer. Wer selbst sagt, wann er wieder prüft,
+        weiß es besser: dann bleibt die normale Grenze auf der anderen Achse.
+        """
+        if (
+            not limit
+            or self.condition_pct is None
+            or self.snooze_km
+            or self.snooze_days
+        ):
+            return limit
+        return max(round(limit * self.condition_pct / 100), 1)
+
+    @property
+    def is_worn_out(self) -> bool:
+        """0 % ohne eigenes Prüfintervall: sofort fällig, nicht erst nach der nächsten Fahrt."""
+        return self.condition_pct == 0 and not (self.snooze_km or self.snooze_days)
+
+    @property
+    def consumed_pct(self) -> float | None:
+        return consumed_pct(self.measure_kind, self.measure_value, self.condition_pct)
 
 
 class MaintenanceIntervalKind(models.TextChoices):
@@ -1278,6 +1449,15 @@ class MaintenanceInterval(models.Model):
         """Intervalle einer geparkten/ausgemusterten Baugruppe betreffen das Rad nicht."""
         return self.assembly_id is None or self.assembly.is_active
 
+    @property
+    def wears_indoor(self) -> str:
+        """Kette ölen zählt auch auf der Rolle, Bremse entlüften nicht (api/usage.py)."""
+        if self.template is not None:
+            return self.template.wears_indoor
+        if self.assembly is not None:
+            return self.assembly.wears_indoor
+        return IndoorWear.ALWAYS
+
     def km_baseline(self) -> datetime | None:
         """Ab wann die km zählen. None = noch nie erledigt, also alle Fahrten."""
         if self.km_baseline_at is not None:
@@ -1293,6 +1473,12 @@ class MaintenanceInterval(models.Model):
     def km_since_done(self, ledger: RideLedger | None = None) -> float:
         return interval_km_since_done(self, ledger or RideLedger.for_bike(self.bike_id))
 
+    def days_since_done(self, as_of: date | None = None) -> int | None:
+        """Tage seit der letzten Erledigung; kurz nach Mitternacht (Server: UTC) nie negativ."""
+        if self.last_done_at is None:
+            return None
+        return max(((as_of or date.today()) - self.last_done_at).days, 0)
+
     def usage_ratio(
         self,
         ledger: RideLedger | None = None,
@@ -1303,12 +1489,12 @@ class MaintenanceInterval(models.Model):
         Verbrauchter Anteil des Intervalls, schlechteste Achse. None = keine Grenze.
         `extra_km` rechnet eine geschätzte nächste Fahrt drauf, wie bei `compute_wear`.
         """
-        as_of = as_of or date.today()
         ratios: list[float] = []
         if self.interval_km:
             ratios.append((self.km_since_done(ledger) + extra_km) / self.interval_km)
-        if self.interval_days and self.last_done_at:
-            ratios.append((as_of - self.last_done_at).days / self.interval_days)
+        days = self.days_since_done(as_of)
+        if self.interval_days and days is not None:
+            ratios.append(days / self.interval_days)
         return max(ratios) if ratios else None
 
     def status(
@@ -1338,6 +1524,7 @@ class MaintenanceLog(models.Model):
     # wiederherstellen kann, auch wenn es davor noch gar keinen Eintrag gab.
     previous_done_at = models.DateField(null=True, blank=True)
     previous_baseline_at = models.DateTimeField(null=True, blank=True)
+    previous_notified_status = models.CharField(max_length=20, blank=True, default="")
     note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -1406,3 +1593,59 @@ class WeatherSensitivityCoefficient(models.Model):
 
     def __str__(self):
         return self.get_category_display()
+
+
+class CalibrationStatus(models.TextChoices):
+    BLOCKED = "blocked", "Nicht genug Belege"
+    DRAFT = "draft", "Vorschlag"
+    APPLIED = "applied", "Freigegeben"
+    ROLLED_BACK = "rolled_back", "Zurückgenommen"
+
+
+class CalibrationRun(models.Model):
+    """
+    Ein Lauf von `calibrate_wear`: was die Prüfungen über das Regengewicht einer Kategorie
+    sagen. Enthält nur Summen, keine Nutzerdaten. Wirksam wird ein Vorschlag erst mit der
+    Freigabe im Admin (api/calibration.py::apply_run).
+    """
+
+    category = models.CharField(max_length=20, choices=ComponentCategory.choices)
+    status = models.CharField(max_length=12, choices=CalibrationStatus.choices)
+    old_rain = models.FloatField(help_text="Gültiges Gewicht beim Lauf.")
+    estimated_rain = models.FloatField(null=True, help_text="Was die Daten sagen.")
+    std_error = models.FloatField(null=True)
+    proposed_rain = models.FloatField(
+        null=True, help_text="Schätzung, auf einen kleinen Schritt begrenzt."
+    )
+    component_count = models.PositiveIntegerField(default=0)
+    profile_count = models.PositiveIntegerField(default=0)
+    check_count = models.PositiveIntegerField(default=0)
+    holdout_gain = models.FloatField(
+        null=True,
+        help_text="Log-Likelihood-Gewinn bei Nutzern, die nicht in die Schätzung eingingen.",
+    )
+    echoed_count = models.PositiveIntegerField(
+        default=0, help_text="Prüfungen, die fast genau die Zahl der App wiederholen."
+    )
+    blockers = models.JSONField(default=list, blank=True)
+    status_changes = models.JSONField(
+        default=dict, blank=True, help_text="Ampeln, die mit dem Vorschlag umspringen."
+    )
+    previous_calibrated_at = models.DateTimeField(null=True, blank=True)
+    previous_sample_count = models.PositiveIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    applied_at = models.DateTimeField(null=True, blank=True)
+    rolled_back_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        verbose_name = "Kalibrierungslauf"
+        verbose_name_plural = "Kalibrierungsläufe"
+
+    if TYPE_CHECKING:
+        id: int
+
+        def get_category_display(self) -> str: ...
+
+    def __str__(self):
+        return f"{self.get_category_display()} {self.created_at:%Y-%m-%d}"

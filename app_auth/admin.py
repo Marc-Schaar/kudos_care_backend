@@ -84,6 +84,7 @@ class ProfileAdmin(admin.ModelAdmin):
                     "weather_consent_at",
                     "route_weather_consent_at",
                     "ai_consent_at",
+                    "calibration_consent_at",
                 ]
             },
         ),

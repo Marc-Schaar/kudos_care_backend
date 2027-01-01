@@ -77,7 +77,7 @@ class AttachSegmentWearTests(TestCase):
         self.assertAlmostEqual(profile[1], 4.0, places=3)
 
     def test_heavier_rain_carries_more_of_the_surcharge(self):
-        profile = self._profile(6.0, [_segment(10, 1.0), _segment(10, 2.0)])
+        profile = self._profile(6.0, [_segment(10, 0.5), _segment(10, 2.0)])
         self.assertGreater(profile[1], profile[0])
 
     def test_without_segment_weather_it_spreads_by_length(self):

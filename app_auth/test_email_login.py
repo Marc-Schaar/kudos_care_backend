@@ -5,22 +5,26 @@ bestehenden Konto (`app_auth/account.py`, `app_auth/strava_oauth.py`).
 
 import re
 import time
+from datetime import timedelta
 from unittest.mock import Mock, patch
 from urllib.parse import unquote
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from app_auth.account import SESSION_EMAIL_LOGIN_AT
-from app_auth.models import Profile, StravaConnection
+from app_auth.models import LoginCode, Profile, StravaConnection
 from app_auth.testing import make_profile
 from app_maintenance.models import Bike
 
 LINK = "/api/auth/email-link/"
 CONFIRM = "/api/auth/email-link/confirm/"
+CODE = "/api/auth/email-code/"
 
 
 def token_from_last_mail() -> str:
@@ -28,6 +32,12 @@ def token_from_last_mail() -> str:
     match = re.search(r"/login/link\?token=([^\"&\s]+)", body)
     assert match, body
     return unquote(match.group(1))
+
+
+def code_from_last_mail() -> str:
+    match = re.search(r">(\d{3} \d{3})<", mail.outbox[-1].alternatives[0][0])
+    assert match, "kein Code in der Mail"
+    return match.group(1)
 
 
 class AccountTestCase(APITestCase):
@@ -94,7 +104,8 @@ class RegisterByLinkTests(AccountTestCase):
         unknown = self.request_link("nicht-da@example.com")
 
         self.assertEqual(known.status_code, unknown.status_code)
-        self.assertEqual(known.data, unknown.data)
+        self.assertEqual(known.data.keys(), unknown.data.keys())
+        self.assertEqual(known.data["status"], unknown.data["status"])
 
 
 class LoginByLinkTests(AccountTestCase):
@@ -168,6 +179,99 @@ class LoginByLinkTests(AccountTestCase):
 
         self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
         self.assertEqual(res.data["code"], "email_unavailable")
+
+
+class LoginByCodeTests(AccountTestCase):
+    """Der Code aus der Mail meldet das Fenster an, das sie angefordert hat."""
+
+    def enter(self, request_id, code):
+        return self.client.post(
+            CODE, {"request": request_id, "code": code}, format="json"
+        )
+
+    @staticmethod
+    def wrong(code: str) -> str:
+        return f"{(int(code.replace(' ', '')) + 1) % 10**6:06d}"
+
+    def test_code_logs_in(self):
+        self.verified_account()
+        request_id = self.request_link("rad@example.com").data["request"]
+
+        res = self.enter(request_id, code_from_last_mail())
+
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
+        self.assertEqual(res.data["purpose"], "login")
+        self.assertEqual(self.client.get("/api/strava/me/").status_code, 200)
+
+    def test_code_creates_the_account_for_a_new_address(self):
+        request_id = self.request_link("neu@example.com").data["request"]
+
+        res = self.enter(request_id, code_from_last_mail())
+
+        self.assertTrue(res.data["new_account"])
+        self.assertTrue(
+            Profile.objects.filter(verified_email="neu@example.com").exists()
+        )
+        self.welcome.assert_called_once()
+
+    def test_code_needs_the_request_it_belongs_to(self):
+        self.verified_account()
+        self.request_link("rad@example.com")
+
+        res = self.enter(str(uuid4()), code_from_last_mail())
+
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(res.data["code"], "code_invalid")
+
+    def test_five_attempts_then_even_the_right_code_fails(self):
+        self.verified_account()
+        request_id = self.request_link("rad@example.com").data["request"]
+        code = code_from_last_mail()
+        for _ in range(5):
+            res = self.enter(request_id, self.wrong(code))
+            self.assertEqual(res.data["code"], "code_invalid")
+
+        self.assertEqual(self.enter(request_id, code).data["code"], "code_invalid")
+
+    def test_link_and_code_use_each_other_up(self):
+        self.verified_account()
+        request_id = self.request_link("rad@example.com").data["request"]
+        code, token = code_from_last_mail(), token_from_last_mail()
+
+        self.assertEqual(self.confirm(token).status_code, status.HTTP_200_OK)
+        self.assertEqual(self.enter(request_id, code).data["code"], "code_invalid")
+
+    def test_code_expires_after_fifteen_minutes(self):
+        self.verified_account()
+        request_id = self.request_link("rad@example.com").data["request"]
+        LoginCode.objects.update(created_at=timezone.now() - timedelta(minutes=16))
+
+        res = self.enter(request_id, code_from_last_mail())
+
+        self.assertEqual(res.data["code"], "code_invalid")
+
+    def test_database_holds_no_code(self):
+        self.verified_account()
+        self.request_link("rad@example.com")
+        code = code_from_last_mail().replace(" ", "")
+
+        entry = LoginCode.objects.get()
+
+        self.assertNotIn(code, entry.code_hash)
+        self.assertEqual(len(entry.code_hash), 64)
+
+    def test_too_many_codes_per_hour_leave_only_the_link(self):
+        self.verified_account()
+        for _ in range(6):
+            cache.clear()  # die Drossel je Adresse greift sonst früher
+            self.request_link("rad@example.com")
+        cache.clear()
+        self.request_link("rad@example.com")
+
+        self.assertNotRegex(mail.outbox[-1].alternatives[0][0], r">\d{3} \d{3}<")
+        self.assertEqual(
+            self.confirm(token_from_last_mail()).status_code, status.HTTP_200_OK
+        )
 
 
 class PasswordTests(AccountTestCase):

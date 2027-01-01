@@ -828,7 +828,8 @@ def _cache_key(ride, inp: AeroInputs) -> str:
 
 def ride_aero(ride, profile, refresh: bool = False) -> dict:
     """Ergebnis für eine Fahrt, aus dem Cache an `Ride.aero_result`, solange die Eingaben gleich sind."""
-    inp = inputs_for_ride(ride, profile)
+    # Auf der Rolle gibt es keinen Luftwiderstand, auch nicht auf virtueller Strecke.
+    inp = None if ride.indoor else inputs_for_ride(ride, profile)
     if inp is None:
         return _status_only("no_stream")
     key = _cache_key(ride, inp)

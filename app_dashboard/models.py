@@ -41,6 +41,17 @@ def ride_file_path(ride: "Ride", filename: str) -> str:
     return f"{ride.athlete_id}/{name}.{ext}"
 
 
+class IndoorMount(models.TextChoices):
+    """
+    Fahrt auf der Rolle, und wie das Rad darin stand. Davon hängt ab, welche Teile
+    dabei verschleißen: im Direktantrieb ist das Hinterrad ausgebaut (samt Kassette),
+    auf einer Reifenrolle läuft der Hinterreifen mit. Leer = draußen gefahren.
+    """
+
+    DIRECT = "direct", "Direktantrieb"
+    WHEEL_ON = "wheel_on", "Reifenrolle"
+
+
 class RideSource(models.TextChoices):
     """
     Woher eine Fahrt stammt. Entscheidet, was beim Trennen von Strava passiert: Stravas
@@ -67,6 +78,11 @@ class Ride(models.Model):
     # (ein erneut gesendeter Upload legt keine zweite Fahrt an) und geht als
     # `external_id` mit zu Strava, damit der Webhook die Fahrt wiedererkennt.
     external_id = models.UUIDField(null=True, blank=True)
+    # Auf der Rolle gefahren (siehe IndoorMount). Solche Fahrten haben keinen Ort und
+    # kein Wetter, auch wenn die Datei Koordinaten enthält: api/ingest.py.
+    indoor = models.CharField(
+        max_length=10, choices=IndoorMount.choices, blank=True, default=""
+    )
     # Startzeit in echter UTC. `start_date` ist Stravas `start_date_local`, also
     # Ortszeit mit `Z` — für den Abgleich mit einer Datei (UTC) taugt das nicht.
     # NULL bei Fahrten von vor diesem Feld; die haben ihre strava_id schon.
@@ -88,6 +104,12 @@ class Ride(models.Model):
     distance = models.FloatField(null=True, blank=True)
     start_date = models.DateTimeField(null=True, blank=True)
     elapsed_time = models.IntegerField(null=True, blank=True)
+    # Kennzahlen aus api/ride_figures.py. NULL = nicht bekannt, nie geschätzt.
+    # Fahrzeit ohne Pausen in Sekunden.
+    moving_time = models.PositiveIntegerField(null=True, blank=True)
+    ascent_m = models.FloatField(null=True, blank=True)
+    # Nur gemessene Leistung; Stravas Schätzung ohne Leistungsmesser bleibt draußen.
+    avg_watts = models.FloatField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     # Zwischengespeicherte KI-generierte Zusammenfassung der Fahrt (siehe

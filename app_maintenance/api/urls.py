@@ -21,6 +21,7 @@ from .views import (
     ComponentCheckView,
     ComponentDetailView,
     ComponentGroupListView,
+    ComponentLifeEstimateView,
     ComponentListView,
     ComponentMountView,
     ComponentMoveView,
@@ -30,6 +31,7 @@ from .views import (
     ComponentSlotListView,
     ComponentTemplateDetailView,
     ComponentTemplateListView,
+    ComponentUndoReplaceView,
     ComponentUnmountView,
     ComponentWeatherExplanationView,
     MaintenanceIntervalDetailView,
@@ -168,6 +170,11 @@ urlpatterns = [
         name="component-restore",
     ),
     path(
+        "maintenance/components/<int:pk>/undo-replace/",
+        ComponentUndoReplaceView.as_view(),
+        name="component-undo-replace",
+    ),
+    path(
         "maintenance/components/<int:pk>/move/",
         ComponentMoveView.as_view(),
         name="component-move",
@@ -176,6 +183,11 @@ urlpatterns = [
         "maintenance/components/<int:pk>/check/",
         ComponentCheckView.as_view(),
         name="component-check",
+    ),
+    path(
+        "maintenance/components/<int:pk>/life-estimate/",
+        ComponentLifeEstimateView.as_view(),
+        name="component-life-estimate",
     ),
     path(
         "maintenance/components/<int:pk>/weather-explanation/",

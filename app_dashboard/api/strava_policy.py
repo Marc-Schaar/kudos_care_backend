@@ -12,6 +12,9 @@ Strava-Daten sind, was über die API kam, also Fahrten mit `source=strava`. Eine
 Radcomputer aufgezeichnete Fahrt bleibt eigene Datenlage, auch wenn sie danach zu Strava
 hochgeladen wurde (`strava_id` gesetzt): ihre Werte stammen nicht von Strava.
 
+Trennt jemand Strava, sind die Fahrten weg, ihre km stecken aber in `prior_km` der
+Teile. Das ist weiter Abgeleitetes: `Component.has_strava_history` hält die Sperre.
+
 Die Prüfung steht **vor** dem Cache: ein gespeicherter KI-Text zu Strava-Daten ist selbst
 abgeleitete Strava-Daten und wird nicht mehr ausgeliefert. Migration
 `app_maintenance/0033` hat die vorhandenen gelöscht.
@@ -78,7 +81,9 @@ def strava_rides_in(bike_id: int, windows: Iterable[Window]) -> bool:
 def component_has_strava_data(component: "Component") -> bool:
     from app_maintenance.api.usage import component_windows
 
-    return strava_rides_in(component.slot.bike_id, component_windows(component))
+    return component.has_strava_history or strava_rides_in(
+        component.slot.bike_id, component_windows(component)
+    )
 
 
 def components_have_strava_data(
@@ -89,5 +94,7 @@ def components_have_strava_data(
 
     windows: list[Window] = []
     for component in components:
+        if component.has_strava_history:
+            return True
         windows.extend(component_windows(component))
     return strava_rides_in(bike.pk, windows)

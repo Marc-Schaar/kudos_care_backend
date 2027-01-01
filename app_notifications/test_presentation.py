@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from django.template.loader import render_to_string
 from django.test import SimpleTestCase
 
+from app_maintenance.api.serializers import deciding_axis
 from app_notifications.presentation import (
     format_day,
     group_predictions,
@@ -16,8 +17,8 @@ from app_notifications.presentation import (
     prediction_subject,
     warning_headline,
     warning_subject,
-    wear_line,
 )
+from app_notifications.presentation import wear_line as _wear_line
 from app_notifications.services import html_to_plaintext
 
 
@@ -34,7 +35,35 @@ def _wear(km=0.0, days=None, status="critical"):
     return {"wear_km": km, "wear_days": days, "warn_status_overall": status}
 
 
+def _with_basis(component, wear):
+    """Die Achsen, wie `compute_wear()` sie ohne Prüfung bildet."""
+
+    def axis(unit, used, limit, weather=False):
+        return {
+            "unit": unit,
+            "used": used,
+            "limit": limit,
+            "weather": weather,
+            "since_check": False,
+        }
+
+    limit_km = component.effective_warn_km
+    basis = deciding_axis(
+        [
+            axis("km", wear["wear_km"], limit_km),
+            axis("km", component.weather_wear_km, limit_km, weather=True),
+            axis("days", wear["wear_days"], component.effective_warn_days),
+        ]
+    )
+    return {**wear, "wear_basis": basis}
+
+
+def wear_line(name, component, wear):
+    return _wear_line(name, component, _with_basis(component, wear))
+
+
 def _warning(bike, name, component, wear):
+    wear = _with_basis(component, wear)
     return {
         "bike": bike,
         "slot": SimpleNamespace(display_name=name),
@@ -44,7 +73,7 @@ def _warning(bike, name, component, wear):
 
 
 class WearLineTests(SimpleTestCase):
-    """Dieselbe Regel wie `partRemaining()` im Frontend — App und Mail nennen dieselbe Zahl."""
+    """Dieselbe Darstellung wie `partRemaining()` im Frontend, beide aus `wear_basis`."""
 
     def test_over_the_km_limit_counts_on(self):
         line = wear_line("Kette", _part(warn_km=3000), _wear(km=3312.4))

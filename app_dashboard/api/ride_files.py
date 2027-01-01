@@ -15,13 +15,15 @@ eine Obergrenze für Größe und Punktzahl, und jede Zeitangabe wird geprüft.
 """
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from io import BytesIO
 
 import defusedxml.ElementTree as SafeET
 import fitdecode
+
+from .ride_figures import measure
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_POINTS = 200_000
@@ -48,10 +50,26 @@ class ParsedRide:
     #: Je Punkt in `points`, `None` wo der Wert fehlt. Fehlt ein Schlüssel, hat die
     #: Datei den Wert nie.
     extras: dict[str, list[float | None]] = field(default_factory=dict)
+    #: Dasselbe für alle Messpunkte, auch die ohne Position (Rolle).
+    all_offsets: list[int] = field(default_factory=list)
+    all_extras: dict[str, list[float | None]] = field(default_factory=dict)
+    #: Fahrzeit, Höhenmeter, Leistung (`ride_figures.FIELDS`).
+    figures: dict[str, float | int | None] = field(default_factory=dict)
+
+    def without_position(self) -> "ParsedRide":
+        """Dieselbe Fahrt ohne Ort: auf der Rolle zählt nur, was gemessen wurde."""
+        return replace(self, points=[], offsets=[], extras={})
 
     def stream_data(self) -> dict | None:
         if len(self.points) < 2:
-            return None
+            # Rolle: keine Strecke, aber vielleicht Leistung.
+            if self.points or "watts" not in self.all_extras:
+                return None
+            return {
+                "latlng": {"data": []},
+                "time": {"data": list(self.all_offsets)},
+                **{k: {"data": list(v)} for k, v in self.all_extras.items()},
+            }
         data = {
             "latlng": {"data": [[lat, lon] for lat, lon in self.points]},
             "time": {"data": list(self.offsets)},
@@ -143,6 +161,13 @@ def _assemble(kind: str, samples: list[_Sample], summary: dict) -> ParsedRide:
     points: list[tuple[float, float]] = []
     offsets: list[int] = []
     extras: dict[str, list[float | None]] = {key: [] for key in EXTRA_STREAMS}
+    all_offsets = [
+        max(0, int(round((s.time - start).total_seconds()))) for s in samples
+    ]
+    all_extras = {
+        key: [_plausible(attr, getattr(s, attr)) for s in samples]
+        for key, attr in EXTRA_STREAMS.items()
+    }
     for s in samples:
         if s.lat is None or s.lon is None:
             continue
@@ -168,6 +193,9 @@ def _assemble(kind: str, samples: list[_Sample], summary: dict) -> ParsedRide:
         distance = _path_length(points)
 
     return ParsedRide(
+        figures=_figures(
+            summary, elapsed_s, points, offsets, all_offsets, _measured(all_extras)
+        ),
         format=kind,
         start_utc=start,
         elapsed_s=elapsed_s,
@@ -175,8 +203,42 @@ def _assemble(kind: str, samples: list[_Sample], summary: dict) -> ParsedRide:
         name=(summary.get("name") or "").strip()[:255],
         points=points,
         offsets=offsets,
-        extras={k: v for k, v in extras.items() if any(x is not None for x in v)},
+        extras=_measured(extras),
+        all_offsets=all_offsets,
+        all_extras=_measured(all_extras),
     )
+
+
+def _figures(summary, elapsed_s, points, offsets, all_offsets, extras) -> dict:
+    """
+    Was das Gerät in der Sitzung selbst angibt, sonst aus den Messpunkten gerechnet.
+    Ohne aufgezeichnete Strecke und ohne Tempo (GPX) zählt der Weg zwischen den Punkten.
+    """
+    figures = measure(
+        all_offsets,
+        distance=extras.get("distance"),
+        velocity=extras.get("velocity_smooth"),
+        altitude=extras.get("altitude"),
+        watts=extras.get("watts"),
+    )
+    if figures["moving_time"] is None and len(points) >= 2:
+        covered = [0.0]
+        for (lat1, lon1), (lat2, lon2) in zip(points, points[1:]):
+            covered.append(covered[-1] + _haversine_m(lat1, lon1, lat2, lon2))
+        figures["moving_time"] = measure(offsets, distance=covered)["moving_time"]
+    if figures["moving_time"] is None and summary.get("timer_s"):
+        figures["moving_time"] = round(summary["timer_s"])
+    for key in ("moving_time", "ascent_m", "avg_watts"):
+        if summary.get(key) is not None:
+            figures[key] = summary[key]
+    if figures["moving_time"] is not None:
+        figures["moving_time"] = min(int(figures["moving_time"]), elapsed_s) or None
+    return figures
+
+
+def _measured(streams: dict[str, list[float | None]]) -> dict:
+    """Nur die Reihen, in denen überhaupt etwas steht."""
+    return {k: v for k, v in streams.items() if any(x is not None for x in v)}
 
 
 #: Was außerhalb liegt, ist ein Messfehler oder ein Ausreißer der Datei, kein Wert.
@@ -396,6 +458,7 @@ def _parse_fit(content: bytes):
                     distance = _fit_value(frame, "total_distance")
                     if distance is not None:
                         summary["distance_m"] = float(distance)
+                    summary.update(_fit_figures(frame))
     except RideFileError:
         raise
     except Exception:
@@ -403,6 +466,23 @@ def _parse_fit(content: bytes):
     if summary.get("start") is None:
         summary.pop("start", None)
     return samples, summary
+
+
+def _fit_figures(frame) -> dict:
+    """Fahrzeit, Höhenmeter und Leistung, soweit die Sitzung sie nennt."""
+    fields = {
+        "moving_time": "total_moving_time",
+        "timer_s": "total_timer_time",
+        "ascent_m": "total_ascent",
+        "avg_watts": "avg_power",
+    }
+    values = {key: _fit_value(frame, name) for key, name in fields.items()}
+    # 0 steht bei manchen Geräten für „nicht gemessen“; nur flach darf 0 sein.
+    return {
+        key: float(value)
+        for key, value in values.items()
+        if isinstance(value, (int, float)) and (value > 0 or key == "ascent_m")
+    }
 
 
 def _fit_value(frame, name: str):

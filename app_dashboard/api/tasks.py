@@ -82,3 +82,13 @@ def upload_ride_to_strava(self, ride_id: int):
             )
             return "timeout"
     return outcome
+
+
+@shared_task
+def backfill_ride_weather(
+    profile_id: int, before_id: int | None = None, attempt: int = 0
+) -> str:
+    """Wetter alter Fahrten nach der Einwilligung nachholen (`weather_backfill.py`)."""
+    from .weather_backfill import backfill_step
+
+    return backfill_step(profile_id, before_id, attempt)

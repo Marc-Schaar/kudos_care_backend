@@ -13,6 +13,7 @@ from datetime import datetime
 from datetime import timezone as dt_timezone
 from unittest.mock import Mock, patch
 
+import requests
 from django.core import mail
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -21,6 +22,10 @@ from rest_framework import status
 
 from app_auth.models import StravaConnection
 from app_dashboard.api.services import StravaImportService
+from app_dashboard.api.strava_policy import (
+    component_has_strava_data,
+    components_have_strava_data,
+)
 from app_dashboard.api.strava_upload import (
     UploadOutcome,
     link_ride_to_strava,
@@ -372,6 +377,85 @@ class OnlyCyclingTests(StravaTestCase):
 
 
 class WebhookTests(StravaTestCase):
+    """
+    Der Webhook ist nicht signiert, also entscheidet vor dem Löschen Strava: `strava`
+    ist die Antwort auf die Rückfrage.
+    """
+
+    def setUp(self):
+        super().setUp()
+        patcher = patch("app_strava_webhook.api.tasks.strava_get")
+        self.strava = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.strava.return_value = self.answer(404)
+
+    @staticmethod
+    def answer(status_code: int) -> requests.Response:
+        res = requests.Response()
+        res.status_code = status_code
+        return res
+
+    def send(self, **event):
+        athlete_id = self.profile.strava.athlete_id
+        return process_strava_webhook(
+            {"owner_id": athlete_id, "object_id": athlete_id, **event}
+        )
+
+    def revoke_event(self):
+        return self.send(
+            object_type="athlete",
+            aspect_type="update",
+            updates={"authorized": "false"},
+        )
+
+    def is_connected(self) -> bool:
+        return StravaConnection.objects.filter(profile=self.profile).exists()
+
+    def test_forged_revocation_deletes_nothing(self):
+        ride = self.ride(10)
+        self.strava.return_value = self.answer(200)
+
+        self.revoke_event()
+
+        self.assertTrue(self.is_connected())
+        self.assertTrue(Ride.objects.filter(pk=ride.pk).exists())
+
+    def test_forged_delete_keeps_the_ride(self):
+        ride = self.ride(10)
+        self.strava.return_value = self.answer(200)
+
+        self.send(
+            object_type="activity", aspect_type="delete", object_id=ride.strava_id
+        )
+
+        self.assertTrue(Ride.objects.filter(pk=ride.pk).exists())
+
+    def test_strava_outage_deletes_nothing_yet(self):
+        ride = self.ride(10)
+        for answer in (self.answer(503), self.answer(429)):
+            self.strava.return_value = answer
+            with self.assertRaises(requests.HTTPError):
+                self.revoke_event()
+
+        self.assertTrue(self.is_connected())
+        self.assertTrue(Ride.objects.filter(pk=ride.pk).exists())
+
+    def test_refused_token_refresh_counts_as_revoked(self):
+        self.strava.side_effect = requests.HTTPError(response=self.answer(400))
+
+        self.revoke_event()
+
+        self.assertFalse(self.is_connected())
+
+    def test_someone_elses_activity_is_not_imported(self):
+        res = self.answer(200)
+        res._content = b'{"id": 77, "athlete": {"id": 1}, "sport_type": "Ride"}'
+        self.strava.return_value = res
+
+        self.send(object_type="activity", aspect_type="create", object_id=77)
+
+        self.assertFalse(Ride.objects.filter(strava_id=77).exists())
+
     def test_deleting_our_ride_on_strava_only_unlinks_it(self):
         ride = self.local_ride(strava_id=555)
 
@@ -403,6 +487,7 @@ class WebhookTests(StravaTestCase):
 
     @patch("app_dashboard.api.strava_disconnect.requests.post")
     def test_revoking_access_on_strava_disconnects(self, revoke):
+        self.strava.return_value = self.answer(401)
         self.ride(10)
         own = self.local_ride(strava_id=999)
 
@@ -465,6 +550,35 @@ class DisconnectTests(StravaTestCase):
         self.assertEqual(self.snapshot(), before)
         # Nur die eigene Fahrt ist noch da.
         self.assertEqual(list(Ride.objects.values_list("pk", flat=True)), [own.pk])
+
+    def test_later_recompute_keeps_the_weather_status(self, revoke):
+        """Die Baseline der Prüfung wird nachgerechnet; der Übertrag muss das überleben."""
+        self.post(f"{P}/components/{self.tire.id}/check/", {"condition_pct": 70})
+        self.ride(2000, weather=RAINY)
+        before = self.snapshot()
+        self.client.delete("/api/strava/connection/?confirm=true")
+
+        self.client.patch(
+            f"{P}/components/{self.tire.id}/", {"notes": "x"}, format="json"
+        )
+        self.ride(1, source=RideSource.RECORDER)
+
+        self.assertAlmostEqual(self.snapshot()["ratio"], before["ratio"], delta=0.002)
+
+    def test_ai_stays_blocked_for_carried_strava_km(self, revoke):
+        self.ride(500, weather=RAINY)
+        self.client.delete("/api/strava/connection/?confirm=true")
+
+        tire = Component.objects.get(pk=self.tire.pk)
+        self.assertTrue(component_has_strava_data(tire))
+        self.assertTrue(components_have_strava_data(self.bike, [tire]))
+
+    def test_part_without_strava_km_stays_free_for_ai(self, revoke):
+        self.ride(500, source=RideSource.RECORDER)
+        self.client.delete("/api/strava/connection/?confirm=true")
+
+        tire = Component.objects.get(pk=self.tire.pk)
+        self.assertFalse(component_has_strava_data(tire))
 
     def test_a_new_check_or_done_starts_from_zero_again(self, revoke):
         self.ride(1500)

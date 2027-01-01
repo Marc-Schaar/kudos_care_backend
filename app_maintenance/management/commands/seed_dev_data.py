@@ -171,7 +171,7 @@ class Command(BaseCommand):
             if not group.applies_to(bike.bike_type):
                 continue
             templates = [
-                t for t in group.templates.all() if t.applies_to(bike.bike_type)
+                t for t in group.templates.all() if t.fits(bike.bike_type, bike.brakes)
             ]
             if not templates:
                 continue

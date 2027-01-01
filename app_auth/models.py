@@ -1,3 +1,4 @@
+import uuid
 from typing import TYPE_CHECKING
 
 from django.contrib.auth.models import User
@@ -58,6 +59,21 @@ class Profile(models.Model):
         blank=True,
         help_text="Einwilligung: Fahrt-, Rad- und Teileangaben an Gemini oder Groq.",
     )
+    calibration_consent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "Einwilligung: Prüfungen und Fahrten verbessern die Verschleiß-Rechnung für "
+            "alle. Verlässt den Server nicht."
+        ),
+    )
+
+    # Die Wetterfrage auf der Startseite (app_auth/weather_prompt.py).
+    weather_prompts_declined = models.PositiveSmallIntegerField(default=0)
+    weather_prompt_declined_at = models.DateTimeField(null=True, blank=True)
+    # Gesetzt, solange das Wetter alter Fahrten nachgeholt wird; Sperre und
+    # Lebenszeichen zugleich (app_dashboard/api/weather_backfill.py).
+    weather_backfill_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     # In der App erfasste Fahrten automatisch zu Strava hochladen, sobald Strava
     # verbunden ist. Je Fahrt abwählbar (`upload_to_strava` beim Import).
@@ -142,3 +158,27 @@ class StravaConnection(models.Model):
 
     def __str__(self):
         return f"Strava ID: {self.athlete_id}"
+
+
+class LoginCode(models.Model):
+    """
+    Der sechsstellige Code neben dem Link in der Mail (`app_auth/login_code.py`).
+
+    Die Id geht an das Gerät, das die Mail angefordert hat, der Code nur ins Postfach: erst
+    beides zusammen meldet an. Gespeichert ist nur der Hash, und nur für Minuten.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    profile = models.ForeignKey(
+        Profile, on_delete=models.CASCADE, related_name="login_codes"
+    )
+    purpose = models.CharField(max_length=10)
+    email = models.EmailField()
+    code_hash = models.CharField(max_length=64)
+    # Stand des Kontos beim Ausstellen: nach jeder Anmeldung passt er nicht mehr.
+    fingerprint = models.CharField(max_length=64)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Anmeldecode für Profil {self.profile_id}"

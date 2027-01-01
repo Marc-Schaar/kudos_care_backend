@@ -95,13 +95,19 @@ def ingest_file(
     name: str = "",
     client_zone: str | None = None,
     aero_positions: list | None = None,
+    indoor: str = "",
 ) -> IngestResult:
     """
     Legt eine Fahrt aus einer Datei an.  `aero_positions` sind die Positionsmarken aus
     dem Radcomputer (Sekunden ab Start), schon geprüft (`aero.validate_markers`). Wirft `DuplicateRide`, wenn dieselbe Fahrt mit
     anderer `external_id` schon da ist (etwa von Strava, weil der Garmin sie selbst
     hochgeladen hat).
+
+    `indoor` (`IndoorMount`): auf der Rolle. Koordinaten aus der Datei zählen dann nicht —
+    sie wären die Wohnadresse, und das Wetter draußen hat die Kette nicht nass gemacht.
     """
+    if indoor:
+        parsed = parsed.without_position()
     first = parsed.points[0] if parsed.points else (None, None)
     zone = zone_for(first[0], first[1], client_zone)
     start_local = local_as_utc_label(parsed.start_utc, zone)
@@ -134,11 +140,13 @@ def ingest_file(
             start_date=start_local,
             start_date_utc=parsed.start_utc,
             elapsed_time=parsed.elapsed_s,
+            **parsed.figures,
             start_latlng=(
                 Point(first[1], first[0], srid=4326) if parsed.points else None
             ),
             track=_track(parsed),
             aero_positions=aero_positions or [],
+            indoor=indoor,
         )
         ride.save()
         ride.source_file.save(

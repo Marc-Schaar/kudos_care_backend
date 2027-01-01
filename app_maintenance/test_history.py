@@ -17,6 +17,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from app_auth.testing import make_profile
+from app_dashboard.models import Ride
 
 from .models import (
     AssemblyStatus,
@@ -226,6 +227,111 @@ class BikeHistoryTests(APITestCase):
         self.assertEqual(events[0]["kind"], "retired")
         self.assertEqual(events[0]["date"], self.today - timedelta(days=1))
 
+    def _old_chain(
+        self,
+        slot: ComponentSlot,
+        name: str,
+        start: date,
+        end: date,
+        prior_km: float | None = None,
+    ) -> Component:
+        chain = Component.objects.create(
+            slot=slot,
+            brand=name,
+            installed_at=start,
+            retired_at=end,
+            status="retired",
+            prior_km=prior_km,
+        )
+        ComponentUsagePeriod.objects.filter(component=chain).delete()
+        ComponentUsagePeriod.objects.create(
+            component=chain, started_at=_moment(start), ended_at=_moment(end)
+        )
+        return chain
+
+    def _ride(self, day: date, km: float) -> None:
+        Ride.objects.create(
+            athlete=self.profile,
+            bike=self.bike,
+            name="Fahrt",
+            distance=km * 1000,
+            start_date=_moment(day),
+        )
+
+    def _chain_slot(self) -> ComponentSlot:
+        assembly = BikeAssembly.objects.create(
+            bike=self.bike, group=self.drive, status=AssemblyStatus.ACTIVE
+        )
+        return ComponentSlot.objects.create(
+            bike=self.bike, assembly=assembly, template=self.chain_t
+        )
+
+    def test_replacing_a_part_is_one_event_with_the_old_ones_km(self) -> None:
+        """Vor-km zählen mit, die Fahrten des Nachfolgers nicht."""
+        slot = self._chain_slot()
+        swap = self.today - timedelta(days=30)
+        self._old_chain(
+            slot, "KMC", self.today - timedelta(days=90), swap, prior_km=500
+        )
+        Component.objects.create(slot=slot, brand="Shimano", installed_at=swap)
+        self._ride(self.today - timedelta(days=60), 40)
+        self._ride(self.today - timedelta(days=10), 70)
+
+        events = self._get().data["events"]
+        self.assertEqual([e["kind"] for e in events], ["installed", "installed"])
+        self.assertEqual(events[0]["part"], "Kette")
+        self.assertEqual(events[0]["product"], "Shimano")
+        self.assertEqual(
+            events[0]["replaces"], {"label": "KMC", "km": 540.0, "previous_km": None}
+        )
+        self.assertIsNone(events[1]["replaces"])
+
+    def test_second_replacement_knows_the_one_before(self) -> None:
+        slot = self._chain_slot()
+        first, second = (self.today - timedelta(days=d) for d in (60, 20))
+        self._old_chain(slot, "A", self.today - timedelta(days=90), first)
+        self._old_chain(slot, "B", first, second)
+        Component.objects.create(slot=slot, brand="C", installed_at=second)
+        self._ride(self.today - timedelta(days=80), 100)
+        self._ride(self.today - timedelta(days=40), 30)
+
+        newest = self._get().data["events"][0]
+        self.assertEqual(
+            newest["replaces"], {"label": "B", "km": 30.0, "previous_km": 100.0}
+        )
+
+    def test_two_replacements_on_one_day_stay_two_events(self) -> None:
+        slot = self._chain_slot()
+        day = self.today - timedelta(days=5)
+        self._old_chain(slot, "A", self.today - timedelta(days=90), day)
+        self._old_chain(slot, "B", day, day)
+        Component.objects.create(slot=slot, brand="C", installed_at=day)
+
+        events = [e for e in self._get().data["events"] if e["date"] == day]
+        self.assertEqual(
+            {(e["product"], e["replaces"]["label"]) for e in events},
+            {("B", "A"), ("C", "B")},
+        )
+
+    def test_same_day_in_another_slot_is_no_replacement(self) -> None:
+        slot = self._chain_slot()
+        day = self.today - timedelta(days=5)
+        self._old_chain(slot, "KMC", self.today - timedelta(days=90), day)
+        other = ComponentSlot.objects.create(
+            bike=self.bike,
+            assembly=slot.assembly,
+            template=ComponentTemplate.objects.create(
+                name="Kassette", category=ComponentCategory.DRIVETRAIN, group=self.drive
+            ),
+        )
+        Component.objects.create(slot=other, installed_at=day)
+
+        events = [e for e in self._get().data["events"] if e["date"] == day]
+        self.assertEqual({e["kind"] for e in events}, {"retired", "installed"})
+        self.assertTrue(all(e["replaces"] is None for e in events))
+        retired = next(e for e in events if e["kind"] == "retired")
+        self.assertEqual(retired["km"], 0.0)
+
     def test_query_count_does_not_grow_with_events(self) -> None:
         assembly, chain = self._drive_with_chain(self.today - timedelta(days=50))
         for days in range(1, 6):
@@ -249,6 +355,12 @@ class BikeHistoryTests(APITestCase):
             )
             Component.objects.create(
                 slot=slot, installed_at=self.today - timedelta(days=days)
+            )
+            self._old_chain(
+                slot,
+                "Alt",
+                self.today - timedelta(days=99),
+                self.today - timedelta(days=days),
             )
         with CaptureQueriesContext(connection) as many:
             self._get()

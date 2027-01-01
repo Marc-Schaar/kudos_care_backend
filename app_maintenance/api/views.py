@@ -3,8 +3,10 @@ import logging
 
 from django.db import transaction
 from django.db.models import Prefetch, ProtectedError
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.functional import cached_property
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -23,6 +25,7 @@ from app_maintenance.models import (
     AssemblyStatus,
     Bike,
     BikeAssembly,
+    BrakeType,
     Component,
     ComponentCheck,
     ComponentGroup,
@@ -39,6 +42,7 @@ from . import lifecycle
 from .ai_providers import generate_reviewed_text
 from .bike_assistant import suggest_models, suggest_setup
 from .history import bike_history
+from .life import life_estimate, worn_share_pct
 from .serializers import (
     AssemblyActionSerializer,
     AssemblyAddItemRequestSerializer,
@@ -58,6 +62,7 @@ from .serializers import (
     ComponentSerializer,
     ComponentSlotSerializer,
     ComponentTemplateSerializer,
+    ComponentUndoReplaceSerializer,
     MaintenanceIntervalCreateSerializer,
     MaintenanceIntervalLogRequestSerializer,
     MaintenanceIntervalSerializer,
@@ -100,6 +105,8 @@ BIKE_PREFETCH = (
     "slots__components__checks",
     "slots__components__periods",
     "intervals__assembly__periods",
+    "intervals__assembly__group",
+    "intervals__template",
 )
 
 
@@ -144,6 +151,14 @@ class BikeDetailView(AthleteMixin, generics.RetrieveUpdateDestroyAPIView):
             .with_total_distance()
             .prefetch_related(*BIKE_PREFETCH, "intervals__logs")
         )
+
+    def perform_update(self, serializer):
+        before = serializer.instance.rear_brake
+        bike = serializer.save()
+        # Am Tretlager zählt Regen stärker (`services.coefficient_for`), der gespeicherte
+        # Wetter-Verschleiß stammt noch von der alten Bremse.
+        if before != bike.rear_brake and BrakeType.RIM_BB in (before, bike.rear_brake):
+            WeatherWearService.recompute_bike(bike)
 
 
 class ComponentTemplateListView(AthleteMixin, generics.ListCreateAPIView):
@@ -411,6 +426,27 @@ class ComponentRestoreView(ComponentActionView):
         return self.respond(pk)
 
 
+class ComponentUndoReplaceView(ComponentActionView):
+    """
+    POST /api/maintenance/components/{pk}/undo-replace/
+    Body: { "old_id": 7, "linked_assembly_ids"?: [3] }
+
+    Nimmt "Ersetzen" zurück: `pk` ist das neue Teil und verschwindet, `old_id` sitzt
+    wieder am selben Platz.
+    """
+
+    def post(self, request, pk):
+        body = ComponentUndoReplaceSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        new = self.get_component(pk)
+        old = self.get_component(body.validated_data["old_id"])
+        linked_to = BikeAssembly.objects.filter(
+            pk__in=body.validated_data["linked_assembly_ids"], bike=old.slot.bike
+        )
+        lifecycle.undo_replace(new, old, linked_to)
+        return self.respond(old.pk)
+
+
 class ComponentMoveView(ComponentActionView):
     """
     POST /api/maintenance/components/{pk}/move/
@@ -439,25 +475,28 @@ class ComponentMoveView(ComponentActionView):
 class ComponentCheckView(ComponentActionView):
     """
     POST /api/maintenance/components/{pk}/check/
-    Body: { "condition_pct"?: 0-100, "snooze_km"?: float, "snooze_days"?: int, "note"?: str }
+    Body: { "condition_pct"?: 0-100, "measure_kind"?: str, "measure_value"?: float,
+            "snooze_km"?: float, "snooze_days"?: int, "note"?: str }
+    Bei einem Messwert (Kettenlehre, Restbelag) rechnet der Server `condition_pct`.
     DELETE → nimmt die letzte Prüfung zurück.
 
     Protokolliert eine Prüfung/Freigabe der Komponente ("Freigeben"). Der
     Warn-Status wird danach ab diesem Zeitpunkt neu berechnet — mit dem
-    angegebenen Snooze-Intervall, falls keins angegeben wurde mit der
-    normalen empfohlenen/individuellen Lebensdauer.
+    angegebenen Snooze-Intervall, sonst mit dem Rest der Lebensdauer laut
+    Zustand, ohne Zustandsangabe mit der ganzen.
     """
 
     def post(self, request, pk):
         component = self.get_component(pk)
-        serializer = ComponentCheckCreateSerializer(
-            data=request.data, context={"component": component}
-        )
-        serializer.is_valid(raise_exception=True)
-
         # Auf den neuesten Stand bringen: von hier an zählt die Wetter-Achse neu, die
         # Baseline darf also keine Fahrten seit dem letzten Import verschlucken.
         WeatherWearService.recompute_component(component)
+        shown = worn_share_pct(component)
+        serializer = ComponentCheckCreateSerializer(
+            data=request.data,
+            context={"component": component, "shown_wear_pct": shown},
+        )
+        serializer.is_valid(raise_exception=True)
 
         with transaction.atomic():
             ComponentCheck.objects.create(
@@ -465,6 +504,9 @@ class ComponentCheckView(ComponentActionView):
                 checked_at=ride_clock_now().date(),
                 baseline_at=ride_clock_now(),
                 checked_at_weather_wear_km=component.weather_wear_km,
+                carried_weather_km=0.0,
+                shown_wear_pct=shown,
+                previous_notified_status=component.last_warn_notified_status,
                 **serializer.validated_data,
             )
             # Wird das Teil später wieder kritisch, soll wieder eine Mail kommen. Der
@@ -486,8 +528,31 @@ class ComponentCheckView(ComponentActionView):
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        check.delete()
+        with transaction.atomic():
+            # Schon gemeldet bleibt gemeldet, sonst käme dieselbe Mail noch einmal.
+            component.last_warn_notified_status = check.previous_notified_status
+            component.save(update_fields=["last_warn_notified_status", "updated_at"])
+            check.delete()
         return self.respond(pk)
+
+
+class ComponentLifeEstimateView(AthleteMixin, APIView):
+    """
+    GET /api/maintenance/components/{pk}/life-estimate/
+
+    Wie lange dieses Teil bei diesem Fahrer hält, aus seinen eigenen Prüfungen. Ein
+    Vorschlag: übernommen wird er als `custom_warn_km` per PATCH aufs Teil.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        component = get_object_or_404(
+            Component.objects.select_related("slot__template", "slot__bike"),
+            pk=pk,
+            slot__bike__athlete=self.get_athlete(),
+        )
+        return Response(life_estimate(component))
 
 
 class ComponentWeatherExplanationView(AthleteMixin, APIView):
@@ -1050,6 +1115,7 @@ def _group_templates_prefetch(athlete: Profile) -> Prefetch:
 
 class ComponentGroupListView(AthleteMixin, generics.ListAPIView):
     """
+    GET /api/maintenance/groups/?bike_id=7      → passend zu Typ und Bremsen des Rads
     GET /api/maintenance/groups/?bike_type=gravel
 
     Katalog aller Baugruppen-Blueprints mit genesteten Templates (parts/
@@ -1060,14 +1126,32 @@ class ComponentGroupListView(AthleteMixin, generics.ListAPIView):
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
-        ctx["bike_type"] = self.request.query_params.get("bike_type")
+        bike = self._bike
+        if bike is not None:
+            ctx["bike_type"] = bike.bike_type
+            ctx["brakes"] = bike.brakes
+        else:
+            ctx["bike_type"] = self.request.query_params.get("bike_type")
         return ctx
+
+    @cached_property
+    def _bike(self) -> Bike | None:
+        bike_id = self.request.query_params.get("bike_id")
+        if not bike_id:
+            return None
+        if not bike_id.isdigit():
+            raise Http404
+        return get_object_or_404(Bike, pk=bike_id, athlete=self.get_athlete())
 
     def get_queryset(self):
         qs = ComponentGroup.objects.prefetch_related(
             _group_templates_prefetch(self.get_athlete())
         )
-        bike_type = self.request.query_params.get("bike_type")
+        bike_type = (
+            self._bike.bike_type
+            if self._bike is not None
+            else self.request.query_params.get("bike_type")
+        )
         if bike_type:
             qs = [g for g in qs if g.applies_to(bike_type)]
         return qs
@@ -1080,6 +1164,7 @@ def _assembly_prefetch(athlete: Profile) -> tuple:
         "slots__components__checks",
         "slots__components__periods",
         "intervals__logs",
+        "intervals__template",
         "periods",
         "linked_assemblies",
         "linked_components",
@@ -1117,7 +1202,8 @@ class BikeAssemblyListView(AthleteMixin, APIView):
         bike = self.get_bike()
         athlete = self.get_athlete()
         # Ein gemeinsamer Context, damit die Fahrten nur einmal geladen werden.
-        context: dict = {}
+        # `brakes`: in „Bremse hinten“ nachtragen lässt sich nur, was zur Bremse passt.
+        context: dict = {"brakes": bike.brakes}
 
         assemblies = (
             BikeAssembly.objects.filter(bike=bike)
@@ -1165,6 +1251,7 @@ class BikeAssemblyListView(AthleteMixin, APIView):
                     many=True,
                     context={
                         "bike_type": bike.bike_type,
+                        "brakes": context["brakes"],
                         "used_group_ids": used_group_ids,
                     },
                 ).data,

@@ -45,10 +45,10 @@ from .serializers import (
     RideUpdateSerializer,
     StravaSyncStatusSerializer,
 )
-from .services import build_ride_summary_prompt
+from .services import build_ride_summary_prompt, set_indoor
 from .strava_disconnect import disconnect_strava
 from .strava_policy import ride_has_strava_data, strava_data_response
-from .strava_upload import can_upload, queue_upload
+from .strava_upload import can_upload, push_ride_edit, queue_upload
 from .tasks import (  # noqa: F401 (Celery-Registrierung)
     run_strava_sync,
     upload_ride_to_strava,
@@ -279,7 +279,7 @@ class StravaConnectionView(APIView):
 class ActivityImportView(APIView):
     """
     POST /api/activities/import/  multipart: file, source?, external_id?, bike?, name?,
-                                  timezone?
+                                  timezone?, indoor? (direct | wheel_on)
 
     Eine Fahrt aus dem Radcomputer (`source=recorder`) oder als GPX/TCX/FIT-Datei
     (`source=file`). 201 mit der neuen Fahrt; 200 mit der vorhandenen, wenn diese
@@ -318,6 +318,7 @@ class ActivityImportView(APIView):
                 name=data.get("name", ""),
                 client_zone=data.get("timezone") or None,
                 aero_positions=data.get("aero_positions"),
+                indoor=data.get("indoor", ""),
             )
         except DuplicateRide as exc:
             return Response(
@@ -359,7 +360,8 @@ class ActivityManualView(APIView):
 class ActivityDetailView(APIView):
     """
     GET    /api/activities/<id>/
-    PATCH  /api/activities/<id>/  {name?, bike?} — ein Radwechsel rechnet beide Räder neu.
+    PATCH  /api/activities/<id>/  {name?, bike?, indoor?} — Radwechsel und Rolle rechnen
+           die betroffenen Räder neu.
     DELETE /api/activities/<id>/  — nur Fahrten, die nicht von Strava stammen.
     """
 
@@ -375,6 +377,7 @@ class ActivityDetailView(APIView):
         data = serializer.validated_data
 
         fields = []
+        previous_name = ride.name
         if "name" in data:
             ride.name = data["name"]
             fields.append("name")
@@ -385,18 +388,38 @@ class ActivityDetailView(APIView):
         if "aero_positions" in data:
             ride.aero_positions = data["aero_positions"]
             fields.append("aero_positions")
+        # Die KI-Texte nennen Fahrt- und Radnamen bzw. die Teile des Rads.
+        indoor_changed = data.get("indoor", ride.indoor) != ride.indoor
+        if (
+            ride.bike_id != previous_bike
+            or ride.name != previous_name
+            or indoor_changed
+        ):
+            ride.wear_impact_summary = ""
+            ride.wear_impact_generated_at = None
+            fields += ["wear_impact_summary", "wear_impact_generated_at"]
+            ride.ai_summary = ""
+            ride.ai_summary_generated_at = None
+            fields += ["ai_summary", "ai_summary_generated_at"]
         ride.save(update_fields=fields)
+        if indoor_changed:
+            set_indoor(ride, profile, data["indoor"])
 
         # Die km der Teile zählen live; gespeichert ist nur der Wetter-Verschleiß.
-        if "bike" in data:
+        if "bike" in data or indoor_changed:
             for bike_id in {previous_bike, ride.bike_id} - {None}:
                 recompute_weather_wear_for_bike.delay(bike_id)
+        # Was der Client schickt, geht mit, auch wenn es hier schon so stand: nach einem
+        # Fehlschlag bei Strava ist derselbe Request der erneute Versuch.
+        strava_update = push_ride_edit(ride, data.keys() & {"name", "bike", "indoor"})
         return Response(
             {
                 "id": ride.pk,
                 "name": ride.name,
                 "bike": ride.bike_id,
+                "indoor": ride.indoor,
                 "aero_positions": ride.aero_positions,
+                "strava_update": strava_update,
             }
         )
 
@@ -437,11 +460,16 @@ class ActivityDetailView(APIView):
                     round(ride.distance / 1000, 1) if ride.distance else None
                 ),
                 "elapsed_time": ride.elapsed_time,
+                "moving_time": ride.moving_time,
+                # Auf der Rolle ist die Höhe aus einer virtuellen Strecke oder Rauschen.
+                "ascent_m": None if ride.indoor else ride.ascent_m,
+                "avg_watts": ride.avg_watts,
                 "start_date": ride.start_date,
                 "bike_name": ride.bike.name if ride.bike else None,
                 "bike": ride.bike_id,
                 "source": ride.source,
                 "device_name": ride.device_name,
+                "indoor": ride.indoor,
                 "strava_id": ride.strava_id,
                 "strava_upload": _upload_state(ride),
                 "geo_json_full": geo_json,
@@ -492,7 +520,7 @@ class ActivityAeroHistoryView(APIView):
             limit = 15
         rides = (
             Ride.objects.select_related("bike", "streams")
-            .filter(athlete=profile, streams__watts__isnull=False)
+            .filter(athlete=profile, streams__watts__isnull=False, indoor="")
             .order_by("-start_date")
         )
         bike_id = request.query_params.get("bike")
@@ -598,7 +626,7 @@ class ActivitySummaryView(APIView):
 
 class ActivityWearImpactView(APIView):
     """
-    GET /api/activities/{id}/wear-impact/?refresh=true
+    GET /api/activities/{id}/wear-impact/?refresh=true|numbers_only=true
 
     Was diese eine Fahrt die Komponenten gekostet hat: je Kategorie der wetterbedingte
     Aufschlag (+X %) und je Komponente der Anteil an ihrer empfohlenen Lebensdauer.
@@ -608,6 +636,9 @@ class ActivityWearImpactView(APIView):
     die beteiligten Komponenten seither geändert haben (etwa weil ein Einbaudatum
     nachträglich korrigiert wurde) oder ?refresh=true übergeben wurde. Bleibt die KI
     aus, liefert der Endpoint trotzdem die berechneten Zahlen — nur ohne Erzähltext.
+
+    Mit ?numbers_only=true wird nie eine KI gefragt: Zahlen und höchstens ein noch
+    gültiger gespeicherter Text. Die Fahrt-Seite lädt damit von selbst.
     """
 
     permission_classes = [IsAuthenticated, HasPro]
@@ -654,6 +685,16 @@ class ActivityWearImpactView(APIView):
                     "summary": ride.wear_impact_summary,
                     "generated_at": ride.wear_impact_generated_at,
                     "cached": True,
+                }
+            )
+
+        if request.query_params.get("numbers_only") == "true":
+            return Response(
+                {
+                    "breakdown": breakdown,
+                    "summary": "",
+                    "generated_at": None,
+                    "cached": False,
                 }
             )
 

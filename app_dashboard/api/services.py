@@ -21,8 +21,18 @@ from app_auth.consent import has_route_weather_consent, has_weather_consent
 from app_auth.models import Profile, StravaConnection
 from app_maintenance.api.tasks import recompute_weather_wear_for_bike
 from app_maintenance.models import Bike
+from app_radcomputer.models import RadcomputerSettings
 
-from ..models import Ride, RideSource, RideStream, StravaUpload, StravaUploadStatus
+from ..models import (
+    IndoorMount,
+    Ride,
+    RideSource,
+    RideStream,
+    StravaUpload,
+    StravaUploadStatus,
+)
+from .ride_figures import FIELDS as FIGURES
+from .ride_figures import figures_from_strava
 from .ride_matching import find_matching_ride
 from .ride_rain import (
     SOURCE_ROUTE,
@@ -74,6 +84,19 @@ def is_cycling_activity(activity_data: dict) -> bool:
     """
     sport = activity_data.get("sport_type") or activity_data.get("type")
     return sport is None or sport in CYCLING_SPORT_TYPES
+
+
+def indoor_mount(activity_data: dict, profile) -> str:
+    """
+    `Ride.indoor` für eine Strava-Aktivität. Strava sagt nur „auf der Rolle“, nicht wie das
+    Rad darin steht: das kommt aus den Radcomputer-Einstellungen, sonst Direktantrieb.
+    An der Fahrt lässt es sich danach ändern (`PATCH activities/<id>/`).
+    """
+    sport = activity_data.get("sport_type") or activity_data.get("type")
+    if not activity_data.get("trainer") and sport != "VirtualRide":
+        return ""
+    settings = RadcomputerSettings.objects.filter(profile=profile).first()
+    return settings.trainer_mount if settings else IndoorMount.DIRECT
 
 
 class StravaSyncService:
@@ -207,7 +230,13 @@ class StravaImportService:
         strava_id = activity_data["id"]
         if not is_cycling_activity(activity_data):
             return None
-        if Ride.objects.filter(strava_id=strava_id).exists():
+        known = (
+            Ride.objects.filter(strava_id=strava_id)
+            .only("pk", "source", "athlete_id", *FIGURES)
+            .first()
+        )
+        if known is not None:
+            fill_missing_figures(known, activity_data, profile)
             return None
         if link_to_local_ride(activity_data, profile) is not None:
             return None
@@ -250,9 +279,11 @@ class StravaImportService:
                 "start_date": activity_data.get("start_date_local"),
                 "start_date_utc": activity_data.get("start_date"),
                 "elapsed_time": activity_data.get("elapsed_time"),
+                **figures_from_strava(activity_data),
                 "athlete": profile,
                 "bike": bike,
                 "source": RideSource.STRAVA,
+                "indoor": indoor_mount(activity_data, profile),
             },
         )
 
@@ -270,6 +301,24 @@ class StravaImportService:
         return ride
 
 
+def fill_missing_figures(ride: Ride, activity_data: dict, profile) -> None:
+    """
+    Trägt an einer schon importierten Fahrt nur nach, was leer ist: Fahrten von vor diesen
+    Feldern bekommen sie so beim nächsten Abgleich. Name, Rad und alles andere bleiben,
+    wie sie sind, auch wenn sie in Kudos geändert wurden. Eigene Fahrten, die nur
+    verknüpft sind, bekommen keine Strava-Werte: sie blieben sonst nach dem Trennen stehen.
+    """
+    if ride.source != RideSource.STRAVA or ride.athlete_id != profile.pk:
+        return
+    missing = {
+        key: value
+        for key, value in figures_from_strava(activity_data).items()
+        if value is not None and getattr(ride, key) is None
+    }
+    if missing:
+        Ride.objects.filter(pk=ride.pk).update(**missing)
+
+
 def enrich_ride(ride: Ride, profile, stream_data: dict | None) -> None:
     """
     Alles, was nach dem Anlegen einer Fahrt kommt, egal woher sie stammt: Wetter, Wind
@@ -277,6 +326,33 @@ def enrich_ride(ride: Ride, profile, stream_data: dict | None) -> None:
     Rads. `stream_data` hat die Form von Stravas Streams; Dateien bringen ihre Punkte
     in dieselbe Form (`ride_files.ParsedRide.stream_data()`).
     """
+    avg_headwind = add_weather(ride, profile, stream_data)
+
+    # Auch ohne Wetterdaten (Rolle, kein GPS): die Fahrt zählt für die Teile, und
+    # auch für welche, die inzwischen im Regal liegen.
+    if ride.bike_id:
+        recompute_weather_wear_for_bike.delay(ride.bike_id)
+
+    if stream_data:
+        RideStream.objects.update_or_create(
+            ride=ride,
+            defaults={
+                "latlngs": stream_data.get("latlng", {}).get("data"),
+                "time_series": stream_data.get("time", {}).get("data"),
+                "avg_headwind": avg_headwind,
+                **raw_stream_fields(stream_data),
+            },
+        )
+
+
+def add_weather(ride: Ride, profile, stream_data: dict | None) -> float | None:
+    """
+    Holt Wetter, Wind und Regen zur Fahrt und speichert sie; gibt den mittleren Gegenwind
+    zurück. Nur mit Einwilligung und nie auf der Rolle: draußen regnete es dort umsonst,
+    und die Strecke einer virtuellen Fahrt liegt irgendwo auf der Welt.
+    """
+    if ride.indoor:
+        return None
     start_latlng = (
         [ride.start_latlng.y, ride.start_latlng.x] if ride.start_latlng else None
     )
@@ -304,22 +380,37 @@ def enrich_ride(ride: Ride, profile, stream_data: dict | None) -> None:
         if ride_rain:
             ride.weather_data["ride_rain"] = ride_rain
         ride.save()
+    return avg_headwind
 
-    # Auch ohne Wetterdaten (Rolle, kein GPS): die Fahrt zählt für die Teile, und
-    # auch für welche, die inzwischen im Regal liegen.
-    if ride.bike_id:
-        recompute_weather_wear_for_bike.delay(ride.bike_id)
 
-    if stream_data:
-        RideStream.objects.update_or_create(
-            ride=ride,
-            defaults={
-                "latlngs": stream_data.get("latlng", {}).get("data"),
-                "time_series": stream_data.get("time", {}).get("data"),
-                "avg_headwind": avg_headwind,
-                **raw_stream_fields(stream_data),
-            },
-        )
+def set_indoor(ride: Ride, profile, indoor: str) -> None:
+    """
+    Korrigiert, ob und wie eine Fahrt auf der Rolle gefahren wurde. Drinnen fällt das
+    Wetter weg, draußen wird es nachgeholt, sofern die Fahrt einen Startpunkt hat.
+    """
+    was_indoor = bool(ride.indoor)
+    ride.indoor = indoor
+    ride.aero_result = None
+    if bool(indoor) == was_indoor:
+        ride.save(update_fields=["indoor", "aero_result"])
+        return
+    ride.weather_data = None
+    ride.save(update_fields=["indoor", "aero_result", "weather_data"])
+    stream = RideStream.objects.filter(ride=ride).first()
+    stream_data = (
+        {"latlng": {"data": stream.latlngs}, "time": {"data": stream.time_series}}
+        if stream and stream.latlngs
+        else None
+    )
+    try:
+        avg_headwind = add_weather(ride, profile, stream_data)
+    except Exception:
+        # Wie beim Import: ohne Wetter ist besser als gar nicht gespeichert.
+        logger.exception("Wetter für Fahrt %s nicht nachgeholt.", ride.pk)
+        avg_headwind = None
+    if stream:
+        stream.avg_headwind = avg_headwind
+        stream.save(update_fields=["avg_headwind"])
 
 
 #: Stravas Stream-Name -> Feld an `RideStream`. Dieselben Namen liefert
@@ -339,7 +430,12 @@ def raw_stream_fields(stream_data: dict | None) -> dict:
     passen: ein verschobener Stream wäre schlimmer als keiner.
     """
     stream_data = stream_data or {}
-    count = len((stream_data.get("latlng") or {}).get("data") or [])
+    # Auf der Rolle gibt es keine Punkte; dann zählt die Zeitreihe.
+    count = len(
+        (stream_data.get("latlng") or {}).get("data")
+        or (stream_data.get("time") or {}).get("data")
+        or []
+    )
     fields = {}
     for key, field in RAW_STREAMS.items():
         values = (stream_data.get(key) or {}).get("data")
@@ -602,7 +698,9 @@ class WeatherService:
             response.raise_for_status()
             return response.json()
         except requests.exceptions.RequestException as e:
-            logger.error("Wetterdaten-Abruf fehlgeschlagen (%s, %s): %s", lat, lon, e)
+            # Ohne Koordinaten: der Startpunkt ist oft die Wohnadresse, und auch der Text
+            # der Exception enthält sie (als Teil der URL).
+            logger.error("Wetterdaten-Abruf fehlgeschlagen: %s", type(e).__name__)
             return None
 
     @staticmethod
