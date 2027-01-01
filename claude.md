@@ -980,7 +980,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   einzige Ausnahme `data_pages`, die frei belegten Datenseiten als
   `[{name, fields: [...]}]`: Seitenzahl und Felder sind frei, der Serializer prüft nur
   Form und Schlüsselformat, nicht die Feldnamen, damit ein neues Client-Feld keine
-  Backend-Änderung braucht; dazu `map_style`, `bell_button` und `bell_sound` (Klang der Klingel, Schlüssel wie
+  Backend-Änderung braucht; dazu `map_style` (Vorgabe `kudos` = die eigene Karte des Clients), `bell_button` und `bell_sound` (Klang der Klingel, Schlüssel wie
   `BELL_SOUNDS` im Frontend); `aero_positions` =
   Sitzpositionen der Positionstaste, höchstens vier aus `aero.POSITION_NAMES`, Namen frei,
   die erste ist die Grundposition;

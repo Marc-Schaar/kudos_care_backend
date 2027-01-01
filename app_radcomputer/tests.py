@@ -403,7 +403,7 @@ class RadcomputerLayoutSettingsTests(APITestCase):
 
     def test_defaults_to_cycling_map_and_client_layout(self):
         res = self.client.get("/api/radcomputer/settings/")
-        self.assertEqual(res.data["map_style"], "cyclosm")
+        self.assertEqual(res.data["map_style"], "kudos")
         self.assertEqual(res.data["data_pages"], [])
 
     def test_stores_pages_and_trims_names(self):
