@@ -335,6 +335,10 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   auch dann zurück, wenn die KI ausfällt (`ai_unavailable: true` statt 503) — der
   Erzähltext ist die Zugabe, die Zahlen sind die Aussage. `?numbers_only=true` fragt nie
   eine KI (Zahlen plus höchstens gültiger Cache); damit lädt die Fahrt-Seite von selbst.
+  `GET /api/activities/<id>/after-ride/` (`after_ride()`, **frei**, kein Pro) ist die Antwort
+  direkt nach dem Speichern am Lenker: das Teil, das das Wetter am meisten getroffen hat, und
+  was am Rad ansteht, `new` = erst durch diese Fahrt. Rechnet die noch nicht von Celery
+  nachgezogenen Wetter-km selbst dazu, damit die Antwort vor und nach dem Task gleich ist.
   Endpoint `GET /api/activities/<id>/summary/?refresh=true`
   liefert eine gecachte KI-Zusammenfassung der Fahrt (Distanz/Dauer/Wetter/Gegenwind);
   Cache-Felder `Ride.ai_summary`/`ai_summary_generated_at`, keine Staleness-Prüfung nötig
@@ -976,7 +980,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   einzige Ausnahme `data_pages`, die frei belegten Datenseiten als
   `[{name, fields: [...]}]`: Seitenzahl und Felder sind frei, der Serializer prüft nur
   Form und Schlüsselformat, nicht die Feldnamen, damit ein neues Client-Feld keine
-  Backend-Änderung braucht; dazu `map_style`, `bell_button` und `bell_sound` (Klang der Klingel, Schlüssel wie
+  Backend-Änderung braucht; dazu `map_style` (Vorgabe `kudos` = die eigene Karte des Clients), `bell_button` und `bell_sound` (Klang der Klingel, Schlüssel wie
   `BELL_SOUNDS` im Frontend); `aero_positions` =
   Sitzpositionen der Positionstaste, höchstens vier aus `aero.POSITION_NAMES`, Namen frei,
   die erste ist die Grundposition;

@@ -3,6 +3,7 @@ from django.urls import path
 from .views import (
     ActivityAeroHistoryView,
     ActivityAeroView,
+    ActivityAfterRideView,
     ActivityDetailView,
     ActivityImportView,
     ActivityListView,
@@ -50,6 +51,11 @@ urlpatterns = [
         "activities/<int:id>/summary/",
         ActivitySummaryView.as_view(),
         name="activity-summary",
+    ),
+    path(
+        "activities/<int:id>/after-ride/",
+        ActivityAfterRideView.as_view(),
+        name="activity-after-ride",
     ),
     path(
         "activities/<int:id>/wear-impact/",

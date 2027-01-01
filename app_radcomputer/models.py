@@ -55,8 +55,10 @@ class RadcomputerSettings(models.Model):
         WHEEL_ON = "wheel_on"
 
     class MapStyle(models.TextChoices):
-        # OSM-Standard, CyclOSM (Radwege, Belag, Radinfrastruktur), OpenTopoMap
-        # (Höhenlinien und Schummerung, für Gravel/MTB). Alle ohne API-Schlüssel.
+        # Die eigene Karte (zeichnet der Client, geht ohne Netz), OSM-Standard, CyclOSM
+        # (Radwege, Belag, Radinfrastruktur), OpenTopoMap (Höhenlinien und Schummerung,
+        # für Gravel/MTB). Alle ohne API-Schlüssel.
+        KUDOS = "kudos"
         OSM = "osm"
         CYCLOSM = "cyclosm"
         TOPO = "topo"
@@ -92,7 +94,7 @@ class RadcomputerSettings(models.Model):
         max_length=12, choices=BellSound.choices, default=BellSound.CLASSIC
     )
     map_style = models.CharField(
-        max_length=10, choices=MapStyle.choices, default=MapStyle.CYCLOSM
+        max_length=10, choices=MapStyle.choices, default=MapStyle.KUDOS
     )
     # Eigene Belegung der Datenseiten: [{"name": "Fahrt", "fields": ["speed", ...]}].
     # Bewusst JSON statt Einzelfelder: Seitenzahl und Felder je Seite sind frei. Der
