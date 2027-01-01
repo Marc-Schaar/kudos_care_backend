@@ -206,7 +206,7 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   bleiben auf `wind_source="none"` (Strecke sichtbar, keine Einfärbung), bis
   `recompute_wind` gelaufen ist — der Backfill gehört zu jedem Deploy dieser Änderung.**
   **Fahrten ohne Strava.** `Ride.source` (`RideSource`: `strava` | `recorder` | `file` |
-  `manual`, Model-Default bewusst `manual` — eine fälschlich als `strava` markierte Fahrt
+  `manual` | `apple_health` | `health_connect`, Model-Default bewusst `manual` — eine fälschlich als `strava` markierte Fahrt
   würde beim Trennen gelöscht), `Ride.strava_id` nullable (NULL = nicht auf Strava),
   `Ride.external_id` (UUID vom Client, eindeutig je Athlet — Idempotenzschlüssel und
   `external_id` beim Strava-Upload), `Ride.start_date_utc` (echte UTC für den Abgleich;
@@ -252,6 +252,11 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   ob eine Fahrt schon da ist**: `external_id`, sonst Startzeit ± 2 min (UTC; Altfahrten
   über Ortszeit) und Strecke ± 5 %. Beim Datei-Import → 409 `duplicate_ride`, beim
   Strava-Import → nur verknüpfen (siehe unten).
+  **Aus den Gesundheitsdaten des Telefons** (`HEALTH_SOURCES`) kommt oft eine zweite Aufzeichnung derselben
+  Fahrt, weil die Uhr mitläuft. Für sie gilt zusätzlich `find_overlapping_ride()`: liegt die halbe kürzere
+  Fahrt in einer vorhandenen, ist es dieselbe. Bei einer Datei, die jemand aussucht, rät der Import nicht.
+  Die Store-App liest die Gesundheitsdaten und schickt eine TCX, der Server spricht nie mit Apple oder Google;
+  `device_name` nennt die App oder Uhr, aus der die Fahrt kommt.
   **`api/ride_figures.py` ist die einzige Quelle für Fahrzeit, Höhenmeter und Leistung**
   (`Ride.moving_time`, `ascent_m`, `avg_watts`; leer = unbekannt, nie geschätzt): von Strava
   `figures_from_strava()` (Watt nur bei `device_watts`, sonst ist es Stravas Schätzung), aus

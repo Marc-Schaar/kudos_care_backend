@@ -31,10 +31,10 @@ from app_auth.models import Profile
 from app_maintenance.models import Bike
 
 from .. import ride_source
-from ..models import Ride, RideSource
+from ..models import HEALTH_SOURCES, Ride, RideSource
 from .bulk_import import settle_later, thin
 from .ride_files import ParsedRide
-from .ride_matching import find_matching_ride
+from .ride_matching import find_matching_ride, find_overlapping_ride
 from .services import (
     GeoSimplifyService,
     enrich_ride,
@@ -103,6 +103,7 @@ def ingest_file(
     aero_positions: list | None = None,
     indoor: str | None = None,
     bulk: bool = False,
+    device_name: str = "",
 ) -> IngestResult:
     """
     Legt eine Fahrt aus einer Datei an. `aero_positions` sind die Positionsmarken aus
@@ -140,6 +141,10 @@ def ingest_file(
             start_local=start_local,
             distance_m=parsed.distance_m,
         )
+        if duplicate is None and source in HEALTH_SOURCES:
+            duplicate = find_overlapping_ride(
+                profile, start_utc=parsed.start_utc, elapsed_s=parsed.elapsed_s
+            )
         if duplicate is not None:
             raise DuplicateRide(duplicate)
 
@@ -160,6 +165,7 @@ def ingest_file(
             track=_track(parsed),
             aero_positions=aero_positions or [],
             indoor=indoor,
+            device_name=device_name if source in HEALTH_SOURCES else "",
         )
         ride.save()
         ride_source.store(ride, content, parsed.format)

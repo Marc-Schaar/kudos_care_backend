@@ -301,7 +301,8 @@ class ActivityImportView(APIView):
                                   any_sport?
 
     Eine Fahrt aus dem Radcomputer (`source=recorder`) oder als GPX/TCX/FIT-Datei
-    (`source=file`). 201 mit der neuen Fahrt; 200 mit der vorhandenen, wenn diese
+    (`source=file`) oder aus Apple Health und Health Connect, in der Store-App zu einer
+    Datei gemacht (`source=apple_health|health_connect`, dazu `device_name`). 201 mit der neuen Fahrt; 200 mit der vorhandenen, wenn diese
     `external_id` schon importiert ist; 409 `duplicate_ride`, wenn dieselbe Fahrt
     schon da ist (etwa von Strava, weil das Gerät sie selbst hochgeladen hat).
     400 `not_cycling`, wenn die Datei eine andere Sportart nennt; mit `any_sport` gilt sie
@@ -351,6 +352,7 @@ class ActivityImportView(APIView):
                 aero_positions=data.get("aero_positions"),
                 indoor=data.get("indoor"),
                 bulk=data["bulk"],
+                device_name=data.get("device_name", ""),
             )
         except DuplicateRide as exc:
             return Response(
@@ -366,7 +368,8 @@ class ActivityImportView(APIView):
 
 class ActivityImportCheckView(APIView):
     """
-    POST /api/activities/import/check/  {rides: [{external_id, start, distance_m?}, ...]}
+    POST /api/activities/import/check/
+    {rides: [{external_id, start, distance_m?, elapsed_s?}, ...]}
 
     Vor dem Mitbringen vieler Fahrten: welche davon sind schon da? Antwort
     `{known: [external_id, ...]}`. So nennt die App die richtige Zahl, bevor sie etwas

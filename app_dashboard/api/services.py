@@ -26,6 +26,7 @@ from app_radcomputer.models import RadcomputerSettings
 from core.region import answer_language, distance, rain, speed, temperature
 
 from ..models import (
+    HEALTH_SOURCES,
     IndoorMount,
     Ride,
     RideSource,
@@ -35,7 +36,7 @@ from ..models import (
 )
 from .ride_figures import FIELDS as FIGURES
 from .ride_figures import figures_from_strava
-from .ride_matching import find_matching_ride
+from .ride_matching import find_matching_ride, find_overlapping_ride
 from .ride_rain import (
     SOURCE_ROUTE,
     build_ride_rain,
@@ -502,6 +503,13 @@ def link_to_local_ride(activity_data: dict, profile) -> Ride | None:
             start_local=parse_datetime(activity_data.get("start_date_local") or ""),
             distance_m=activity_data.get("distance"),
             queryset=Ride.objects.filter(strava_id__isnull=True),
+        ) or find_overlapping_ride(
+            profile,
+            start_utc=parse_datetime(activity_data.get("start_date") or ""),
+            elapsed_s=activity_data.get("elapsed_time"),
+            queryset=Ride.objects.filter(
+                strava_id__isnull=True, source__in=HEALTH_SOURCES
+            ),
         )
         if local is None:
             return None

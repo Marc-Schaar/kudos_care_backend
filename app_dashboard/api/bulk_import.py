@@ -12,6 +12,7 @@ bestellt deshalb einen Abschluss in `SETTLE_AFTER_S`, und nur der letzte tut etw
 """
 
 import uuid
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta
 from math import ceil
 
@@ -19,8 +20,13 @@ from django.db import transaction
 
 from app_auth.models import Profile
 
-from ..models import Ride, RideSource
-from .ride_matching import START_TOLERANCE, same_distance
+from ..models import HEALTH_SOURCES, Ride, RideSource
+from .ride_matching import (
+    LONGEST_RIDE,
+    START_TOLERANCE,
+    same_distance,
+    shared_time,
+)
 
 SETTLE_AFTER_S = 45
 #: Läuft das Nachholen von Wetter schon, sieht es die neuen Fahrten nicht: später nochmal.
@@ -73,7 +79,9 @@ def settle(profile_id: int, ride_id: int) -> str:
     if profile is None:
         return "kein Konto"
     newer = Ride.objects.filter(
-        athlete_id=profile_id, source=RideSource.FILE, pk__gt=ride_id
+        athlete_id=profile_id,
+        source__in=[RideSource.FILE, *HEALTH_SOURCES],
+        pk__gt=ride_id,
     )
     if newer.exists():
         return "überholt"
@@ -90,32 +98,45 @@ def settle(profile_id: int, ride_id: int) -> str:
 def already_here(profile: Profile, found: list[dict]) -> list[uuid.UUID]:
     """
     Welche der gefundenen Fahrten gibt es schon? Nach `external_id` und sonst wie
-    `ride_matching.find_matching_ride()` nach Start und Strecke, aber in einem Rutsch.
+    `ride_matching.find_matching_ride()` nach Start und Strecke, aber in einem Rutsch. Mit
+    `elapsed_s` (Gesundheitsdaten) zählt auch eine Fahrt, die in dieser Zeit schon lief.
 
     Fahrten von vor `start_date_utc` kennen nur die Ortszeit und fallen hier durch; der
     Import selbst erkennt sie.
     """
-    starts = [item["start"] for item in found]
     window = Ride.objects.filter(athlete=profile)
     ids = set(
         window.filter(
             external_id__in=[item["external_id"] for item in found]
         ).values_list("external_id", flat=True)
     )
-    stored: dict[int, list[tuple[datetime, float | None]]] = {}
-    for start, distance in window.filter(
-        start_date_utc__gte=min(starts) - START_TOLERANCE,
-        start_date_utc__lte=max(starts) + START_TOLERANCE,
-    ).values_list("start_date_utc", "distance"):
-        stored.setdefault(_slot(start), []).append((start, distance))
+    first = min(item["start"] for item in found)
+    last = max(_end(item) for item in found)
+    stored = list(
+        window.filter(
+            start_date_utc__gt=first - LONGEST_RIDE,
+            start_date_utc__lte=last + START_TOLERANCE,
+        )
+        .order_by("start_date_utc")
+        .values_list("start_date_utc", "elapsed_time", "distance")
+    )
+    starts = [start for start, _, _ in stored]
+
+    def between(earliest: datetime, latest: datetime):
+        return stored[bisect_left(starts, earliest) : bisect_right(starts, latest)]
 
     def matches(item: dict) -> bool:
-        slot = _slot(item["start"])
-        return any(
-            abs(start - item["start"]) <= START_TOLERANCE
-            and same_distance(distance, item.get("distance_m"))
-            for near in (slot - 1, slot, slot + 1)
-            for start, distance in stored.get(near, ())
+        start, seconds = item["start"], item.get("elapsed_s")
+        if any(
+            same_distance(distance, item.get("distance_m"))
+            for _, _, distance in between(
+                start - START_TOLERANCE, start + START_TOLERANCE
+            )
+        ):
+            return True
+        return bool(seconds) and any(
+            shared_time(start, seconds, other, elapsed or 0)
+            for other, elapsed, _ in between(start - LONGEST_RIDE, _end(item))
         )
 
     return [
@@ -125,8 +146,5 @@ def already_here(profile: Profile, found: list[dict]) -> list[uuid.UUID]:
     ]
 
 
-_SLOT = max(START_TOLERANCE, timedelta(minutes=1)).total_seconds()
-
-
-def _slot(moment: datetime) -> int:
-    return int(moment.timestamp() // _SLOT)
+def _end(item: dict) -> datetime:
+    return item["start"] + timedelta(seconds=item.get("elapsed_s") or 0)

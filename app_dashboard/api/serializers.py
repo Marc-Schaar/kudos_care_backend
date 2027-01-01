@@ -9,7 +9,7 @@ from app_auth.models import StravaConnection
 from app_maintenance.models import Bike
 from app_radcomputer.serializers import RIDE_SPORT_TYPES
 
-from ..models import IndoorMount, Ride, RideSource, StravaUpload
+from ..models import HEALTH_SOURCES, IndoorMount, Ride, RideSource, StravaUpload
 from .aero import validate_markers
 from .ride_outline import outline
 
@@ -160,7 +160,12 @@ class RideImportSerializer(StravaOptionsMixin):
 
     file = serializers.FileField()
     source = serializers.ChoiceField(
-        choices=[RideSource.RECORDER, RideSource.FILE], default=RideSource.FILE
+        choices=[RideSource.RECORDER, RideSource.FILE, *HEALTH_SOURCES],
+        default=RideSource.FILE,
+    )
+    # Nur aus den Gesundheitsdaten: welche App oder Uhr aufgezeichnet hat.
+    device_name = serializers.CharField(
+        required=False, allow_blank=True, max_length=120
     )
     external_id = serializers.UUIDField(required=False, allow_null=True)
     bike = _BikeField(required=False, allow_null=True)
@@ -179,6 +184,11 @@ class _FoundRideSerializer(serializers.Serializer):
     external_id = serializers.UUIDField()
     start = serializers.DateTimeField()
     distance_m = serializers.FloatField(required=False, allow_null=True, min_value=0)
+    # Nur für Fahrten aus den Gesundheitsdaten: dann zählt auch, ob in dieser Zeit schon
+    # eine andere Aufzeichnung lief (`ride_matching.find_overlapping_ride`).
+    elapsed_s = serializers.FloatField(
+        required=False, allow_null=True, min_value=0, max_value=7 * 24 * 3600
+    )
 
 
 class ImportCheckSerializer(serializers.Serializer):

@@ -85,6 +85,7 @@ class CurrentUserSettingsTests(APITestCase):
         response = self.client.get("/api/strava/me/")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["profile_id"], self.profile.pk)
         self.assertTrue(response.data["needs_email"])
         self.assertEqual(response.data["email"], "")
         self.assertTrue(response.data["email_notifications_enabled"])
