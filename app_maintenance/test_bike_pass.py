@@ -138,15 +138,22 @@ class PublicPageTests(PassScenario):
         self.sheet()
         self.assertFalse(BikePass.objects.exists())
 
-    def test_a_strava_bike_needs_its_own_title(self):
-        """Der Name kommt dann von Strava."""
+    def test_the_title_is_the_name_of_the_bike(self):
+        """Auch bei einem Rad aus Strava, und auch wenn früher ein eigener Titel dastand."""
         self.bike.strava_bike_id = "b77"
         self.bike.save()
-        res = self.client.post(self.url("link/"))
-        self.assertEqual((res.status_code, res.data["code"]), (400, "title_required"))
-        self.client.patch(self.url(), {"title": "Canyon Endurace"}, format="json")
-        self.publish()
-        self.assertEqual(self.sheet()["title"], "Canyon Endurace")
+        BikePass.objects.create(bike=self.bike, title="Canyon Endurace")
+        self.assertEqual(self.client.get(self.url()).data["title"], "Testrad")
+        token = self.publish()
+        res = self.client.get(f"/api/pass/{token}/")
+        self.assertEqual(res.data["sheet"]["title"], "Testrad")
+
+    def test_renaming_on_the_pass_renames_the_bike(self):
+        self.client.patch(self.url(), {"title": " Grizl "}, format="json")
+        self.bike.refresh_from_db()
+        self.assertEqual(self.bike.name, "Grizl")
+        self.client.patch(self.url(), {"title": ""}, format="json")
+        self.assertEqual(self.sheet()["title"], "Grizl")
 
     def test_places_say_where_they_sit_and_what_the_owner_calls_them(self):
         places = {p["title"]: p["label"] for p in self.sheet()["places"]}
