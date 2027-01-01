@@ -45,6 +45,14 @@ class ParseRideFileTests(SimpleTestCase):
         self.assertEqual(ride.start_utc, SUMMER)
         self.assertEqual(ride.distance_m, 2500.0)
 
+    def test_nan_in_a_file_is_no_number(self):
+        """Gespeichert ließe sich die Fahrtenliste nicht mehr ausliefern."""
+        for broken in (float("nan"), float("inf")):
+            with self.subTest(broken=broken):
+                ride = parse_ride_file(make_tcx(SUMMER, lap_distance=broken), "x.tcx")
+
+                self.assertEqual(ride.distance_m, 1500.0)
+
     def test_fit_with_the_real_decoder(self):
         ride = parse_ride_file(make_fit(SUMMER, total_distance=2600.0), "x.fit")
 

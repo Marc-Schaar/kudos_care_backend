@@ -47,12 +47,27 @@ STRAVA_DATA_MESSAGE = gettext_lazy(
     "bleiben."
 )
 
+STRAVA_SHARING_CODE = "strava_data_private"
+
+STRAVA_SHARING_MESSAGE = gettext_lazy(
+    "Diese Fahrt kommt von Strava. Stravas Regeln erlauben nicht, sie von hier aus mit "
+    "anderen zu teilen."
+)
+
 Window = tuple  # (start | None, end | None), wie in app_maintenance/api/usage.py
 
 
 def strava_data_response() -> Response:
     return Response(
         {"error": STRAVA_DATA_MESSAGE, "code": STRAVA_DATA_CODE},
+        status=status.HTTP_403_FORBIDDEN,
+    )
+
+
+def strava_sharing_response() -> Response:
+    """Nichts aus Strava geht an andere, auch nicht mit Einwilligung (API Policy §5.10)."""
+    return Response(
+        {"error": STRAVA_SHARING_MESSAGE, "code": STRAVA_SHARING_CODE},
         status=status.HTTP_403_FORBIDDEN,
     )
 

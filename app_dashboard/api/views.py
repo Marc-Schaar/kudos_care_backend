@@ -41,6 +41,7 @@ from ..models import Ride, RideSource, StravaUpload, StravaUploadStatus
 from .aero import localized, ride_aero
 from .ingest import DuplicateRide, IngestResult, ingest_file, ingest_manual
 from .ride_files import RideFileError, parse_ride_file
+from .ride_picture import ride_picture
 from .ride_rain import ride_precipitation
 from .ride_window import ride_window
 from .serializers import (
@@ -53,7 +54,11 @@ from .serializers import (
 )
 from .services import build_ride_summary_prompt, set_indoor
 from .strava_disconnect import disconnect_strava
-from .strava_policy import ride_has_strava_data, strava_data_response
+from .strava_policy import (
+    ride_has_strava_data,
+    strava_data_response,
+    strava_sharing_response,
+)
 from .strava_upload import can_upload, push_ride_edit, queue_upload
 from .tasks import (  # noqa: F401 (Celery-Registrierung)
     run_strava_sync,
@@ -682,6 +687,27 @@ class ActivityAfterRideView(APIView):
             Ride.objects.select_related("bike"), id=id, athlete__user=request.user
         )
         return Response(after_ride(ride))
+
+
+class ActivityPictureView(APIView):
+    """
+    GET /api/activities/{id}/picture/
+
+    Höhenprofil, Form der Strecke und Uhrzeit für das Bild der Fahrt (`ride_picture()`).
+    Nur der eigenen Fahrt und nur für den Besitzer; das Bild entsteht im Browser.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, id):
+        ride = get_object_or_404(
+            Ride.objects.select_related("bike", "streams"),
+            id=id,
+            athlete__user=request.user,
+        )
+        if ride_has_strava_data(ride):
+            return strava_sharing_response()
+        return Response(ride_picture(ride))
 
 
 class ActivityWearImpactView(APIView):

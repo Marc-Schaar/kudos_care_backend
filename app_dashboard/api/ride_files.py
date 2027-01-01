@@ -294,10 +294,13 @@ def _parse_time(text: str | None) -> datetime | None:
 
 
 def _float(text: str | None) -> float | None:
+    """„NaN“ und „INF“ sind für `float()` Zahlen, für JSON nicht: eine solche Datei
+    legte sonst die ganze Fahrtenliste lahm."""
     try:
-        return float(text) if text not in (None, "") else None
+        value = float(text) if text not in (None, "") else None
     except ValueError:
         return None
+    return value if value is not None and math.isfinite(value) else None
 
 
 # ── XML (GPX, TCX) ──────────────────────────────────────────────────────────
