@@ -162,6 +162,22 @@ def _step(water_mm: float, rate_mm_h: float | None, evaporation: float) -> float
     return max(0.0, water_mm - evaporation / 4)
 
 
+def road_water(rows: list[dict]) -> list[float]:
+    """
+    Der Wasserfilm am Ende jeder Stunde, für eine lückenlose Reihe von Stundenwerten.
+    Open-Meteo nennt zu jedem Zeitstempel den Regen der Stunde **davor**, genau so wird hier
+    fortgeschrieben.
+    """
+    water = 0.0
+    films = []
+    for row in rows:
+        evaporation = _hour_evaporation(row)
+        for _quarter in range(4):
+            water = _step(water, row.get("precipitation"), evaporation)
+        films.append(water)
+    return films
+
+
 def _quarter_factor(rate_mm_h: float | None, water_mm: float) -> float:
     return max(rain_tier(rate_mm_h), road_factor(water_mm))
 

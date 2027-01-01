@@ -1,6 +1,6 @@
 import copy
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import date, datetime
 
 from django.db.models import Max, Q
@@ -907,34 +907,56 @@ def get_new_component_warnings(
     bikes = Bike.objects.filter(athlete=profile, retired=False)
     if bike is not None:
         bikes = bikes.filter(pk=bike.pk)
+    return [
+        entry
+        for b in bikes
+        for entry in _due_entries(b)
+        if _entry_status(entry)
+        != (
+            entry["interval"] if "interval" in entry else entry["component"]
+        ).last_warn_notified_status
+    ]
 
+
+def _entry_status(entry: dict) -> str:
+    if "interval" in entry:
+        return entry["due"]["status"]
+    return entry["wear"]["warn_status_overall"]
+
+
+def _due_entries(bike: Bike) -> Iterator[dict]:
+    """Alles am Rad, was bald fällig oder überfällig ist, ob schon gemeldet oder nicht."""
     alerting = (WarnLevel.WARN, WarnLevel.CRITICAL)
-    results = []
-    for b in bikes:
-        slots = (
-            ComponentSlot.objects.on_bike(b)
-            .select_related("template")
-            .prefetch_related("components__periods", "components__checks")
+    slots = (
+        ComponentSlot.objects.on_bike(bike)
+        .select_related("template")
+        .prefetch_related("components__periods", "components__checks")
+    )
+    ledger = RideLedger.for_bike(bike.pk)
+    for slot in slots:
+        comp = slot.mounted_component
+        if comp is None:
+            continue
+        wear = compute_wear(comp, ledger)
+        if wear["warn_status_overall"] in alerting:
+            yield {"bike": bike, "slot": slot, "component": comp, "wear": wear}
+    for interval in _intervals_on_bike(bike):
+        due = interval_due(interval, ledger)
+        if due["status"] in alerting:
+            yield {"bike": bike, "interval": interval, "due": due}
+
+
+def overdue_names(bike: Bike) -> list[str]:
+    """Was am Rad überfällig ist, beim Namen. Leer heißt: nichts überfällig."""
+    return [
+        (
+            entry["interval"].display_label
+            if "interval" in entry
+            else entry["slot"].display_name
         )
-        ledger = RideLedger.for_bike(b.pk)
-        for slot in slots:
-            comp = slot.mounted_component
-            if comp is None:
-                continue
-            wear = compute_wear(comp, ledger)
-            status = wear["warn_status_overall"]
-            if status in alerting and status != comp.last_warn_notified_status:
-                results.append(
-                    {"bike": b, "slot": slot, "component": comp, "wear": wear}
-                )
-        for interval in _intervals_on_bike(b):
-            due = interval_due(interval, ledger)
-            if (
-                due["status"] in alerting
-                and due["status"] != interval.last_warn_notified_status
-            ):
-                results.append({"bike": b, "interval": interval, "due": due})
-    return results
+        for entry in _due_entries(bike)
+        if _entry_status(entry) == WarnLevel.CRITICAL
+    ]
 
 
 def get_predicted_unsafe_bikes(profile: Profile) -> list[dict]:

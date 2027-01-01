@@ -41,6 +41,7 @@ from .aero import localized, ride_aero
 from .ingest import DuplicateRide, IngestResult, ingest_file, ingest_manual
 from .ride_files import RideFileError, parse_ride_file
 from .ride_rain import ride_precipitation
+from .ride_window import ride_window
 from .serializers import (
     ManualRideSerializer,
     RideImportSerializer,
@@ -510,6 +511,26 @@ class ActivityAeroView(APIView):
         )
         refresh = request.query_params.get("refresh") == "true"
         return Response(localized(ride_aero(ride, profile, refresh=refresh)))
+
+
+class RideWindowView(APIView):
+    """
+    GET /api/ride-window/ — „Heute fahren?": das beste Zeitfenster für heute (oder morgen,
+    wenn heute nichts mehr geht) mit den Stunden des Tages, für die Startseite.
+
+    Ein Ausfall von Open-Meteo ist kein Fehler: `status` sagt, warum `outlook` leer ist.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        found = ride_window(profile_for(request))
+        return Response(
+            {
+                "status": found.status,
+                "outlook": found.outlook.as_dict() if found.outlook else None,
+            }
+        )
 
 
 class ActivityAeroHistoryView(APIView):

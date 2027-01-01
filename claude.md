@@ -620,6 +620,15 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   (`status: consent_required`); `out_of_range`/`no_location`/`unavailable` erklären das
   Fehlen. Das Wetter verändert die Verschleiß-Projektion bewusst **nicht** — es ist eine
   Vorhersage über eine Vorhersage.
+  **„Heute fahren?"** (`GET ride-window/` → `app_dashboard/api/ride_window.py`, frei, ohne Pro):
+  das beste Zeitfenster für heute, oder morgen, wenn heute nichts mehr geht oder schon gefahren
+  wurde, dazu der nächste gute Tag. Jede Stunde bekommt Störpunkte (Regen, nasse Straße aus
+  `road_wetness.road_water()`, Kälte, Hitze, Wind, Dunkelheit); Gewitter, Schnee, Glätte und Sturm
+  schließen sie aus. Übliche Startzeiten (Werktag und Wochenende getrennt) gehen vor, auch im
+  Dunkeln. Reine Funktionen, getestet ohne Netz. **Open-Meteo nennt Regen und Wettercode am Ende der
+  Stunde, für die sie gelten**, Temperatur und Wind sind Augenblickswerte. Ausgegeben werden nur
+  Daten und Schlüssel, Sätze baut der Client; die Nachricht am Morgen hat ihre eigenen
+  (`app_notifications/ride_tip.py`).
   `MaintenanceInterval.status()`/`usage_ratio()` haben dafür dasselbe `extra_km` wie
   `compute_wear()`; ohne das tauchte "Kette ölen alle 300 km" in keiner Prognose auf.
   `api/bike_assistant.py`: **„Kudo"**, der KI-Assistent fürs Bike-Anlegen.
@@ -888,19 +897,20 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   liest; nur die Formulierung steht an beiden Stellen. Design prüfen ohne Versand:
   `python manage.py preview_emails --text --open` (schickt die Beispieldaten durch
   dieselben Helfer und gibt den Betreff mit aus). `send_templated_email()` gibt bei
-  Opt-out/fehlender E-Mail/Versandfehler `False` zurück statt zu werfen. Drei E-Mail-Typen, alle über `tasks.py`: (1) Willkommens-Mail
-  (`send_welcome_email_task`) — automatisch bei Erstanmeldung (Hook in
+  Opt-out/fehlender E-Mail/Versandfehler `False` zurück statt zu werfen. Die Willkommens-Mail
+  (`send_welcome_email_task`) geht automatisch bei Erstanmeldung (Hook in
   `app_auth/api/views.py::StravaAuthCallbackView`), rückwirkend für Bestandsnutzer per
-  Admin-Action "Willkommens-E-Mail senden" auf `ProfileAdmin`; (2) Komponenten-Warnung
+  Admin-Action "Willkommens-E-Mail senden" auf `ProfileAdmin`.
+  **Höchstens eine Nachricht am Tag** (`daily.py`, Stand je Profil in `NoticeState`), über alle
+  Anlässe und Wege zusammen: (1) Fahrtipp, (2) Komponenten-Warnung
   (warn/critical, gebündelt als eine Sammel-Mail statt einer Mail pro Komponente;
   **Pflege-Intervalle gehören mit hinein** — `services.interval_due()` →
   `presentation.interval_line()`, bis Dezember 2026 fehlten sie und „Kette ölen“ meldete
   sich nie) — zwei Auslöser teilen sich denselben Dedupe (`last_warn_notified_status`
   an Teil bzw. Intervall): sofort nach
-  einer Fahrt (`check_component_warnings_for_bike`, siehe Hook in `app_maintenance`) und
-  täglich als Sicherheitsnetz für rein kalenderbasierte Fälle ohne neue Fahrt
-  (`check_component_warnings`, Celery Beat); (3) Fahrt-Vorhersage
-  (`check_bike_unsafe_predictions`, täglich) — sagt aus dem Ride-Verlauf eines Bikes (Median
+  einer Fahrt (`check_component_warnings_for_bike` → `after_ride_notice()`, siehe Hook in
+  `app_maintenance`) und am nächsten Morgen, wenn der Tag schon eine Nachricht hatte oder etwas
+  allein durch die Zeit fällig wird; (3) Fahrt-Vorhersage (Pro) — sagt aus dem Ride-Verlauf eines Bikes (Median
   der Tage-Lücken zwischen den letzten Fahrten, siehe
   `app_dashboard/api/services.py::ride_rhythm`, die einzige Quelle für Fahrtrhythmus und
   -strecke; `predict_next_ride_date`/`_km` sind dünne Wrapper) das nächste voraussichtliche
@@ -913,7 +923,25 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Pause ist das vorhergesagte Datum immer „heute“, die Mail käme sonst täglich. Warum ein Rad keine Mail bekommt, zeigt
   `python manage.py notification_diagnose [--profile ID]` (verschickt nichts, keine
   Adressen im Output), auf dem Server per Workflow `notification_diagnose.yml` samt
-  Supervisor-Status von Worker und Beat. `tasks.py` liegt
+  Supervisor-Status von Worker und Beat.
+  **Der Morgen** (`send_morning_notices`, Beat jede Stunde → `run_morning()`) nimmt die Profile,
+  bei denen es gerade 7 Uhr ist (`Profile.timezone`, meldet die App; am Wochenende 8), und holt
+  bis zu vier Stunden nach. Was zusammenkommt, steht in einer Nachricht. Erst wird der Tag
+  belegt (`NoticeState.claim()`), dann verschickt, dann gilt es als gemeldet; scheitert der
+  Versand, gibt `release()` den Tag wieder frei.
+  **Weg:** an die angemeldeten Geräte (`web_push.py`), sonst als Mail. Nach einer Fahrt klingelt
+  ein Gerät nur zwischen 7 und 21 Uhr Ortszeit. Der Fahrtipp geht nie als Mail.
+  **Fahrtipp** (`ride_tip.py`, Schalter `ride_tips_enabled`): nur bei gutem Fenster aus
+  `app_dashboard/api/ride_window.py`, nur wenn der Nutzer nach seinem Abstand wieder dran ist
+  oder danach nichts Gutes kommt, nach 30 Tagen Pause gar nicht, nach einem Hinweis ohne Fahrt
+  drei Tage Ruhe.
+  **Web Push** (`GET|POST|DELETE /api/notifications/push/`): eigene Umsetzung von RFC 8291/8292
+  mit `cryptography`, geprüft am Beispiel aus dem RFC. Der Server-Schlüssel (`PushKey`) entsteht
+  beim ersten Gebrauch und liegt mit `FIELD_ENCRYPTION_KEYS` verschlüsselt in der Datenbank,
+  einzurichten ist nichts. Der Endpoint kommt vom Nutzer, deshalb nur die Dienste der
+  Browserhersteller (`is_push_service()`, sonst SSRF) und keine Weiterleitungen. 404/410 löscht
+  das Gerät. Endpoint und Inhalt nie loggen. Die Store-Apps können das nicht, dafür braucht es
+  FCM und APNs. `tasks.py` liegt
   bewusst auf oberster Ebene statt unter `api/` (siehe Celery-Autodiscover-Hinweis unten).
 - **`app_strava_webhook`** — Strava-Push-Webhook, Endpoint **außerhalb** von `/api/`:
   `/strava/webhook/`. `GET` = Subscription-Challenge, `POST` → Celery-Task
@@ -987,11 +1015,11 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Pro — **zum Verkaufsstart** ausführen, nicht beim Deploy, damit das Jahr ab dann zählt;
   wiederholbar, `--profile ID` für Einzelne. Einrichtung: `kudos_care_frontend/docs/einrichtung/pro-paddle.md`.
   **Was Pro ist** (`HasPro` an der View): `activities/<id>/summary|wear-impact|aero/`,
-  `activities/aero-history/`, `bikes/<id>/next-ride|stats|condition-report/`,
+  `activities/aero-history/`, `ride-window/`, `notifications/push/`, `bikes/<id>/next-ride|stats|condition-report/`,
   `components/<id>/weather-explanation|check-instructions/`, `assemblies/<id>/links/`,
   ein **zweiter** Laufradsatz derselben Gruppe (im Create, Wechseln zwischen vorhandenen
-  bleibt frei, sonst säße nach dem Abo-Ende ein Satz fest) und die Vorhersage-Mails
-  (`check_bike_unsafe_predictions`). **Nie Pro:** Strava-Funktionen (Policy §5.8),
+  bleibt frei, sonst säße nach dem Abo-Ende ein Satz fest) und die Vorhersage in der
+  Nachricht am Morgen. **Nie Pro:** Strava-Funktionen (Policy §5.8),
   Warn-Mails, Ampel, Datenexport, Kontolöschung. `me/` liefert `pro`, der Export die
   Entitlements.
 - **`core`** — Projekt-Config: `settings.py`, `urls.py`, `celery.py`.
@@ -1118,8 +1146,7 @@ gespeicherten Orte unlesbar — gehört ins Backup der `.env`), `EMAIL_BACKEND` 
 gehen synchron im Request raus), `THROTTLE_AUTH_LOGIN`/`THROTTLE_AUTH_EMAIL`/`THROTTLE_DATA_EXPORT` (Default
 `10/min`/`5/min`/`10/hour`), `RIDE_FILES_ROOT` (Default `<BASE_DIR>/ride_files`; die Originaldateien
 selbst erfasster Fahrten — **nie in ein ausgeliefertes Verzeichnis legen**, gehört ins
-Backup), `FRONTEND_URL` (Basis für die Links in E-Mails; **ohne `DEBUG` Pflicht** — fehlt der Wert, bricht der Start mit `ImproperlyConfigured` ab. Vorher griff still `http://localhost:3000`, wodurch **jede Produktions-Mail auf den Rechner des Empfängers verlinkte**; aufgefallen ist das erst an echten Mails. Dev-Default ist jetzt `http://localhost:4200`, wo `ng serve` läuft), `MAINTENANCE_EMAIL_CHECK_HOUR` (Default `7`, Stunde der
-täglichen `app_notifications`-Checks). Die AI-Keys werden nur für die optionale
+Backup), `FRONTEND_URL` (Basis für die Links in E-Mails; **ohne `DEBUG` Pflicht** — fehlt der Wert, bricht der Start mit `ImproperlyConfigured` ab. Vorher griff still `http://localhost:3000`, wodurch **jede Produktions-Mail auf den Rechner des Empfängers verlinkte**; aufgefallen ist das erst an echten Mails. Dev-Default ist jetzt `http://localhost:4200`, wo `ng serve` läuft), `MAINTENANCE_EMAIL_CHECK_HOUR` (Default `7`, Stunde **beim Nutzer**, ab der die Nachricht am Morgen kommt). Die AI-Keys werden nur für die optionale
 KI-Erklärung gebraucht — ohne sie liefert der Endpoint kontrolliert 503, der Rest der App
 funktioniert unabhängig davon; E-Mail-Versand ist analog fehlertolerant
 (`send_templated_email()` loggt und gibt `False` zurück statt zu werfen, auch bei fehlenden

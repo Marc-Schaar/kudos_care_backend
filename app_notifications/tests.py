@@ -23,11 +23,10 @@ from app_maintenance.models import (
 )
 from app_notifications.services import html_to_plaintext, send_templated_email
 from app_notifications.tasks import (
-    check_bike_unsafe_predictions,
-    check_component_warnings,
     check_component_warnings_for_bike,
     send_welcome_email_task,
 )
+from app_notifications.testing import already_told, next_morning
 
 
 def _make_profile(user, strava_athlete_id=80001, email_enabled=True):
@@ -199,7 +198,7 @@ class CheckComponentWarningsTests(ComponentWarningDigestTestsBase):
         bike = self._make_bike("cw1")
         _, component = self._make_overdue_component(bike)
 
-        check_component_warnings()
+        next_morning()
 
         self.assertEqual(len(mail.outbox), 1)
         component.refresh_from_db()
@@ -214,7 +213,7 @@ class CheckComponentWarningsTests(ComponentWarningDigestTestsBase):
         # 29 Tage mit fünf Fahrten zu je 20 km, erlaubt sind 50 km (31 mi).
         self._make_overdue_component(bike, warn_days=None, warn_km=50)
 
-        check_component_warnings()
+        next_morning()
 
         message = mail.outbox[0]
         self.assertEqual(message.subject, "Chain: 31 mi over")
@@ -226,10 +225,10 @@ class CheckComponentWarningsTests(ComponentWarningDigestTestsBase):
         bike = self._make_bike("cw2")
         self._make_overdue_component(bike)
 
-        check_component_warnings()
+        next_morning()
         self.assertEqual(len(mail.outbox), 1)
 
-        check_component_warnings()
+        next_morning()
         self.assertEqual(len(mail.outbox), 1)
 
     def test_escalation_resends_even_if_previously_notified(self):
@@ -240,7 +239,7 @@ class CheckComponentWarningsTests(ComponentWarningDigestTestsBase):
         component.last_warn_notified_status = "warn"
         component.save(update_fields=["last_warn_notified_status"])
 
-        check_component_warnings()
+        next_morning()
 
         self.assertEqual(len(mail.outbox), 1)
 
@@ -250,7 +249,7 @@ class CheckComponentWarningsTests(ComponentWarningDigestTestsBase):
         self._make_overdue_component(bike1, name="Kette")
         self._make_overdue_component(bike2, name="Bremsbeläge")
 
-        check_component_warnings()
+        next_morning()
 
         self.assertEqual(len(mail.outbox), 1)
         body = mail.outbox[0].alternatives[0][0]
@@ -263,7 +262,7 @@ class CheckComponentWarningsTests(ComponentWarningDigestTestsBase):
         bike = self._make_bike("cw5")
         self._make_overdue_component(bike)
 
-        check_component_warnings()
+        next_morning()
 
         self.assertEqual(len(mail.outbox), 0)
 
@@ -281,7 +280,7 @@ class CheckComponentWarningsForBikeTests(ComponentWarningDigestTestsBase):
 
         # Der taegliche Voll-Scan darf denselben, bereits gemeldeten Status nicht
         # erneut versenden — gemeinsamer Dedupe via last_warn_notified_status.
-        check_component_warnings()
+        next_morning()
         self.assertEqual(len(mail.outbox), 1)
 
     def test_only_reports_the_given_bike(self):
@@ -309,7 +308,8 @@ class CheckBikeUnsafePredictionsTests(ComponentWarningDigestTestsBase):
         # vorhergesagten Tag (heute+1) ratio 6/6=1.0 (critical).
         self._make_overdue_component(bike, warn_days=6, installed_days_ago=5)
 
-        check_bike_unsafe_predictions()
+        already_told(self.profile)
+        next_morning()
 
         self.assertEqual(len(mail.outbox), 1)
         bike.refresh_from_db()
@@ -322,7 +322,8 @@ class CheckBikeUnsafePredictionsTests(ComponentWarningDigestTestsBase):
         self._add_ride_history(bike)
         self._make_overdue_component(bike, warn_days=6, installed_days_ago=100)
 
-        check_bike_unsafe_predictions()
+        already_told(self.profile)
+        next_morning()
 
         self.assertEqual(len(mail.outbox), 0)
 
@@ -331,10 +332,11 @@ class CheckBikeUnsafePredictionsTests(ComponentWarningDigestTestsBase):
         self._add_ride_history(bike)
         self._make_overdue_component(bike, warn_days=6, installed_days_ago=5)
 
-        check_bike_unsafe_predictions()
+        already_told(self.profile)
+        next_morning()
         self.assertEqual(len(mail.outbox), 1)
 
-        check_bike_unsafe_predictions()
+        next_morning()
         self.assertEqual(len(mail.outbox), 1)
 
     def test_sends_when_next_ride_km_crosses_the_limit(self):
@@ -348,7 +350,8 @@ class CheckBikeUnsafePredictionsTests(ComponentWarningDigestTestsBase):
             bike, warn_days=None, installed_days_ago=100, warn_km=110
         )
 
-        check_bike_unsafe_predictions()
+        already_told(self.profile)
+        next_morning()
 
         self.assertEqual(len(mail.outbox), 1)
         body = mail.outbox[0].body
@@ -362,7 +365,8 @@ class CheckBikeUnsafePredictionsTests(ComponentWarningDigestTestsBase):
             bike, warn_days=None, installed_days_ago=100, warn_km=200
         )
 
-        check_bike_unsafe_predictions()
+        already_told(self.profile)
+        next_morning()
 
         self.assertEqual(len(mail.outbox), 0)
 
@@ -370,7 +374,8 @@ class CheckBikeUnsafePredictionsTests(ComponentWarningDigestTestsBase):
         bike = self._make_bike("up4")
         self._make_overdue_component(bike, warn_days=6, installed_days_ago=5)
 
-        check_bike_unsafe_predictions()
+        already_told(self.profile)
+        next_morning()
 
         self.assertEqual(len(mail.outbox), 0)
 
@@ -394,7 +399,7 @@ class IntervalNotificationTests(ComponentWarningDigestTestsBase):
         bike = self._make_bike("iv1")
         interval = self._make_interval(bike, done_days_ago=60)
 
-        check_component_warnings()
+        next_morning()
 
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn("Kette ölen", mail.outbox[0].subject)
@@ -402,13 +407,13 @@ class IntervalNotificationTests(ComponentWarningDigestTestsBase):
         interval.refresh_from_db()
         self.assertEqual(interval.last_warn_notified_status, "critical")
 
-        check_component_warnings()
+        next_morning()
         self.assertEqual(len(mail.outbox), 1)  # Dedupe wie bei Teilen
 
     def test_done_resets_dedupe_for_the_next_cycle(self):
         bike = self._make_bike("iv2")
         interval = self._make_interval(bike, done_days_ago=60)
-        check_component_warnings()
+        next_morning()
 
         lifecycle.log_interval_done(interval)
 
@@ -422,7 +427,7 @@ class IntervalNotificationTests(ComponentWarningDigestTestsBase):
             bike=bike, label="Bremsflüssigkeit", interval_days=730
         )
 
-        check_component_warnings()
+        next_morning()
 
         self.assertEqual(len(mail.outbox), 0)
 
@@ -432,7 +437,8 @@ class IntervalNotificationTests(ComponentWarningDigestTestsBase):
         # Heute 29/30 (warn), morgen 30/30 (critical).
         self._make_interval(bike, done_days_ago=29)
 
-        check_bike_unsafe_predictions()
+        already_told(self.profile)
+        next_morning()
 
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn("Kette ölen", mail.outbox[0].body)
@@ -451,7 +457,8 @@ class IntervalNotificationTests(ComponentWarningDigestTestsBase):
             bike, warn_days=6, installed_days_ago=5, name="Kette"
         )
 
-        check_bike_unsafe_predictions()
+        already_told(self.profile)
+        next_morning()
 
         self.assertEqual(len(mail.outbox), 1)
         body = mail.outbox[0].body

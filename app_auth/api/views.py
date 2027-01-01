@@ -240,6 +240,8 @@ class CurrentUserView(APIView):
             # abweicht.
             "language": profile.language,
             "units": profile.units,
+            "timezone": profile.timezone,
+            "ride_tips_enabled": profile.ride_tips_enabled,
         }
 
     @method_decorator(ensure_csrf_cookie)
@@ -287,10 +289,15 @@ class CurrentUserView(APIView):
             profile.auto_upload_to_strava = data["auto_upload_to_strava"]
             profile.save(update_fields=["auto_upload_to_strava"])
 
-        if region := data.keys() & {"language", "units"}:
-            for field in region:
+        if plain := data.keys() & {
+            "language",
+            "units",
+            "timezone",
+            "ride_tips_enabled",
+        }:
+            for field in plain:
                 setattr(profile, field, data[field])
-            profile.save(update_fields=sorted(region))
+            profile.save(update_fields=sorted(plain))
 
         if "rider_weight_kg" in data:
             profile.rider_weight_kg = data["rider_weight_kg"]

@@ -307,17 +307,14 @@ CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:63
 CELERY_TASK_SOFT_TIME_LIMIT = int(os.getenv("CELERY_TASK_SOFT_TIME_LIMIT", 480))
 CELERY_TASK_TIME_LIMIT = int(os.getenv("CELERY_TASK_TIME_LIMIT", 600))
 
-# Taegliche Wartungs-E-Mail-Checks (siehe app_notifications). Benoetigt einen laufenden
-# "celery -A core beat"-Prozess zusaetzlich zum Worker.
+# Die Nachricht am Morgen (app_notifications/daily.py): ab dieser Stunde **beim Nutzer**.
+# Der Lauf geht deshalb jede Stunde los und nimmt die, bei denen gerade Morgen ist.
+# Benoetigt einen laufenden "celery -A core beat"-Prozess zusaetzlich zum Worker.
 MAINTENANCE_EMAIL_CHECK_HOUR = int(os.getenv("MAINTENANCE_EMAIL_CHECK_HOUR", 7))
 CELERY_BEAT_SCHEDULE = {
-    "check-component-warnings-daily": {
-        "task": "app_notifications.tasks.check_component_warnings",
-        "schedule": crontab(hour=MAINTENANCE_EMAIL_CHECK_HOUR, minute=0),
-    },
-    "check-bike-unsafe-predictions-daily": {
-        "task": "app_notifications.tasks.check_bike_unsafe_predictions",
-        "schedule": crontab(hour=MAINTENANCE_EMAIL_CHECK_HOUR, minute=15),
+    "send-morning-notices": {
+        "task": "app_notifications.tasks.send_morning_notices",
+        "schedule": crontab(minute=5),
     },
 }
 
