@@ -5,7 +5,7 @@ from django.db import models
 
 from app_auth.models import Profile
 
-from .crypto import decrypt_json, encrypt_json
+from .crypto import InvalidToken, decrypt_json, encrypt_json
 
 
 class RadcomputerSettings(models.Model):
@@ -196,3 +196,98 @@ class SavedWorkout(models.Model):
 
     def __str__(self) -> str:
         return f"Training {self.id}"
+
+
+class LiveShare(models.Model):
+    """
+    „Standort teilen": wer den Link hat, sieht ohne Konto, wo jemand gerade fährt.
+
+    Eine Zeile gibt es nur, solange geteilt wird, höchstens eine je Profil: Beenden heißt
+    löschen. Alles, was einen Ort verrät (Spur, Position, geplante Strecke), steht nur
+    verschlüsselt in `ciphertext` und ist mit dem Ende der Fahrt weg. Regeln in `live.py`.
+    """
+
+    class State(models.TextChoices):
+        WAITING = "waiting"  # Link ist da, die Fahrt noch nicht
+        RIDING = "riding"
+        PAUSED = "paused"
+        FINISHED = "finished"
+
+    profile = models.OneToOneField(
+        Profile, on_delete=models.CASCADE, related_name="live_share"
+    )
+    token = models.CharField(max_length=32, unique=True)
+    # Selbst eingetippt. Nie aus Strava übernehmen, die Seite sehen Dritte.
+    name = models.CharField(max_length=40)
+    # Derselbe Link zeigt jede Fahrt, sonst endet er mit der ersten.
+    every_ride = models.BooleanField(default=False)
+
+    state = models.CharField(max_length=8, choices=State.choices, default=State.WAITING)
+    ride_id = models.UUIDField(null=True, blank=True)
+    bike = models.ForeignKey(
+        "app_maintenance.Bike",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    started_at = models.DateTimeField(null=True, blank=True)
+    paused_since = models.DateTimeField(null=True, blank=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    distance_m = models.PositiveIntegerField(default=0)
+    moving_s = models.PositiveIntegerField(default=0)
+    ciphertext = models.TextField(blank=True)
+
+    # Letzte Nachricht vom Lenker, und wann zuletzt jemand zugesehen hat.
+    received_at = models.DateTimeField(null=True, blank=True)
+    watched_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Geteilter Standort"
+        verbose_name_plural = "Geteilte Standorte"
+
+    @property
+    def whereabouts(self) -> "Whereabouts":
+        if not self.ciphertext:
+            return EMPTY_WHEREABOUTS
+        try:
+            return decrypt_json(self.ciphertext)
+        except InvalidToken:
+            # Nach einem Schlüsselwechsel: die nächste Nachricht bringt alles von vorn.
+            return EMPTY_WHEREABOUTS
+
+    @whereabouts.setter
+    def whereabouts(self, value: "Whereabouts") -> None:
+        self.ciphertext = encrypt_json(value)
+
+    def __str__(self) -> str:
+        return f"Geteilter Standort {self.pk}"
+
+
+class Whereabouts(TypedDict):
+    """Was einen Ort verrät. Liegt nur verschlüsselt in der Datenbank."""
+
+    # Flache Differenzen in 1e-5 Grad (rund 1 m), ein Drittel der Länge von Gradzahlen.
+    track: list[int]
+    here: list[float] | None
+    heading: float | None
+    fix_at: str | None
+    near_start: bool
+    route_id: str
+    route: list[int]
+    remaining_m: int | None
+    eta: str | None
+
+
+EMPTY_WHEREABOUTS: Whereabouts = {
+    "track": [],
+    "here": None,
+    "heading": None,
+    "fix_at": None,
+    "near_start": False,
+    "route_id": "",
+    "route": [],
+    "remaining_m": None,
+    "eta": None,
+}
