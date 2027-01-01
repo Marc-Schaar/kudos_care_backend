@@ -295,6 +295,8 @@ REST_FRAMEWORK = {
         "auth_email": os.getenv("THROTTLE_AUTH_EMAIL", "5/min"),
         "data_export": os.getenv("THROTTLE_DATA_EXPORT", "10/hour"),
         "guest_wind": os.getenv("THROTTLE_GUEST_WIND", "60/hour"),
+        "bike_pass": os.getenv("THROTTLE_BIKE_PASS", "60/min"),
+        "bike_claim": os.getenv("THROTTLE_BIKE_CLAIM", "10/min"),
     },
 }
 

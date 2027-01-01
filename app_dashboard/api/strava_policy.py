@@ -1,5 +1,5 @@
 """
-Keine KI auf Strava-Daten.
+Was mit Strava-Daten nicht geht: keine KI, und nichts davon an Dritte.
 
 Stravas API Policy (gültig ab 1. Juni 2026, §5.3) verbietet, Strava-Daten „directly or
 indirectly“ in den Betrieb einer KI-Anwendung zu geben, ausdrücklich auch als
@@ -15,6 +15,11 @@ hochgeladen wurde (`strava_id` gesetzt): ihre Werte stammen nicht von Strava.
 Trennt jemand Strava, sind die Fahrten weg, ihre km stecken aber in `prior_km` der
 Teile. Das ist weiter Abgeleitetes: `Component.has_strava_history` hält die Sperre.
 
+**An Dritte** darf gar nichts davon (§2.3, §5.10, §6.2): „displayed or disclosed … only to
+that user", ausdrücklich auch dann nicht, wenn der Nutzer zustimmt oder selbst auf
+„Teilen" drückt. Wer etwas öffentlich macht (Rad-Pass, geteilte Bilder), fragt deshalb
+`OwnRides`, welche Zahlen ohne Strava auskommen, und lässt die übrigen weg.
+
 Die Prüfung steht **vor** dem Cache: ein gespeicherter KI-Text zu Strava-Daten ist selbst
 abgeleitete Strava-Daten und wird nicht mehr ausgeliefert. Migration
 `app_maintenance/0033` hat die vorhandenen gelöscht.
@@ -22,6 +27,7 @@ abgeleitete Strava-Daten und wird nicht mehr ausgeliefert. Migration
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from typing import TYPE_CHECKING, Iterable
 
 from django.db.models import Q
@@ -32,7 +38,7 @@ from rest_framework.response import Response
 from app_dashboard.models import Ride, RideSource
 
 if TYPE_CHECKING:
-    from app_maintenance.models import Bike, Component
+    from app_maintenance.models import Bike, Component, MaintenanceInterval
 
 STRAVA_DATA_CODE = "strava_data_no_ai"
 
@@ -99,3 +105,60 @@ def components_have_strava_data(
             return True
         windows.extend(component_windows(component))
     return strava_rides_in(bike.pk, windows)
+
+
+class OwnRides:
+    """
+    Welche km eines Rads ohne Strava-Fahrten zustande kamen, also auch andere sehen
+    dürfen. Eine Query je Rad, danach O(log n) je Teil.
+    """
+
+    def __init__(self, bike: "Bike"):
+        from app_maintenance.models import Component
+
+        self._strava_starts = list(
+            Ride.objects.filter(
+                bike=bike, source=RideSource.STRAVA, start_date__isnull=False
+            )
+            .order_by("start_date")
+            .values_list("start_date", flat=True)
+        )
+        #: Nach „Strava trennen" stecken die km in Überträgen, auch denen der Intervalle.
+        self._has_history = Component.objects.filter(
+            slot__bike=bike, has_strava_history=True
+        ).exists()
+
+    @property
+    def only_own(self) -> bool:
+        return not self._strava_starts and not self._has_history
+
+    def free_of_strava(self, windows: Iterable[Window]) -> bool:
+        for start, end in windows:
+            low = 0 if start is None else bisect_left(self._strava_starts, start)
+            high = (
+                len(self._strava_starts)
+                if end is None
+                else bisect_left(self._strava_starts, end)
+            )
+            if high > low:
+                return False
+        return True
+
+    def knows_part(self, component: "Component") -> bool:
+        from app_maintenance.api.usage import component_windows
+
+        return not component.has_strava_history and self.free_of_strava(
+            component_windows(component)
+        )
+
+    def knows_interval(self, interval: "MaintenanceInterval") -> bool:
+        from app_maintenance.api.usage import assembly_windows, clip_windows
+
+        if self._has_history and interval.carried_km_now():
+            return False
+        windows = (
+            assembly_windows(interval.assembly)
+            if interval.assembly is not None
+            else [(None, None)]
+        )
+        return self.free_of_strava(clip_windows(windows, interval.km_baseline()))

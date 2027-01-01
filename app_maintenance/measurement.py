@@ -40,16 +40,22 @@ def consumed_pct(kind: str, value: float | None, condition: int | None) -> float
 
 
 def condition_from_measure(
-    kind: str, value: float | None, shown_wear_pct: float | None
+    kind: str,
+    value: float | None,
+    shown_wear_pct: float | None,
+    history_unknown: bool = False,
 ) -> int | None:
     """
     Restzustand in % aus dem Messwert. „Unter 0,5" sagt nur: mindestens ein Drittel ist
-    übrig — innerhalb davon gilt der gerechnete Stand der App.
+    übrig — innerhalb davon gilt der gerechnete Stand der App. Ist die Vorgeschichte
+    unbekannt (`Component.km_gap_at`), bleibt es bei diesem Drittel.
     """
     if kind == MeasureKind.CHAIN_WEAR and value == 0:
+        at_least = 100 - 0.5 / CHAIN_LIMIT * 100
+        if history_unknown:
+            return round(at_least)
         if shown_wear_pct is None:
             return None
-        at_least = 100 - 0.5 / CHAIN_LIMIT * 100
         return round(min(max(100 - shown_wear_pct, at_least), 100))
     used = consumed_pct(kind, value, None)
     return None if used is None else round(min(max(100 - used, 0), 100))

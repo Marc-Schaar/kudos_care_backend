@@ -121,6 +121,9 @@ def compute_wear(
     Auf der Wetter-Achse nennt `tacho` die gefahrenen km desselben Zeitraums, `used` minus
     `tacho` ist also der Wetteraufschlag; auf den anderen Achsen ist es None.
 
+    `km_gap`: das Teil kam ohne km vom Vorbesitzer. Bis zur ersten eigenen Prüfung ist der
+    Status dann `unknown` statt grün, sofern nicht schon die Tage-Achse warnt.
+
     `as_of` erlaubt eine Projektion auf ein zukünftiges Datum (siehe
     app_notifications — "voraussichtlich unsafe bei nächster Fahrt"), Default (None)
     = heute. Es verschiebt nur die Tage-Achse. Die km bis dahin kommen getrennt über
@@ -174,6 +177,14 @@ def compute_wear(
         threshold_km = warn_km
         threshold_days = warn_days
 
+    # Ohne die km des Vorbesitzers (`Component.km_gap_at`) wäre „0 km gefahren" geraten.
+    # Ein als verschlissen gemeldetes Teil bleibt trotzdem fällig, das ist gemessen.
+    km_unknown = component.km_unknown_since(latest_check) and not (
+        latest_check is not None and latest_check.is_worn_out
+    )
+    if km_unknown:
+        km_for_status = None
+
     def axis_status(
         value: float | None, threshold: float | None
     ) -> tuple[str, float | None]:
@@ -197,7 +208,7 @@ def compute_wear(
     # "Freigeben" weiter als überfällig.
     weather_km_for_status = None
     weather_wear_km = None
-    if component.weather_wear_km is not None:
+    if component.weather_wear_km is not None and not km_unknown:
         weather_wear_km = component.weather_wear_km + extra_km
         baseline = latest_check.checked_at_weather_wear_km if latest_check else None
         weather_km_for_status = weather_wear_km - (baseline or 0.0)
@@ -214,7 +225,11 @@ def compute_wear(
             "used": round(used, 1) if used is not None else None,
             "limit": limit,
             "weather": weather,
-            "tacho": round(km_for_status, 1) if weather else None,
+            "tacho": (
+                round(km_for_status, 1)
+                if weather and km_for_status is not None
+                else None
+            ),
             "since_check": since_check,
         }
 
@@ -226,8 +241,14 @@ def compute_wear(
         ]
     )
 
+    overall = worst_of([status_km, status_days, status_weather])
+    if km_unknown and threshold_km and overall == WarnLevel.OK:
+        overall = WarnLevel.UNKNOWN
+
     return {
         "wear_km": wear_km,
+        # Die Gesamt-km sind auch nach einer Prüfung nur die seit der Übernahme.
+        "km_gap": component.km_gap_at is not None,
         "wear_days": wear_days,
         "weather_wear_km": weather_wear_km,
         "wear_ratio": round(max(ratios), 3) if ratios else None,
@@ -236,7 +257,7 @@ def compute_wear(
         "warn_status_days": status_days,
         "warn_status_weather_km": status_weather,
         # Gesamt-Status = schlechtester Einzelwert
-        "warn_status_overall": worst_of([status_km, status_days, status_weather]),
+        "warn_status_overall": overall,
     }
 
 
@@ -358,6 +379,7 @@ class ComponentSerializer(serializers.ModelSerializer[Component]):
     effective_warn_days = serializers.IntegerField(read_only=True)
     condition_pct = serializers.SerializerMethodField()
     wear_km = serializers.SerializerMethodField()
+    km_gap = serializers.SerializerMethodField()
     wear_days = serializers.SerializerMethodField()
     wear_ratio = serializers.SerializerMethodField()
     wear_basis = serializers.SerializerMethodField()
@@ -389,6 +411,7 @@ class ComponentSerializer(serializers.ModelSerializer[Component]):
             "created_at",
             "updated_at",
             "wear_km",
+            "km_gap",
             "wear_days",
             "wear_ratio",
             "wear_basis",
@@ -454,6 +477,9 @@ class ComponentSerializer(serializers.ModelSerializer[Component]):
 
     def get_wear_km(self, obj):
         return self._get_wear(obj)["wear_km"]
+
+    def get_km_gap(self, obj) -> bool:
+        return self._get_wear(obj)["km_gap"]
 
     def get_wear_days(self, obj):
         return self._get_wear(obj)["wear_days"]
@@ -577,7 +603,10 @@ class ComponentCheckCreateSerializer(serializers.Serializer):
                 {"measure_value": _("Ungültiger Messwert.")}
             )
         attrs["condition_pct"] = condition_from_measure(
-            kind, value, self.context.get("shown_wear_pct")
+            kind,
+            value,
+            self.context.get("shown_wear_pct"),
+            history_unknown=self.context["component"].km_gap_at is not None,
         )
 
 
@@ -795,6 +824,7 @@ class MaintenanceIntervalSerializer(serializers.ModelSerializer[MaintenanceInter
 
     status = serializers.SerializerMethodField()
     km_since = serializers.SerializerMethodField()
+    km_gap = serializers.BooleanField(source="km_is_unknown", read_only=True)
     days_since = serializers.SerializerMethodField()
     usage_ratio = serializers.SerializerMethodField()
     last_log = serializers.SerializerMethodField()
@@ -814,6 +844,7 @@ class MaintenanceIntervalSerializer(serializers.ModelSerializer[MaintenanceInter
             "notes",
             "status",
             "km_since",
+            "km_gap",
             "days_since",
             "usage_ratio",
             "last_log",

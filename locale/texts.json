@@ -555,6 +555,31 @@
   "it": "«{component}» era in questa posizione dal {started_at}. La data di montaggio deve essere successiva."
  },
  {
+  "de": "Der Link zur Übergabe gilt nicht mehr. Lass dir einen neuen schicken.",
+  "en": "This handover link is no longer valid. Ask for a new one.",
+  "it": "Questo link per il passaggio non è più valido. Fattene mandare uno nuovo."
+ },
+ {
+  "de": "Trag zuerst Marke und Modell ein.",
+  "en": "Enter the make and model first.",
+  "it": "Inserisci prima marca e modello."
+ },
+ {
+  "de": "Dieses Rad wurde schon übernommen.",
+  "en": "This bike has already been taken over.",
+  "it": "Questa bici è già stata presa in carico."
+ },
+ {
+  "de": "Das ist dein eigenes Rad.",
+  "en": "This is your own bike.",
+  "it": "Questa è la tua bici."
+ },
+ {
+  "de": "Diesen Rad-Pass gibt es nicht mehr.",
+  "en": "This bike passport no longer exists.",
+  "it": "Questo passaporto della bici non esiste più."
+ },
+ {
   "de": "Für diesen Komponententyp ist keine Zustandsschätzung möglich.",
   "en": "The condition of this kind of part cannot be estimated.",
   "it": "Per questo tipo di componente non si può stimare lo stato."

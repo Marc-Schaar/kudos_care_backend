@@ -30,7 +30,7 @@ MIN_EXPOSURE_PCT = 10.0
 def worn_share_pct(component: Component) -> float | None:
     """Der gerechnete Verschleiß seit Einbau in %, so wie ihn die App anzeigt."""
     limit = component.effective_warn_km
-    if not limit or component.weather_wear_km is None:
+    if not limit or component.weather_wear_km is None or component.km_gap_at:
         return None
     return round(component.weather_wear_km / limit * 100, 1)
 
@@ -45,6 +45,7 @@ def life_estimate(component: Component) -> dict:
     checks = ComponentCheck.objects.filter(
         component__slot__template=template,
         component__slot__bike__athlete_id=component.slot.bike.athlete_id,
+        component__km_gap_at__isnull=True,
         checked_at_weather_wear_km__isnull=False,
     ).exclude(measure_kind="")
 
