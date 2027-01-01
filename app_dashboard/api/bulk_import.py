@@ -20,7 +20,7 @@ from django.db import transaction
 
 from app_auth.models import Profile
 
-from ..models import HEALTH_SOURCES, Ride, RideSource
+from ..models import AUTOMATIC_SOURCES, Ride, RideSource
 from .ride_matching import (
     LONGEST_RIDE,
     START_TOLERANCE,
@@ -80,7 +80,7 @@ def settle(profile_id: int, ride_id: int) -> str:
         return "kein Konto"
     newer = Ride.objects.filter(
         athlete_id=profile_id,
-        source__in=[RideSource.FILE, *HEALTH_SOURCES],
+        source__in=[RideSource.FILE, *AUTOMATIC_SOURCES],
         pk__gt=ride_id,
     )
     if newer.exists():

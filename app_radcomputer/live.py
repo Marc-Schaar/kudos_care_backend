@@ -10,7 +10,7 @@ Eine Position in Echtzeit ist das Heikelste, was diese App kennt. Deshalb:
 - **Ein Link, eine Fahrt**, außer man will ausdrücklich denselben für jede.
 - **Der Start bleibt verborgen.** Um ihn herum schickt der Radcomputer keine Position
   (`near_start`), er ist meist die Haustür. Der Server erfährt sie also gar nicht erst.
-- **Nichts aus Strava**: eine Route von dort schickt der Client nicht mit (`strava_policy.py`).
+- **Nichts aus Strava**: eine Route von dort schickt der Client nicht mit (`partner_policy.py`).
 
 Der Lenker ist oft im Funkloch. Jede Nachricht nennt deshalb, ab welchem Punkt der Spur sie
 erzählt, und jede Antwort, wie viele Punkte hier sind (`have`): was fehlt, kommt mit der

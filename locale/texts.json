@@ -295,6 +295,16 @@
   "it": "Temporali"
  },
  {
+  "de": "Zu Fahrten, die über Strava oder Wahoo kommen, erlauben deren Regeln keine KI-Texte. Die berechneten Zahlen bleiben.",
+  "en": "The rules of Strava and Wahoo don’t allow AI texts about rides that come from them. The calculated numbers stay.",
+  "it": "Le regole di Strava e Wahoo non consentono testi dell’IA sulle uscite che arrivano da lì. I numeri calcolati restano."
+ },
+ {
+  "de": "Diese Fahrt kommt von Strava. Stravas Regeln erlauben nicht, sie von hier aus mit anderen zu teilen.",
+  "en": "This ride comes from Strava. Strava’s rules don’t allow sharing it with others from here.",
+  "it": "Questa uscita proviene da Strava. Le regole di Strava non consentono di condividerla con altri da qui."
+ },
+ {
   "de": "Die Datei ist leer.",
   "en": "The file is empty.",
   "it": "Il file è vuoto."
@@ -365,16 +375,6 @@
   "it": "JSON non valido."
  },
  {
-  "de": "Stravas Regeln erlauben keine KI-Texte zu Daten aus Strava. Die berechneten Zahlen bleiben.",
-  "en": "Strava’s rules do not allow AI texts about data from Strava. The calculated numbers stay.",
-  "it": "Le regole di Strava non consentono testi dell’IA sui dati di Strava. I numeri calcolati restano."
- },
- {
-  "de": "Diese Fahrt kommt von Strava. Stravas Regeln erlauben nicht, sie von hier aus mit anderen zu teilen.",
-  "en": "This ride comes from Strava. Strava’s rules don’t allow sharing it with others from here.",
-  "it": "Questa uscita proviene da Strava. Le regole di Strava non consentono di condividerla con altri da qui."
- },
- {
   "de": "Radfahrt",
   "en": "Ride",
   "it": "Uscita in bici"
@@ -418,6 +418,11 @@
   "de": "Diese Fahrt kommt von Strava.",
   "en": "This ride comes from Strava.",
   "it": "Questa uscita arriva da Strava."
+ },
+ {
+  "de": "Diese Fahrt kommt von Wahoo. Zu Strava schickt sie die Wahoo-App, wenn du dort beides verbindest.",
+  "en": "This ride comes from Wahoo. The Wahoo app sends it to Strava if you connect the two there.",
+  "it": "Questa uscita arriva da Wahoo. È l’app Wahoo a inviarla a Strava, se lì colleghi i due servizi."
  },
  {
   "de": "Für den Upload fehlt die Strava-Erlaubnis „Aktivitäten hochladen“.",
@@ -1381,6 +1386,36 @@
   "de": "Höchstens {max} Trainings speicherbar.",
   "en": "You can save at most {max} workouts.",
   "it": "Puoi salvare al massimo {max} allenamenti."
+ },
+ {
+  "de": "Wahoo ist nicht verbunden.",
+  "en": "Wahoo is not connected.",
+  "it": "Wahoo non è collegato."
+ },
+ {
+  "de": "Sag dazu, ob die Fahrten von Wahoo bleiben sollen.",
+  "en": "Say whether the rides from Wahoo should stay.",
+  "it": "Indica se le uscite di Wahoo devono restare."
+ },
+ {
+  "de": "Das Verbinden hat hier nicht begonnen. Fang bitte noch einmal an.",
+  "en": "Connecting didn’t start here. Please start again.",
+  "it": "Il collegamento non è iniziato da qui. Ricomincia, per favore."
+ },
+ {
+  "de": "Dieses Wahoo-Konto gehört schon zu einem anderen Kudos-Care-Konto.",
+  "en": "This Wahoo account already belongs to another Kudos Care account.",
+  "it": "Questo account Wahoo appartiene già a un altro account Kudos Care."
+ },
+ {
+  "de": "Du bist schon mit einem anderen Wahoo-Konto verbunden. Trenne es zuerst.",
+  "en": "You are already connected to another Wahoo account. Disconnect it first.",
+  "it": "Hai già collegato un altro account Wahoo. Scollegalo prima."
+ },
+ {
+  "de": "Die Verbindung mit Wahoo hat nicht geklappt.",
+  "en": "Connecting to Wahoo didn’t work.",
+  "it": "Il collegamento con Wahoo non è riuscito."
  },
  {
   "de": [

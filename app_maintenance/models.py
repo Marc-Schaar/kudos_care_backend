@@ -1120,15 +1120,15 @@ class Component(models.Model):
         help_text="warn_status_overall zum Zeitpunkt der letzten Warn-E-Mail.",
     )
 
-    # Vom Vorbesitzer übernommen, ohne dass dessen km mitkommen durften (Strava-Daten,
-    # api/handover.py). Bis zu diesem Zeitpunkt ist die Laufleistung unbekannt. Die Ampel
+    # Vom Vorbesitzer übernommen, ohne dass dessen km mitkommen durften (von Strava
+    # oder Wahoo, api/handover.py). Bis zu diesem Zeitpunkt ist die Laufleistung unbekannt. Die Ampel
     # rechnet erst wieder in km, wenn danach einmal geprüft wurde.
     km_gap_at = models.DateTimeField(null=True, blank=True)
 
-    # Beim Trennen von Strava gehen die km der gelöschten Fahrten in `prior_km` über.
-    # Sie bleiben aus Strava-Daten abgeleitet, also gilt die KI-Sperre weiter
-    # (app_dashboard/api/strava_policy.py), auch wenn keine Strava-Fahrt mehr da ist.
-    has_strava_history = models.BooleanField(default=False)
+    # Beim Trennen von Strava oder Wahoo gehen die km der gelöschten Fahrten in `prior_km`
+    # über. Sie bleiben von dort abgeleitet, also gilt die KI-Sperre weiter
+    # (app_dashboard/api/partner_policy.py), auch wenn keine dieser Fahrten mehr da ist.
+    has_partner_history = models.BooleanField(default=False)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -1653,7 +1653,7 @@ class BikePass(models.Model):
     def shown_title(self) -> str:
         """
         Der Name eines Rads aus Strava ist selbst eine Angabe aus Strava und darf nicht an
-        Dritte (strava_policy.py); dann muss der Verkäufer ihn eintragen.
+        Dritte (partner_policy.py); dann muss der Verkäufer ihn eintragen.
         """
         if self.title:
             return self.title

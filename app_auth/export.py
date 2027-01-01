@@ -7,8 +7,8 @@ die nicht am Stück im Speicher liegen sollen.
 
 Die Zeilen entstehen generisch aus den Model-Feldern (`_row()`), damit ein neues Feld ohne
 Zutun im Export landet. Was nie hinein darf, steht deshalb in `NEVER_EXPORTED`: Zugangsdaten
-(Strava-Tokens, Passwort-Hash), der interne Dateipfad der Originaldatei und der Geheimtext
-der gespeicherten Orte (die stehen entschlüsselt dabei).
+(Tokens von Strava und Wahoo, Passwort-Hash), der interne Dateipfad der Originaldatei und der
+Geheimtext der gespeicherten Orte (die stehen entschlüsselt dabei).
 
 Strava-Daten gehen hier nur an den Nutzer, dem sie gehören. Das erlaubt Stravas API
 Policy ausdrücklich (§2.3).
@@ -112,6 +112,7 @@ def account_data(profile: Profile) -> dict[str, Any]:
         MaintenanceLog,
     )
     from app_radcomputer.models import LiveShare, RadcomputerSettings
+    from app_wahoo.models import WahooConnection
 
     user = profile.user
     connection = profile.strava_connection
@@ -119,6 +120,7 @@ def account_data(profile: Profile) -> dict[str, Any]:
         "linked_assemblies", "linked_components"
     )
     radcomputer = RadcomputerSettings.objects.filter(profile=profile).first()
+    wahoo = WahooConnection.objects.filter(profile=profile).first()
 
     return {
         "format": FORMAT,
@@ -133,6 +135,9 @@ def account_data(profile: Profile) -> dict[str, Any]:
         },
         "strava_connection": (
             _row(connection, skip=("profile",)) if connection is not None else None
+        ),
+        "wahoo_connection": (
+            _row(wahoo, skip=("profile",)) if wahoo is not None else None
         ),
         "bikes": _rows(Bike.objects.filter(athlete=profile)),
         "bike_passes": _rows(

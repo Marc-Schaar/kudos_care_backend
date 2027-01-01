@@ -41,6 +41,7 @@ from app_billing.entitlements import has_pro
 from app_billing.paddle import cancel_web_subscriptions
 from app_dashboard.api.weather_backfill import start_weather_backfill
 from app_notifications.tasks import send_welcome_email_task
+from app_wahoo.connect import revoke_quietly
 
 from .account_views import deliver_link
 from .serializers import StravaAuthSerializer, UserSettingsSerializer
@@ -401,6 +402,7 @@ class CurrentUserView(APIView):
         user = profile.user
         profile_id = profile.pk
 
+        revoke_quietly(profile)
         with transaction.atomic():
             user.delete()
 

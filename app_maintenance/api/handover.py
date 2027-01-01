@@ -8,11 +8,11 @@ Server-Schlüssel gerechnet (`handover_secret`), gilt `HANDOVER_DAYS` und genau 
 
 **Was mitgeht:** Rad, Baugruppen, Teile samt ausgemusterten, Prüfungen, Pflege. Eine Kopie,
 denn die Fahrten bleiben beim Verkäufer, sie zeigen, wo er wohnt. Ihre km stecken danach als
-Übertrag in den Teilen, wie beim Trennen von Strava (`strava_disconnect.py`): die Ampel steht
+Übertrag in den Teilen, wie beim Trennen von Strava (`ride_removal.py`): die Ampel steht
 beim Käufer genau so wie vorher beim Verkäufer.
 
-**Was nicht mitgeht:** Notizen, und jede Zahl, in der eine Strava-Fahrt steckt
-(`strava_policy.py`). Solche Teile kommen ohne km an (`Component.km_gap_at`) und stehen auf
+**Was nicht mitgeht:** Notizen, und jede Zahl, in der eine Fahrt von Strava oder Wahoo steckt
+(`partner_policy.py`). Solche Teile kommen ohne km an (`Component.km_gap_at`) und stehen auf
 „unbekannt", bis der Käufer sie einmal geprüft hat.
 
 Die Einträge behalten den Tag, an dem sie gemacht wurden: daran hängt, ob sie im nächsten
@@ -29,7 +29,7 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 
 from app_auth.models import Profile
-from app_dashboard.api.strava_policy import OwnRides
+from app_dashboard.api.partner_policy import OwnRides
 
 from ..measurement import MeasureKind
 from ..models import (

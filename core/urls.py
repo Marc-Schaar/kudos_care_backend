@@ -16,5 +16,6 @@ urlpatterns = [
     path("api/radcomputer/", include("app_radcomputer.urls")),
     path("api/live/<str:token>/", WatchLiveView.as_view(), name="live-watch"),
     path("api/billing/", include("app_billing.urls")),
+    path("api/wahoo/", include("app_wahoo.urls")),
     path("api/notifications/", include("app_notifications.api.urls")),
 ]

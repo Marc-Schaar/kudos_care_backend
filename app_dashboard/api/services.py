@@ -26,7 +26,7 @@ from app_radcomputer.models import RadcomputerSettings
 from core.region import answer_language, distance, rain, speed, temperature
 
 from ..models import (
-    HEALTH_SOURCES,
+    AUTOMATIC_SOURCES,
     IndoorMount,
     Ride,
     RideSource,
@@ -508,7 +508,7 @@ def link_to_local_ride(activity_data: dict, profile) -> Ride | None:
             start_utc=parse_datetime(activity_data.get("start_date") or ""),
             elapsed_s=activity_data.get("elapsed_time"),
             queryset=Ride.objects.filter(
-                strava_id__isnull=True, source__in=HEALTH_SOURCES
+                strava_id__isnull=True, source__in=AUTOMATIC_SOURCES
             ),
         )
         if local is None:
