@@ -883,8 +883,10 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   als Seite für Käufer, `GET pass/<token>/` ohne Konto, gedrosselt, `noindex`. Er sagt nichts
   über den Menschen (keine Notizen, Fahrten, Zeiten; Rahmennummer nur die letzten vier
   Zeichen) und **nichts aus Strava**: km und Ampel eines Teils stehen nur da, wenn in seinen
-  Zeiten am Rad keine Strava-Fahrt liegt (`partner_policy.OwnRides`). Deshalb ist auch der Name
-  eines Strava-Rads kein Titel, der Verkäufer trägt Marke und Modell ein. Unbekannt ist immer
+  Zeiten am Rad keine Strava-Fahrt liegt (`partner_policy.OwnRides`). Die
+  Überschrift ist immer `Bike.name`, auch bei einem Strava-Rad: der Besitzer sieht ihn vor dem
+  Veröffentlichen im Formular und gibt ihn damit selbst an. PATCH `title` benennt das Rad um,
+  `BikePass.title` wird nicht mehr gelesen. Unbekannt ist immer
   `None`, nie 0. Neue Felder auf dem Pass brauchen beide Prüfungen. Verkäufer-Endpoints:
   `bikes/<id>/pass/` (GET legt nichts an, PATCH), `…/pass/link/`, `…/pass/handover/`.
   **Übergabe** (`api/handover.py`, `POST pass/<token>/claim/ {secret}`): der Link allein genügt

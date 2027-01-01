@@ -1618,6 +1618,7 @@ class BikePass(models.Model):
     bike = models.OneToOneField(
         Bike, on_delete=models.CASCADE, related_name="bike_pass"
     )
+    # Wird nicht mehr gelesen: im Pass steht immer der Name des Rads, siehe `shown_title`.
     title = models.CharField(
         max_length=80,
         blank=True,
@@ -1652,12 +1653,11 @@ class BikePass(models.Model):
     @property
     def shown_title(self) -> str:
         """
-        Der Name eines Rads aus Strava ist selbst eine Angabe aus Strava und darf nicht an
-        Dritte (partner_policy.py); dann muss der Verkäufer ihn eintragen.
+        Immer der Name des Rads. Ein zweiter nur für den Pass lief auseinander. Bei einem Rad aus
+        Strava steht er vor dem Veröffentlichen im Formular: wer es dann tut, macht ihn zu seiner
+        eigenen Angabe.
         """
-        if self.title:
-            return self.title
-        return "" if self.bike.strava_bike_id else self.bike.name
+        return self.bike.name
 
     @property
     def handover_is_open(self) -> bool:

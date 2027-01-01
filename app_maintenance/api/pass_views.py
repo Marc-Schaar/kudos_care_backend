@@ -105,6 +105,10 @@ class BikePassView(BikePassMixin, APIView):
         serializer = BikePassSettingsSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
+        # Der Pass hat keinen eigenen Namen: hier umbenannt heißt überall umbenannt.
+        if title := data.pop("title", "").strip():
+            bike_pass.bike.name = title
+            bike_pass.bike.save(update_fields=["name", "updated_at"])
         if "frame_number" in data:
             bike_pass.bike.frame_number = "".join(data.pop("frame_number").split())
             bike_pass.bike.save(update_fields=["frame_number", "updated_at"])
