@@ -17,8 +17,9 @@ from django.core.cache import cache
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from app_auth.api.utils import StravaNotConnected, strava_request
@@ -295,6 +296,12 @@ def _coordinate(raw: str | None, limit: float) -> float | None:
     return round(value, WIND_COORD_DIGITS)
 
 
+class GuestWindThrottle(AnonRateThrottle):
+    """Nur für Gäste. Der Radcomputer fragt alle zehn Minuten, eine Familie teilt eine IP."""
+
+    scope = "guest_wind"
+
+
 class WindView(RadcomputerView):
     """
     GET /api/radcomputer/wind/?lat=..&lon=..  — aktueller Wind am Standort.
@@ -307,11 +314,21 @@ class WindView(RadcomputerView):
 
     Live-Koordinaten gehen an einen Dritten, deshalb nur mit Wetter-Einwilligung (403
     `weather_consent_required`). Koordinaten werden nicht geloggt.
+
+    Auch ohne Konto: der Radcomputer läuft ohne Anmeldung. Die Einwilligung steht dann auf
+    dem Gerät und kommt als `consent=1` mit, gespeichert wird hier nichts. Mit Konto gilt
+    allein die Einwilligung im Konto.
     """
 
+    permission_classes = [AllowAny]
+    throttle_classes = [GuestWindThrottle]
+
     def get(self, request):
-        profile = self.get_athlete()
-        if not has_weather_consent(profile):
+        if request.user.is_authenticated:
+            consent = has_weather_consent(self.get_athlete())
+        else:
+            consent = request.query_params.get("consent") == "1"
+        if not consent:
             return _error(
                 "Für Winddaten fehlt die Einwilligung in die Wetterdaten.",
                 status.HTTP_403_FORBIDDEN,

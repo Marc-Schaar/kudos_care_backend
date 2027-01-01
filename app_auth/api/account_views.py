@@ -4,6 +4,7 @@ Anmelden ohne Strava — Endpoints unter `/api/auth/`. Die Abläufe stehen in
 
     POST auth/email-link/          {email, purpose?: "login"|"reset", weather_consent?}
     POST auth/email-link/confirm/  {token}
+    POST auth/email-code/          {request, code}
     POST auth/login/               {email, password}
     POST auth/password/            {password, current_password?}      (eingeloggt)
     POST auth/verify-email/                                            (eingeloggt)
@@ -12,6 +13,7 @@ Anmelden ohne Strava — Endpoints unter `/api/auth/`. Die Abläufe stehen in
 import hashlib
 import logging
 from urllib.parse import quote
+from uuid import uuid4
 
 from django.conf import settings
 from django.contrib.auth import login, update_session_auth_hash
@@ -25,6 +27,7 @@ from rest_framework.views import APIView
 from app_auth.account import (
     EmailInUse,
     InvalidLink,
+    LinkCheck,
     LinkPurpose,
     LinkRequest,
     PasswordRejected,
@@ -35,6 +38,7 @@ from app_auth.account import (
     request_verification,
     set_password,
 )
+from app_auth.login_code import confirm_code, issue_code
 from app_auth.mixins import CsrfExemptSessionAuthentication
 from app_auth.profiles import profile_for
 from app_notifications.services import send_account_email
@@ -58,7 +62,7 @@ def _address_budget_left(email: str) -> bool:
     return True
 
 
-def deliver_link(req: LinkRequest) -> bool:
+def deliver_link(req: LinkRequest, code: str | None = None) -> bool:
     link_url = f"{settings.FRONTEND_URL}/app/login/link?token={quote(req.token)}"
     if req.purpose == LinkPurpose.VERIFY:
         subject = (
@@ -81,7 +85,15 @@ def deliver_link(req: LinkRequest) -> bool:
             "link_url": link_url,
             "new_account": req.new_account,
             "reset": req.purpose == LinkPurpose.RESET,
+            # „123 456“ liest sich leichter ab; die Eingabe nimmt beides.
+            "code": f"{code[:3]} {code[3:]}" if code else "",
         },
+    )
+
+
+def _accepted(request_id) -> Response:
+    return Response(
+        {"status": "sent", "request": str(request_id)}, status=status.HTTP_202_ACCEPTED
     )
 
 
@@ -93,6 +105,41 @@ def _mail_unavailable() -> Response:
             "code": "email_unavailable",
         },
         status=status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
+
+
+def _email_in_use() -> Response:
+    return Response(
+        {
+            "error": "Diese Adresse gehört schon zu einem anderen Konto.",
+            "code": "email_in_use",
+        },
+        status=status.HTTP_409_CONFLICT,
+    )
+
+
+def _enter(request, check: LinkCheck) -> Response:
+    """Meldet an, nachdem Link oder Code das Postfach belegt haben."""
+    profile = check.profile
+    user = profile.user
+    # Neu ist ein Konto nur, wenn ein Bestätigungslink es zum ersten Mal öffnet —
+    # ein Login-Link für ein bestätigtes Konto ohne bisherige Anmeldung ist es nicht.
+    new_account = (
+        check.purpose == LinkPurpose.VERIFY
+        and user.last_login is None
+        and not profile.has_strava
+    )
+    login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    mark_email_login(request.session)
+    if new_account:
+        send_welcome_email_task.delay(profile.pk)
+    return Response(
+        {
+            "status": "success",
+            "purpose": check.purpose,
+            "new_account": new_account,
+            "has_password": user.has_usable_password(),
+        }
     )
 
 
@@ -109,6 +156,9 @@ class EmailLinkView(APIView):
     Schickt einen Anmeldelink — oder, wenn es zur Adresse noch kein Konto gibt, einen
     Link, der es anlegt. Antwortet in beiden Fällen gleich (202), damit das Formular
     nicht verrät, welche Adressen ein Konto haben.
+
+    `request` gehört zum Code in derselben Mail (`auth/email-code/`). Ging keine Mail
+    hinaus, ist es eine Id, zu der kein Code passt.
     """
 
     permission_classes = [AllowAny]
@@ -120,19 +170,19 @@ class EmailLinkView(APIView):
         serializer = EmailLinkSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        accepted = Response({"status": "sent"}, status=status.HTTP_202_ACCEPTED)
 
         if not _address_budget_left(data["email"].strip().lower()):
-            return accepted
+            return _accepted(uuid4())
 
         req = request_email_link(
             data["email"],
             wants_reset=data["purpose"] == LinkPurpose.RESET,
             weather_consent=data["weather_consent"],
         )
-        if not deliver_link(req):
+        request_id, code = issue_code(req)
+        if not deliver_link(req, code):
             return _mail_unavailable()
-        return accepted
+        return _accepted(request_id)
 
 
 class EmailLinkConfirmSerializer(serializers.Serializer):
@@ -167,36 +217,47 @@ class EmailLinkConfirmView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         except EmailInUse:
+            return _email_in_use()
+        return _enter(request, check)
+
+
+class EmailCodeSerializer(serializers.Serializer):
+    request = serializers.UUIDField()
+    code = serializers.CharField(max_length=12)
+
+    def validate_code(self, value: str) -> str:
+        return "".join(ch for ch in value if ch.isdigit())
+
+
+class EmailCodeView(APIView):
+    """
+    Meldet mit dem Code aus der Mail an, in dem Fenster, das sie angefordert hat
+    (`app_auth/login_code.py`). Antwort wie `EmailLinkConfirmView`.
+    """
+
+    permission_classes = [AllowAny]
+    authentication_classes = [CsrfExemptSessionAuthentication]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_login"
+
+    def post(self, request):
+        serializer = EmailCodeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            check = confirm_code(
+                serializer.validated_data["request"], serializer.validated_data["code"]
+            )
+        except InvalidLink:
             return Response(
                 {
-                    "error": "Diese Adresse gehört schon zu einem anderen Konto.",
-                    "code": "email_in_use",
+                    "error": "Der Code stimmt nicht oder ist abgelaufen.",
+                    "code": "code_invalid",
                 },
-                status=status.HTTP_409_CONFLICT,
+                status=status.HTTP_400_BAD_REQUEST,
             )
-
-        profile = check.profile
-        user = profile.user
-        # Neu ist ein Konto nur, wenn ein Bestätigungslink es zum ersten Mal öffnet —
-        # ein Login-Link für ein bestätigtes Konto ohne bisherige Anmeldung ist es nicht.
-        new_account = (
-            check.purpose == LinkPurpose.VERIFY
-            and user.last_login is None
-            and not profile.has_strava
-        )
-        login(request, user, backend="django.contrib.auth.backends.ModelBackend")
-        mark_email_login(request.session)
-        if new_account:
-            send_welcome_email_task.delay(profile.pk)
-
-        return Response(
-            {
-                "status": "success",
-                "purpose": check.purpose,
-                "new_account": new_account,
-                "has_password": user.has_usable_password(),
-            }
-        )
+        except EmailInUse:
+            return _email_in_use()
+        return _enter(request, check)
 
 
 class PasswordLoginSerializer(serializers.Serializer):

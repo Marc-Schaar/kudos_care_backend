@@ -360,9 +360,27 @@ class WindTests(APITestCase):
         self.assertIsNone(res.data["observed_at"])
         self.assertEqual(res.data["direction_deg"], 0.0)
 
-    def test_requires_login(self, get):
+    def test_guest_needs_to_agree_first(self, get):
         self.client.logout()
-        self.assertIn(self.wind().status_code, (401, 403))
+        res = self.wind()
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.data["code"], "weather_consent_required")
+        get.assert_not_called()
+
+    def test_guest_who_agreed_gets_wind(self, get):
+        get.return_value = open_meteo()
+        self.client.logout()
+        res = self.client.get(
+            WIND_URL, {"lat": "51.23456", "lon": "6.78912", "consent": "1"}
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["speed_kmh"], 18.4)
+
+    def test_consent_parameter_does_not_overrule_the_account(self, get):
+        self.profile.weather_consent_at = None
+        self.profile.save()
+        res = self.client.get(WIND_URL, {"lat": "51.2", "lon": "6.7", "consent": "1"})
+        self.assertEqual(res.status_code, 403)
         get.assert_not_called()
 
 
