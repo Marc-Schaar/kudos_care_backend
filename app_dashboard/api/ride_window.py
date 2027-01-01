@@ -144,8 +144,8 @@ class Hour:
             costs["cold"] = (COOL_BELOW_C - self.temp_c) * 0.16
         elif self.temp_c > HOT_ABOVE_C:
             costs["heat"] = (self.temp_c - HOT_ABOVE_C) * 0.35
-        wind = max(0.0, self.wind_kmh - WINDY_ABOVE_KMH) * 0.06
-        gusts = max(0.0, (self.gusts_kmh or 0.0) - GUSTY_ABOVE_KMH) * 0.06
+        wind = max(0.0, self.wind_kmh - WINDY_ABOVE_KMH) * 0.1
+        gusts = max(0.0, (self.gusts_kmh or 0.0) - GUSTY_ABOVE_KMH) * 0.08
         if wind or gusts:
             costs["wind"] = max(wind, gusts)
         if self.dark:
