@@ -211,6 +211,8 @@ class CurrentUserView(APIView):
         email = getattr(profile.user, "email", "") or ""
         strava = profile.strava_connection
         return {
+            # Womit die App Einstellungen auf dem Gerät einem Konto zuordnet.
+            "profile_id": profile.pk,
             "athlete_id": strava.athlete_id if strava else None,
             "strava_connected": strava is not None,
             "email": email,
