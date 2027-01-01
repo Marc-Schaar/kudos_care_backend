@@ -106,7 +106,9 @@ def pass_sheet(bike: Bike, bike_pass: BikePass) -> dict:
         ]
         return {
             "key": key,
-            "title": assembly.display_name if assembly else "",
+            # Für Fremde zählt, wo es sitzt. Der eigene Name („Alu vorne“) steht daneben.
+            "title": assembly.group.label if assembly else "",
+            "label": _own_name(assembly),
             "category": assembly.group.category if assembly else "other",
             "position": assembly.group.position if assembly else "",
             "in_cellar": bool(assembly and assembly.is_parked),
@@ -163,6 +165,12 @@ def _places_of(assemblies: list[BikeAssembly]) -> dict[int | None, int | None]:
         None: None,
         **{a.pk: active.get(a.group_id) if a.is_retired else a.pk for a in assemblies},
     }
+
+
+def _own_name(assembly: BikeAssembly | None) -> str:
+    if assembly is None or assembly.display_name == assembly.group.label:
+        return ""
+    return assembly.display_name
 
 
 def _local_day(moment) -> date:

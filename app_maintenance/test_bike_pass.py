@@ -148,6 +148,10 @@ class PublicPageTests(PassScenario):
         self.publish()
         self.assertEqual(self.sheet()["title"], "Canyon Endurace")
 
+    def test_places_say_where_they_sit_and_what_the_owner_calls_them(self):
+        places = {p["title"]: p["label"] for p in self.sheet()["places"]}
+        self.assertEqual(places, {"Laufrad vorne": "Alu", "Antrieb": ""})
+
     def test_declared_km_carry_the_day(self):
         self.client.patch(self.url(), {"declared_km": 8200}, format="json")
         sheet = self.sheet()
@@ -266,7 +270,7 @@ class SheetTests(PassScenario):
         )
 
         self.client.patch(self.url(), {"with_cellar": True}, format="json")
-        carbon_place = next(p for p in self.sheet()["places"] if p["title"] == "Carbon")
+        carbon_place = next(p for p in self.sheet()["places"] if p["label"] == "Carbon")
         self.assertTrue(carbon_place["in_cellar"])
 
     def test_a_replaced_wheel_belongs_to_the_one_in_its_place(self):
@@ -276,7 +280,7 @@ class SheetTests(PassScenario):
         sheet = self.sheet()
         segments = self.part_on(sheet, "Reifen vorne")["segments"]
         self.assertEqual([s["product"] for s in segments], ["Conti", "Schwalbe"])
-        place = next(p["key"] for p in sheet["places"] if p["title"] == new.name)
+        place = next(p["key"] for p in sheet["places"] if p["label"] == new.name)
         kinds = {e["kind"] for e in sheet["events"] if e["place"] == place}
         self.assertIn("assembly_retired", kinds)
 
