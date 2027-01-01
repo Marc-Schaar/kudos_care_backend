@@ -24,6 +24,7 @@ import requests
 from django.core.management.base import BaseCommand
 
 from app_auth.api.utils import strava_get
+from app_dashboard import ride_source
 from app_dashboard.api.ride_files import RideFileError, parse_ride_file
 from app_dashboard.api.services import StravaStreamService, raw_stream_fields
 from app_dashboard.api.strava_deleted import forget_strava_activity
@@ -118,9 +119,7 @@ class Command(BaseCommand):
         return response.status_code == 404
 
     def _from_file(self, ride):
-        with ride.source_file.open("rb") as handle:
-            content = handle.read()
-        parsed = parse_ride_file(content, ride.source_file.name)
+        parsed = parse_ride_file(*ride_source.read(ride))
         if ride.indoor:  # wie beim Import: auf der Rolle zählt kein Ort
             parsed = parsed.without_position()
         return parsed.stream_data()

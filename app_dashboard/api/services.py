@@ -97,6 +97,11 @@ def indoor_mount(activity_data: dict, profile) -> str:
     sport = activity_data.get("sport_type") or activity_data.get("type")
     if not activity_data.get("trainer") and sport != "VirtualRide":
         return ""
+    return usual_mount(profile)
+
+
+def usual_mount(profile) -> str:
+    """Wie das Rad auf der Rolle steht, wenn es nur „Rolle“ heißt."""
     settings = RadcomputerSettings.objects.filter(profile=profile).first()
     return settings.trainer_mount if settings else IndoorMount.DIRECT
 
@@ -335,16 +340,23 @@ def enrich_ride(ride: Ride, profile, stream_data: dict | None) -> None:
     if ride.bike_id:
         recompute_weather_wear_for_bike.delay(ride.bike_id)
 
-    if stream_data:
-        RideStream.objects.update_or_create(
-            ride=ride,
-            defaults={
-                "latlngs": stream_data.get("latlng", {}).get("data"),
-                "time_series": stream_data.get("time", {}).get("data"),
-                "avg_headwind": avg_headwind,
-                **raw_stream_fields(stream_data),
-            },
-        )
+    save_stream(ride, stream_data, avg_headwind)
+
+
+def save_stream(
+    ride: Ride, stream_data: dict | None, avg_headwind: float | None
+) -> None:
+    if not stream_data:
+        return
+    RideStream.objects.update_or_create(
+        ride=ride,
+        defaults={
+            "latlngs": stream_data.get("latlng", {}).get("data"),
+            "time_series": stream_data.get("time", {}).get("data"),
+            "avg_headwind": avg_headwind,
+            **raw_stream_fields(stream_data),
+        },
+    )
 
 
 def add_weather(ride: Ride, profile, stream_data: dict | None) -> float | None:

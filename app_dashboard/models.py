@@ -36,7 +36,9 @@ ride_file_storage = RideFileStorage()
 
 
 def ride_file_path(ride: "Ride", filename: str) -> str:
-    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "bin"
+    packed = ".gz" if filename.lower().endswith(".gz") else ""
+    filename = filename[: len(filename) - len(packed)]
+    ext = filename.rsplit(".", 1)[-1].lower() + packed if "." in filename else "bin"
     name = ride.external_id.hex if ride.external_id else "datei"
     return f"{ride.athlete_id}/{name}.{ext}"
 
@@ -87,7 +89,8 @@ class Ride(models.Model):
     # Ortszeit mit `Z` — für den Abgleich mit einer Datei (UTC) taugt das nicht.
     # NULL bei Fahrten von vor diesem Feld; die haben ihre strava_id schon.
     start_date_utc = models.DateTimeField(null=True, blank=True)
-    # Die hochgeladene Datei (Radcomputer oder Import), unverändert. Grundlage für den
+    # Die hochgeladene Datei (Radcomputer oder Import), unverändert, aber gepackt: lesen
+    # und schreiben nur über `ride_source.py`. Grundlage für den
     # Upload zu Strava, einen späteren Datenexport (Art. 20 DSGVO) und eine
     # Neuberechnung aus Rohdaten. Gelöscht mit der Fahrt (signals.py).
     source_file = models.FileField(

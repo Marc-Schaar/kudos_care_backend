@@ -33,6 +33,7 @@ from app_auth.api.utils import StravaNotConnected, strava_request
 from app_auth.models import Profile
 from app_maintenance.api.tasks import recompute_weather_wear_for_bike
 
+from .. import ride_source
 from ..models import Ride, RideSource, StravaUpload, StravaUploadStatus
 
 logger = logging.getLogger("my_app_debug")
@@ -133,9 +134,7 @@ def upload_step(ride_id: int) -> str:
 def _start(upload: StravaUpload, ride: Ride) -> str:
     options = upload.options or {}
     if ride.source_file:
-        with ride.source_file.open("rb") as fh:
-            content = fh.read()
-        data_type = ride.source_file.name.rsplit(".", 1)[-1].lower()
+        content, data_type = ride_source.read(ride)
         res = strava_request(
             ride.athlete,
             "POST",

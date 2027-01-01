@@ -5,6 +5,7 @@ from .views import (
     ActivityAeroView,
     ActivityAfterRideView,
     ActivityDetailView,
+    ActivityImportCheckView,
     ActivityImportView,
     ActivityListView,
     ActivityManualView,
@@ -31,6 +32,11 @@ urlpatterns = [
     path("ride-window/", RideWindowView.as_view(), name="ride-window"),
     path("activities/", ActivityListView.as_view(), name="activity-list"),
     path("activities/import/", ActivityImportView.as_view(), name="activity-import"),
+    path(
+        "activities/import/check/",
+        ActivityImportCheckView.as_view(),
+        name="activity-import-check",
+    ),
     path("activities/manual/", ActivityManualView.as_view(), name="activity-manual"),
     path(
         "activities/aero-history/",

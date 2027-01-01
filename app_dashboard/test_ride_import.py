@@ -3,6 +3,7 @@ Fahrten ohne Strava: Datei-Import (GPX/TCX/FIT), Radcomputer, manuelle Fahrt
 (`api/ride_files.py`, `api/ingest.py`, `api/ride_matching.py`).
 """
 
+import gzip
 import os
 import shutil
 import tempfile
@@ -17,6 +18,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from app_auth.testing import make_profile
+from app_dashboard import ride_source
 from app_dashboard.api.ride_files import RideFileError, parse_ride_file
 from app_dashboard.models import Ride, RideSource, RideStream
 from app_dashboard.ride_file_samples import make_fit, make_gpx, make_tcx
@@ -157,7 +159,8 @@ class ActivityImportTests(RideImportTestCase):
 
         ride = Ride.objects.get(pk=res.data["id"])
         with ride.source_file.open("rb") as fh:
-            self.assertEqual(fh.read(), content)
+            self.assertEqual(gzip.decompress(fh.read()), content)
+        self.assertEqual(ride_source.read(ride), (content, "fit"))
         self.assertTrue(ride.source_file.path.startswith(self.files_root))
         # Die Liste nennt die Datei nicht.
         listed = self.client.get("/api/activities/").data[0]

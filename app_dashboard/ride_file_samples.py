@@ -26,7 +26,12 @@ def _iso(t: datetime) -> str:
 
 
 def make_gpx(
-    start: datetime, points=BONN_TRACK, step_s=300, name="Feierabend", times=True
+    start: datetime,
+    points=BONN_TRACK,
+    step_s=300,
+    name="Feierabend",
+    times=True,
+    sport="",
 ):
     pts = []
     for i, (lat, lon) in enumerate(points):
@@ -39,11 +44,17 @@ def make_gpx(
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">'
-        f"<trk><name>{name}</name><trkseg>{''.join(pts)}</trkseg></trk></gpx>"
+        f"<trk><name>{name}</name>{f'<type>{sport}</type>' if sport else ''}<trkseg>{''.join(pts)}</trkseg></trk></gpx>"
     ).encode()
 
 
-def make_tcx(start: datetime, points=BONN_TRACK, step_s=300, lap_distance=2500.0):
+def make_tcx(
+    start: datetime,
+    points=BONN_TRACK,
+    step_s=300,
+    lap_distance=2500.0,
+    sport="Biking",
+):
     tps = []
     for i, (lat, lon) in enumerate(points):
         tps.append(
@@ -57,7 +68,7 @@ def make_tcx(start: datetime, points=BONN_TRACK, step_s=300, lap_distance=2500.0
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/'
-        'TrainingCenterDatabase/v2"><Activities><Activity Sport="Biking">'
+        f'TrainingCenterDatabase/v2"><Activities><Activity Sport="{sport}">'
         f"<Id>{_iso(start)}</Id>"
         f'<Lap StartTime="{_iso(start)}"><TotalTimeSeconds>900</TotalTimeSeconds>'
         f"<DistanceMeters>{lap_distance}</DistanceMeters>"
@@ -98,12 +109,22 @@ def _definition(local: int, global_num: int, fields) -> bytes:
     return out
 
 
-def make_fit(start: datetime, points=BONN_TRACK, step_s=300, total_distance=2600.0):
+def make_fit(
+    start: datetime,
+    points=BONN_TRACK,
+    step_s=300,
+    total_distance=2600.0,
+    sport: int | None = None,
+    sub_sport: int = 0,
+    file_type: int = 4,
+    session=True,
+):
+    """`sport` nach FIT-Profil: 1 Laufen, 2 Radfahren, 21 E-Bike. `file_type` 4 = Aktivität."""
     UINT32, SINT32, ENUM = 0x86, 0x85, 0x00
     body = b""
     # file_id: type = activity (4)
     body += _definition(0, 0, [(0, 1, ENUM)])
-    body += struct.pack("<BB", 0, 4)
+    body += struct.pack("<BB", 0, file_type)
     # record: timestamp, position_lat, position_long, distance (m * 100)
     body += _definition(
         1, 20, [(253, 4, UINT32), (0, 4, SINT32), (1, 4, SINT32), (5, 4, UINT32)]
@@ -115,17 +136,19 @@ def make_fit(start: datetime, points=BONN_TRACK, step_s=300, total_distance=2600
         )
     # session: timestamp, start_time, total_elapsed_time (ms), total_distance (m * 100)
     elapsed = (len(points) - 1) * step_s
-    body += _definition(
-        2, 18, [(253, 4, UINT32), (2, 4, UINT32), (7, 4, UINT32), (9, 4, UINT32)]
-    )
-    body += struct.pack(
-        "<BIIII",
-        2,
+    fields = [(253, 4, UINT32), (2, 4, UINT32), (7, 4, UINT32), (9, 4, UINT32)]
+    values = struct.pack(
+        "<IIII",
         _fit_ts(start + timedelta(seconds=elapsed)),
         _fit_ts(start),
         elapsed * 1000,
         int(total_distance * 100),
     )
+    if sport is not None:
+        fields += [(5, 1, ENUM), (6, 1, ENUM)]
+        values += struct.pack("<BB", sport, sub_sport)
+    if session:
+        body += _definition(2, 18, fields) + b"\x02" + values
 
     header = struct.pack("<BBHI4s", 14, 0x20, 2132, len(body), b".FIT")
     header += struct.pack("<H", _crc(header))

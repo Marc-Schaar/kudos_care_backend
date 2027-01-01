@@ -89,6 +89,17 @@ def upload_ride_to_strava(self, ride_id: int):
     return outcome
 
 
+@shared_task(bind=True, max_retries=24)
+def settle_bulk_import(self, profile_id: int, ride_id: int) -> str:
+    """Nach dem Mitbringen vieler Fahrten einmal rechnen (`bulk_import.py`)."""
+    from .bulk_import import WAIT_FOR_WEATHER_S, settle
+
+    outcome = settle(profile_id, ride_id)
+    if outcome == "wetter läuft noch" and not self.request.is_eager:
+        raise self.retry(countdown=WAIT_FOR_WEATHER_S)
+    return outcome
+
+
 @shared_task
 def backfill_ride_weather(
     profile_id: int, before_id: int | None = None, attempt: int = 0
