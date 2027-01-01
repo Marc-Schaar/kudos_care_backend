@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import live_views, views
 
 urlpatterns = [
     path("routes/", views.RouteListView.as_view(), name="radcomputer-routes"),
@@ -10,6 +10,12 @@ urlpatterns = [
         name="radcomputer-route-gpx",
     ),
     path("wind/", views.WindView.as_view(), name="radcomputer-wind"),
+    path("live/", live_views.LiveShareView.as_view(), name="radcomputer-live"),
+    path(
+        "live/position/",
+        live_views.LivePositionView.as_view(),
+        name="radcomputer-live-position",
+    ),
     path("settings/", views.SettingsView.as_view(), name="radcomputer-settings"),
     path("places/", views.SavedPlaceListView.as_view(), name="radcomputer-places"),
     path(

@@ -1263,6 +1263,11 @@
   "it": "Parti verso {direction}: al ritorno il vento ti spinge."
  },
  {
+  "de": "Dein Standort wird nicht mehr geteilt.",
+  "en": "Your location is no longer being shared.",
+  "it": "La tua posizione non è più condivisa."
+ },
+ {
   "de": "Erwartet eine Liste von Positionen.",
   "en": "Expected a list of positions.",
   "it": "Prevista una lista di posizioni."

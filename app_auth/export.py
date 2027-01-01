@@ -111,7 +111,7 @@ def account_data(profile: Profile) -> dict[str, Any]:
         MaintenanceInterval,
         MaintenanceLog,
     )
-    from app_radcomputer.models import RadcomputerSettings
+    from app_radcomputer.models import LiveShare, RadcomputerSettings
 
     user = profile.user
     connection = profile.strava_connection
@@ -170,6 +170,11 @@ def account_data(profile: Profile) -> dict[str, Any]:
             _row(radcomputer, skip=("profile",)) if radcomputer is not None else None
         ),
         "saved_places": _places(profile),
+        # Ohne Link und Standort: der Link ist ein Schlüssel, der Standort gilt nur unterwegs.
+        "live_share": _rows(
+            LiveShare.objects.filter(profile=profile),
+            skip=("profile", "token", "ciphertext"),
+        ),
         "message_devices": _devices(profile),
         "saved_workouts": _rows(profile.saved_workouts.all(), skip=("profile",)),
         "pro_entitlements": _rows(profile.entitlements.all(), skip=("profile",)),

@@ -295,6 +295,10 @@ REST_FRAMEWORK = {
         "auth_email": os.getenv("THROTTLE_AUTH_EMAIL", "5/min"),
         "data_export": os.getenv("THROTTLE_DATA_EXPORT", "10/hour"),
         "guest_wind": os.getenv("THROTTLE_GUEST_WIND", "60/hour"),
+        # Der Radcomputer schickt alle 15 s, dazu kurz nacheinander Start, Pause und Ende.
+        "live_position": os.getenv("THROTTLE_LIVE_POSITION", "30/min"),
+        # Je Adresse: eine Familie hinter demselben Router sieht zusammen zu.
+        "live_watch": os.getenv("THROTTLE_LIVE_WATCH", "60/min"),
         "bike_pass": os.getenv("THROTTLE_BIKE_PASS", "60/min"),
         "bike_claim": os.getenv("THROTTLE_BIKE_CLAIM", "10/min"),
     },
@@ -317,6 +321,10 @@ CELERY_BEAT_SCHEDULE = {
     "send-morning-notices": {
         "task": "app_notifications.tasks.send_morning_notices",
         "schedule": crontab(minute=5),
+    },
+    "forget-live-shares": {
+        "task": "app_radcomputer.tasks.forget_live_shares",
+        "schedule": crontab(minute=35),
     },
 }
 

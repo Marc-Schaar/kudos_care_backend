@@ -995,7 +995,16 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
   Nachkommastellen (~1 km) gerundet, bevor sie rausgehen; das ist zugleich der
   Cache-Schlüssel (10 min, Djangos Default-Cache). Open-Meteo-Ausfall → 502, wird nicht
   gecacht. Koordinaten nie loggen. Der Radcomputer fragt alle 10 min bzw. 5 km neu.
-  Dazu drei Models, alle per CASCADE am `Profile` (Kontolöschung räumt sie mit
+  **Standort teilen** (`LiveShare`, `live.py`, `live_views.py`, Aufräumen `tasks.py`): die laufende
+  Fahrt für jeden mit dem Link. `GET|PUT|DELETE live/` (Link anlegen, ändern, beenden),
+  `POST live/position/` (Lenker, alle 15 s, antwortet mit `have` = so viele Punkte sind hier, 410
+  `live_share_gone`, sobald nicht mehr geteilt wird), öffentlich `GET /api/live/<token>/` (ohne
+  Konto, ohne Cookie, `noindex`, liefert nur, was die Seite noch nicht hat). Das Heikelste, was die App
+  kennt, deshalb: Spur, Position und Route liegen **nur verschlüsselt** (`crypto.py`), werden mit dem
+  Ende der Fahrt gelöscht und sonst stündlich, `KEEP_HOURS` nach der letzten Nachricht. Die Umgebung
+  des Starts und Routen aus Strava schickt der Client gar nicht erst mit. Der Datenexport nennt nur
+  Name und Dauer. Nie loggen, auch nicht im Fehlerfall.
+  Dazu drei weitere Models, alle per CASCADE am `Profile` (Kontolöschung räumt sie mit
   ab): `RadcomputerSettings` (1:1, explizite Felder mit Choices/Bereichen statt JSON —
   einzige Ausnahme `data_pages`, die frei belegten Datenseiten als
   `[{name, fields: [...]}]`: Seitenzahl und Felder sind frei, der Serializer prüft nur
@@ -1056,7 +1065,8 @@ Zugehöriges Frontend: `kudos_care_frontend` (Angular), siehe dessen `CLAUDE.md`
 "api/"          -> app_auth             (/api/strava/auth|me|logout/)
 "api/"          -> app_dashboard        (/api/strava/sync*, /api/activities/*)
 "api/"          -> app_maintenance      (/api/maintenance/*)
-"api/radcomputer/" -> app_radcomputer  (/api/radcomputer/upload|activities|routes|wind|settings|places/*)
+"api/radcomputer/" -> app_radcomputer  (/api/radcomputer/upload|activities|routes|wind|settings|places|live/*)
+"api/live/<token>/" -> app_radcomputer  (geteilte Fahrt, ohne Konto)
 "api/billing/"  -> app_billing      (/api/billing/status/, /api/billing/paddle/webhook/)
 ```
 
@@ -1167,7 +1177,7 @@ gespeicherten Orte unlesbar — gehört ins Backup der `.env`), `EMAIL_BACKEND` 
 `EMAIL_HOST` (Default `smtp-relay.brevo.com`), `EMAIL_PORT` (Default `587`),
 `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` (Default `True`),
 `DEFAULT_FROM_EMAIL` (Default = `EMAIL_HOST_USER`), `EMAIL_TIMEOUT` (Default `10` s; Konto-Mails
-gehen synchron im Request raus), `THROTTLE_AUTH_LOGIN`/`THROTTLE_AUTH_EMAIL`/`THROTTLE_DATA_EXPORT`, `THROTTLE_BIKE_PASS` (60/min), `THROTTLE_BIKE_CLAIM` (10/min) (Default
+gehen synchron im Request raus), `THROTTLE_AUTH_LOGIN`/`THROTTLE_AUTH_EMAIL`/`THROTTLE_DATA_EXPORT`, `THROTTLE_BIKE_PASS` (60/min), `THROTTLE_BIKE_CLAIM` (10/min), `THROTTLE_LIVE_POSITION` (30/min), `THROTTLE_LIVE_WATCH` (60/min) (Default
 `10/min`/`5/min`/`10/hour`), `RIDE_FILES_ROOT` (Default `<BASE_DIR>/ride_files`; die Originaldateien
 selbst erfasster Fahrten — **nie in ein ausgeliefertes Verzeichnis legen**, gehört ins
 Backup), `FRONTEND_URL` (Basis für die Links in E-Mails; **ohne `DEBUG` Pflicht** — fehlt der Wert, bricht der Start mit `ImproperlyConfigured` ab. Vorher griff still `http://localhost:3000`, wodurch **jede Produktions-Mail auf den Rechner des Empfängers verlinkte**; aufgefallen ist das erst an echten Mails. Dev-Default ist jetzt `http://localhost:4200`, wo `ng serve` läuft), `MAINTENANCE_EMAIL_CHECK_HOUR` (Default `7`, Stunde **beim Nutzer**, ab der die Nachricht am Morgen kommt). Die AI-Keys werden nur für die optionale
@@ -1440,6 +1450,8 @@ Kein pytest, sondern DRF `APITestCase` über `python manage.py test`.
   Laufradsatz ist Pro; Webhook nur mit gültiger, frischer Signatur, Kündigung zum
   Periodenende, ältere Ereignisse beleben nichts wieder; Kontolöschung kündigt das Abo bzw.
   bricht bei Fehlschlag ab; `grant_pro` schenkt ein Jahr, nur einmal; Vorhersage-Mails nur mit Pro.
+- `app_radcomputer/test_live.py`: Link, Spur in Stücken und nach Funklöchern, Löschen mit dem Ende
+  der Fahrt, was die öffentliche Antwort zeigt und was nicht, Aufräumen.
 - `app_radcomputer/tests.py`: Upload/Routen/Token-Refresh, Einstellungen, Orte (verschlüsselt),
   Wind; `RadcomputerLayoutSettingsTests` (Kartenstil, `data_pages` nur nach Form geprüft,
   unbekannte Feldschlüssel erlaubt) und `ActivityCompleteTests` (Tags per PUT, sofortiger
