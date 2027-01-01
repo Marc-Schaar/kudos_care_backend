@@ -425,7 +425,10 @@ def _parse_tcx(content: bytes):
         times = [_float(_child_text(lap, "TotalTimeSeconds")) for lap in laps]
         dists = [_float(_child_text(lap, "DistanceMeters")) for lap in laps]
         # Rundenzeiten sind Bewegungszeit ohne Pausen; die Gesamtdauer kommt aus den
-        # Trackpoints (erster bis letzter), wie bei Strava `elapsed_time`.
+        # Trackpoints (erster bis letzter), wie bei Strava `elapsed_time`. Fahrzeit werden
+        # die Runden nur, wenn sich aus den Punkten keine rechnen lässt (`_figures`).
+        if all(t is not None for t in times):
+            summary["timer_s"] = sum(times)
         if all(d is not None for d in dists) and any(dists):
             summary["distance_m"] = sum(dists)
         if not samples and all(t is not None for t in times):
